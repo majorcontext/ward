@@ -59,6 +59,7 @@ go vet ./...
 go tool lint ./...
 go test -race -count=1 -p 1 -json ./... | go tool testtime
 test -z "$(gofmt -l .)"
+GOOS=js GOARCH=wasm go build ./internal/workflow ./internal/workflow/local ./internal/workflow/manual
 LEAK_DENYLIST="$(cat denylist.txt)" go tool leaklint
 ```
 

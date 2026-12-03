@@ -22,6 +22,7 @@ Non-goals:
 | `internal/config` | Reads the environment (see Service). | W2 |
 | `internal/token` | Caller token verifier (see Caller token). | W2 |
 | `internal/identity` | The seam that turns the credential of a request into claims, its suite and its three implementations, and the per-user token store (see Provider seams). | W5 |
+| `internal/workflow` | The seam `workflow.Driver` (resumable steps over durable state, one run of a key at a time), its suite and its implementations `local` and `manual` (see Durable work). | W7 |
 | `wardapi` | The public wire types: the land request, the land view, the error body and the error codes. `ward land` and the server both use them, so no type is copied. | W3 |
 | `internal/server` | HTTP routes, error envelope, token checks, status API, land route. | W2, W3, W4 |
 | `internal/land` | The land (see Land): the land queue, the train and the calls to motte. | W3, W5 |
@@ -494,6 +495,26 @@ The workflow `.github/workflows/release.yml` publishes the binary on a tag `v*`.
 
 The chart `charts/ward` runs one replica with the strategy `Recreate`, because the SQLite state store has a single writer. A PersistentVolumeClaim holds `WARD_DATA_DIR`. The chart mounts the motte signing key, the hook secret and the credential of each mirror (a token file, or a GitHub App key) as files from Kubernetes Secrets. `WARD_MIRRORS` comes from the values. Liveness uses `/health` and readiness uses `/ready`. The CI job `chart` lints the chart and renders it with each file of `charts/ward/ci/`.
 
+## Durable work
+
+Durable state is in the state store. Durable work is a workflow: a resumable step over that state, driven through the seam `workflow.Driver` of `internal/workflow`. The consumers do not use the seam yet (see Workflows on the driver).
+
+A workflow has a `Key` and a `Step`: `func(ctx, key) (Next, error)`. Each workflow kind has its own driver, and a key names its kind and its subject, for example `land:<repo>:<ref>` or `mirror:<name>`, so that keys of two kinds never meet. A step reads the durable state of the key, does the work that it can do now, records the result in the state store, and returns. `Next.At` is the time at which the key needs a run again. A zero `Next.At` means that the key needs a run only after a signal. A step keeps no state outside the state store. A step that has a wait of its own, such as a backoff, returns it as `Next.At`.
+
+The driver has two methods. `Start(ctx)` calls `Pending`, a function of the workflow that lists every key that has work, and runs each of them once, so a restart resumes the work. A driver starts once. `Signal(ctx, key)` records that the state of the key changed. It returns an error when the driver cannot record that.
+
+Properties that every driver keeps:
+
+- At most one run of a key at a time. Runs of different keys may overlap. A driver that shares keys across instances must end a run that lost its right to run before another instance starts one, and the store writes of that run must not apply after that.
+- A run that starts after `Signal` returned sees the state that the signaller wrote before it. A `Signal` during a run of the key makes at least one more run after that run ends. A driver may run a key more often than it is signalled, never at the same time as another run of it, and never loses a signal. So a step is idempotent over the durable state.
+- A key with a `Next.At` runs again at that time, or earlier on a signal.
+- A step that returns an error is run again after a backoff wait. A signal ends that wait.
+- When `ctx` of `Start` ends, no run starts, and the `ctx` of a running step ends. `Signal` after that returns `ErrStopped`, and before `Start` it returns `ErrNotStarted`.
+
+The implementations are `local` (goroutines; its `Wait` returns when every run has stopped) and `manual` (a step runs only inside `Settle` and `Advance`, on a clock that the test owns). The suite `workflowtest.Run` checks one driver. It gets the cases for several drivers over shared state with the first driver that shares state.
+
+The seam is shaped for a Durable Object driver: each key is one object, `Signal` is a request to it, `Next.At` is its alarm, and one run is one request or one alarm. So a step returns inside one call, waits on no wall clock, and starts no goroutine that outlives its call. The packages on the step path compile for `GOOS=js GOARCH=wasm` and use no `os/exec`; the check `static` builds `internal/workflow`, `local` and `manual` for that target. Work that needs a process or a disk, such as the git push of the mirror, runs outside the step path.
+
 ## Provider seams
 
 Every external provider sits behind an interface that its consumer owns. A provider is a database, an object store, a forge, a cloud API or a remote credential source. A seam has a conformance suite that every implementation runs, and at least two implementations: a local or in-memory implementation counts. The table lists each seam. The package `seams` of `majorcontext/tools`, run by `internal/seamcheck`, checks the table against the code in CI.
@@ -509,6 +530,7 @@ Every external provider sits behind an interface that its consumer owns. A provi
 | mirror-store | `internal/mirror.Store` | `internal/mirror/mirrortest.Run` | `internal/state/sqlite`, `internal/state/memory` | |
 | mirror-remote | `internal/gitremote.Remote` | `internal/gitremote/remotetest.Run` | `internal/gitremote/gitbin`, `internal/gitremote/fakeremote` | |
 | mirror-remote-credential | `internal/gitcred.Credential` | `internal/gitcred/credtest.Run` | `internal/gitcred/passwordfile`, `internal/gitcred/forgeapp` | |
+| workflow-driver | `internal/workflow.Driver` | `internal/workflow/workflowtest.Run` | `internal/workflow/local`, `internal/workflow/manual` | |
 | release-publisher | `internal/release/publish.Publisher` | `internal/release/publish/publishtest.Run` | `internal/release/publish/dir`, `internal/release/publish/github` | |
 
 - A cell that names Go code is `dir.Identifier`: the directory is relative to the module root.
@@ -525,6 +547,10 @@ The suite `identitytest.Run` has an optional Revoked case for a credential that 
 ## Planned work
 
 Nothing in this section is built. Each paragraph names the intent and the motte mechanism that it uses.
+
+### Workflows on the driver
+
+Each workflow moves onto `workflow.Driver`, one change for each: the land queue of a key `(repo, ref)`, the mirror work of a mirror or a repository, and the timed jobs (the prune, the catch-up and the check manager timers). The in-process worker maps, the per-repository lock, the wake channels, the sweep and the timers inside goroutines go away. A long-poll waiter holds no in-process state that a second process lacks: it reads the store again at a short bound, 500 milliseconds on the injected clock, until the state differs or the wait ends. A process that did not make the change sees it by the read, so the answer of a status route does not depend on which process runs the step. The cost is a read at each bound for each waiter, and a delay of at most the bound after a change.
 
 ### Change requests
 
