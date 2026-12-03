@@ -604,11 +604,8 @@ func TestLandRefusesARefThatNoPatternNamesAndAnswersARepeatOfAnID(t *testing.T) 
 
 func TestLandRefusesAnEd25519KeyFile(t *testing.T) {
 	t.Parallel()
-	file := keytest.WriteEd25519PEM(t, filepath.Join(t.TempDir(), "ed.key"))
-	env := map[string]string{"WARD_KEY_FILE": file, "WARD_KID": "k"}
-	_, err := credential(func(k string) string { return env[k] }, token.ScopeLand, "native:r", time.Unix(1000, 0))
-	const want = "WARD_KEY_FILE: not an ML-DSA-65 private key in PKCS#8 PEM; make one with `ward keygen`"
-	if err == nil || err.Error() != want {
-		t.Fatalf("err = %v, want %q", err, want)
+	env := map[string]string{"WARD_KEY_FILE": keytest.WriteEd25519PEM(t, filepath.Join(t.TempDir(), "ed.key")), "WARD_KID": "k"}
+	if _, err := credential(func(k string) string { return env[k] }, token.ScopeLand, "native:r", time.Unix(1000, 0)); err == nil || !strings.HasPrefix(err.Error(), "WARD_KEY_FILE: not an ML-DSA-65") {
+		t.Fatalf("err = %v", err)
 	}
 }

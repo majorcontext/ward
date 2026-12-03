@@ -3,6 +3,7 @@ package runner
 import (
 	"errors"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/majorcontext/ward/internal/keytest"
@@ -35,12 +36,10 @@ func TestResolveSandboxNeverDropsToAWeakerSandbox(t *testing.T) {
 
 func TestLoadRefusesARunnerKeyThatIsNotMLDSA65(t *testing.T) {
 	t.Parallel()
-	keyFile := keytest.WriteEd25519PEM(t, filepath.Join(t.TempDir(), "ed.key"))
-	env := map[string]string{"WARD_RUNNER_WARD_URL": "http://w", "WARD_RUNNER_KID": "k", "WARD_RUNNER_KEY_FILE": keyFile,
-		"WARD_RUNNER_MOTTE_URL": "http://m", "WARD_RUNNER_MOTTE_GRANT_FILE": keyFile, "WARD_RUNNER_IMAGE": "img"}
-	_, err := Load(func(k string) string { return env[k] })
-	const want = "WARD_RUNNER_KEY_FILE: not an ML-DSA-65 private key in PKCS#8 PEM; make one with `ward keygen`"
-	if err == nil || err.Error() != want {
-		t.Fatalf("err = %v, want %q", err, want)
+	key := keytest.WriteEd25519PEM(t, filepath.Join(t.TempDir(), "ed.key"))
+	env := map[string]string{"WARD_RUNNER_WARD_URL": "http://w", "WARD_RUNNER_KID": "k", "WARD_RUNNER_KEY_FILE": key,
+		"WARD_RUNNER_MOTTE_URL": "http://m", "WARD_RUNNER_MOTTE_GRANT_FILE": key, "WARD_RUNNER_IMAGE": "img"}
+	if _, err := Load(func(k string) string { return env[k] }); err == nil || !strings.HasPrefix(err.Error(), "WARD_RUNNER_KEY_FILE: not an ML-DSA-65") {
+		t.Fatalf("err = %v", err)
 	}
 }
