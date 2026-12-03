@@ -166,8 +166,7 @@ func (c *Config) loadMirrorEnv(getenv func(string) string) error {
 	return nil
 }
 
-// ReadPrivateKey reads a private key file: a PKCS#8 PEM block of an ML-DSA-65 or Ed25519 key, or the standard base64 of an
-// Ed25519 private key or of its 32-byte seed.
+// ReadPrivateKey reads a private key file: a PKCS#8 PEM block of an ML-DSA-65 key.
 func ReadPrivateKey(path string) (*signing.Private, error) {
 	raw, err := os.ReadFile(path)
 	if err != nil {
@@ -175,7 +174,7 @@ func ReadPrivateKey(path string) (*signing.Private, error) {
 	}
 	key, err := signing.ParsePrivate(string(raw))
 	if err != nil {
-		return nil, errors.New("not a PKCS#8 PEM key, an Ed25519 private key or a seed")
+		return nil, errors.New("not an ML-DSA-65 private key in PKCS#8 PEM; make one with `ward keygen`")
 	}
 	return key, nil
 }
@@ -229,7 +228,7 @@ func parseTrustedKeys(raw string) ([]token.Key, error) {
 	for _, k := range in {
 		pub, err := signing.ParsePublic(k.Key)
 		if k.Kid == "" || err != nil {
-			return nil, fmt.Errorf("key %q is not a standard base64 Ed25519 or ML-DSA-65 public key", k.Kid)
+			return nil, fmt.Errorf("key %q is not the standard base64 of a 1952-byte ML-DSA-65 public key; make one with `motte keygen`", k.Kid)
 		}
 		tk := token.Key{Kid: k.Kid, Public: pub}
 		for _, s := range k.Scopes {

@@ -22,8 +22,12 @@ func generate(t testing.TB) *signing.Private {
 
 func TestVerify(t *testing.T) {
 	t.Parallel()
+	key, otherKey := generate(t), generate(t)
 	_, edKey, _ := ed25519.GenerateKey(nil)
-	key, otherKey := signing.FromEd25519(edKey), generate(t)
+	edTok := func(c string) string {
+		p := base64.RawURLEncoding.EncodeToString([]byte(c))
+		return "wd1." + p + "." + base64.RawURLEncoding.EncodeToString(ed25519.Sign(edKey, []byte(p)))
+	}
 	pub := key.Public()
 	now := time.Unix(1000, 0)
 	v := token.NewVerifier(token.Key{Kid: "k", Public: pub, Scopes: []token.Scope{token.ScopeRead}})
@@ -45,6 +49,7 @@ func TestVerify(t *testing.T) {
 		{"expired at exp", mint(good, token.Claims{Scope: token.ScopeRead, Repo: "r", Exp: 1000}), false},
 		{"scope the key may not sign", mint(good, token.Claims{Scope: token.ScopeOperator, Exp: 2000}), false},
 		{"other key", mint(token.Signer{Kid: "k", Key: otherKey}, token.Claims{Scope: token.ScopeRead, Repo: "r", Exp: 2000}), false},
+		{"Ed25519 signature", edTok(`{"kid":"k","scope":"read","repo":"r","exp":2000}`), false},
 		{"unknown kid", mint(token.Signer{Kid: "x", Key: key}, token.Claims{Scope: token.ScopeRead, Repo: "r", Exp: 2000}), false},
 		{"tampered payload", "wd1.e30." + strings.SplitN(valid, ".", 3)[2], false},
 		{"no prefix", strings.TrimPrefix(valid, "wd1."), false},

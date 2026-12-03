@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"os/exec"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -14,6 +15,7 @@ import (
 	"github.com/majorcontext/motte/client"
 
 	"github.com/majorcontext/ward/internal/identity/identitytest"
+	"github.com/majorcontext/ward/internal/keytest"
 	"github.com/majorcontext/ward/internal/token"
 )
 
@@ -598,4 +600,15 @@ func TestLandRefusesARefThatNoPatternNamesAndAnswersARepeatOfAnID(t *testing.T) 
 	}
 	edge := h.postLand(p, "main", "feature/y", map[string]any{"id": "A" + strings.Repeat("_-", 23) + "z"})
 	h.awaitLand(p, edge.ID, "landed")
+}
+
+func TestLandRefusesAnEd25519KeyFile(t *testing.T) {
+	t.Parallel()
+	file := keytest.WriteEd25519PEM(t, filepath.Join(t.TempDir(), "ed.key"))
+	env := map[string]string{"WARD_KEY_FILE": file, "WARD_KID": "k"}
+	_, err := credential(func(k string) string { return env[k] }, token.ScopeLand, "native:r", time.Unix(1000, 0))
+	const want = "WARD_KEY_FILE: not an ML-DSA-65 private key in PKCS#8 PEM; make one with `ward keygen`"
+	if err == nil || err.Error() != want {
+		t.Fatalf("err = %v, want %q", err, want)
+	}
 }

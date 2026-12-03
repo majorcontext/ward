@@ -22,7 +22,7 @@ listenPort: 8080
 # publicUrl is the base URL under which motte reaches ward. Required when mirrors is not empty.
 publicUrl: ""
 
-# motte says how ward reaches motte. keySecret names the existing Secret that holds the PKCS#8 PEM private key (ML-DSA-65 or Ed25519)
+# motte says how ward reaches motte. keySecret names the existing Secret that holds the PKCS#8 PEM private key (ML-DSA-65)
 # that signs the grants. The chart creates no Secret.
 motte:
   url: ""
@@ -36,7 +36,7 @@ hookSecret:
   name: ""
   key: secret
 
-# trustedKeys is the list of caller public keys. Each entry has kid, key (standard base64 of an ML-DSA-65 or Ed25519 public key)
+# trustedKeys is the list of caller public keys. Each entry has kid, key (standard base64 of an ML-DSA-65 public key)
 # and scopes (read, operator, land, check, runner). Set trustedKeysSecret to read the JSON list from an existing Secret instead.
 # Set at most one of the two.
 trustedKeys: []
@@ -105,7 +105,7 @@ runner:
     digest: ""
   # wardUrl defaults to the Service of this release.
   wardUrl: ""
-  # checkKey names the existing Secret that holds the PKCS#8 PEM private key (ML-DSA-65 or Ed25519) that signs check and runner tokens. Its public key
+  # checkKey names the existing Secret that holds the PKCS#8 PEM private key (ML-DSA-65) that signs check and runner tokens. Its public key
   # goes in trustedKeys with the kid below and the scopes check and runner.
   checkKey: {kid: "", name: "", key: key}
   # motte names the Secret that holds a read grant of motte for the repositories to check.

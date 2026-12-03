@@ -3,11 +3,13 @@ package install_test
 import (
 	"bytes"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/majorcontext/ward/internal/keytest"
 	"github.com/majorcontext/ward/internal/runner/install"
 )
 
@@ -69,4 +71,9 @@ func TestInstallWritesTheUnitAndNamesWhatTheHostLacks(t *testing.T) {
 		t.Errorf("empty host: %d missing, error %v:\n%s", len(missing), err, out.String())
 	}
 
+	keytest.WriteEd25519PEM(t, filepath.Join(root, "etc/ward-runner/check-key"))
+	opts.GrantFile = grant
+	if _, err := install.Run(opts, host(), io.Discard); err == nil || !strings.Contains(err.Error(), "key file /etc/ward-runner/check-key: not an ML-DSA-65 private key in PKCS#8 PEM") {
+		t.Errorf("an Ed25519 key file: err = %v", err)
+	}
 }
