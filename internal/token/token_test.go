@@ -2,18 +2,29 @@ package token_test
 
 import (
 	"crypto/ed25519"
-	"crypto/rand"
+	"encoding/base64"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/majorcontext/motte/signing"
 	"github.com/majorcontext/ward/internal/token"
 )
 
+func generate(t testing.TB) *signing.Private {
+	t.Helper()
+	k, err := signing.Generate()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return k
+}
+
 func TestVerify(t *testing.T) {
 	t.Parallel()
-	pub, key, _ := ed25519.GenerateKey(rand.Reader)
-	_, otherKey, _ := ed25519.GenerateKey(rand.Reader)
+	_, edKey, _ := ed25519.GenerateKey(nil)
+	key, otherKey := signing.FromEd25519(edKey), generate(t)
+	pub := key.Public()
 	now := time.Unix(1000, 0)
 	v := token.NewVerifier(token.Key{Kid: "k", Public: pub, Scopes: []token.Scope{token.ScopeRead}})
 	mint := func(s token.Signer, c token.Claims) string {
@@ -50,5 +61,32 @@ func TestVerify(t *testing.T) {
 		if _, err := good.Mint(token.Claims{Scope: scope, Exp: 2000}); err == nil {
 			t.Fatalf("a %s token with no repo was minted", scope)
 		}
+	}
+}
+
+func TestAnMLDSATokenBindsItsContextAndSize(t *testing.T) {
+	t.Parallel()
+	key := generate(t)
+	v := token.NewVerifier(token.Key{Kid: "k", Public: key.Public(), Scopes: []token.Scope{token.ScopeOperator}})
+	sign := func(ctx, payload string) string {
+		sig, err := key.Sign(ctx, []byte(payload))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return "wd1." + payload + "." + base64.RawURLEncoding.EncodeToString(sig)
+	}
+	payload := base64.RawURLEncoding.EncodeToString([]byte(`{"kid":"k","scope":"operator","exp":2000}`))
+	if _, err := v.Verify(sign(token.Context, payload), time.Unix(1000, 0)); err != nil {
+		t.Errorf("a token in its context: %v", err)
+	}
+	if _, err := v.Verify(sign("motte-grant-v1", payload), time.Unix(1000, 0)); err == nil {
+		t.Error("a signature of a motte grant was accepted as a token")
+	}
+	big := base64.RawURLEncoding.EncodeToString([]byte(`{"kid":"k","scope":"operator","exp":2000,"subject":"` + strings.Repeat("a", token.MaxTokenBytes) + `"}`))
+	if _, err := v.Verify(sign(token.Context, big), time.Unix(1000, 0)); err == nil {
+		t.Error("a signed token over the size limit was read")
+	}
+	if _, err := (token.Signer{Kid: "k", Key: key}).Mint(token.Claims{Scope: token.ScopeOperator, Subject: strings.Repeat("a", token.MaxTokenBytes), Exp: 2000}); err == nil {
+		t.Error("an oversized token was minted")
 	}
 }

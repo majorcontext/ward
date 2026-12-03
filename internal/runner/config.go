@@ -3,7 +3,6 @@ package runner
 import (
 	"bytes"
 	"context"
-	"crypto/ed25519"
 	"errors"
 	"fmt"
 	"net/url"
@@ -83,10 +82,10 @@ func Load(getenv func(string) string) (Config, error) {
 	c.Options = Options{
 		WardURL: getenv("WARD_RUNNER_WARD_URL"),
 		Token: func(repo string, exp time.Time) (string, error) {
-			return runnerproto.MintCheckToken(kid, ed25519.PrivateKey(key), repo, "ward-runner", exp)
+			return runnerproto.MintCheckToken(kid, key, repo, "ward-runner", exp)
 		},
 		RunnerToken: func(exp time.Time) (string, error) {
-			return runnerproto.MintRunnerToken(kid, ed25519.PrivateKey(key), "ward-runner", exp)
+			return runnerproto.MintRunnerToken(kid, key, "ward-runner", exp)
 		},
 		Fetch:       fetch.Fetch,
 		Sandbox:     sb,

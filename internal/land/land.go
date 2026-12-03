@@ -4,7 +4,6 @@ package land
 import (
 	"cmp"
 	"context"
-	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
@@ -23,6 +22,7 @@ import (
 	"github.com/majorcontext/motte/api"
 	"github.com/majorcontext/motte/client"
 	"github.com/majorcontext/motte/grant"
+	"github.com/majorcontext/motte/signing"
 
 	"github.com/majorcontext/ward/internal/check"
 )
@@ -62,7 +62,7 @@ func span(ctx context.Context, name string, attrs ...attribute.KeyValue) (contex
 type Config struct {
 	URL string
 	Kid string
-	Key ed25519.PrivateKey
+	Key *signing.Private
 	// ReadBudget is the time limit of one read of motte. Zero means DefaultReadBudget.
 	ReadBudget time.Duration
 	// Refs lists the ref patterns that a land may name: a stored ref name, or a prefix that ends in *. Nil means main only.

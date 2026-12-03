@@ -30,7 +30,7 @@ import (
 // version is set at build time with -ldflags "-X main.version=...".
 var version = "dev"
 
-const rootUsage = "usage: ward [version | runner [install FLAGS] | land [--ref REF] [--delete-branch=false] REPO BRANCH | token create|list|revoke | login [--print] | check [--dir PATH] [--only NAME]]"
+const rootUsage = "usage: ward [version | runner [install FLAGS] | land [--ref REF] [--delete-branch=false] REPO BRANCH | token create|list|revoke | login [--print] | keygen --public FILE | check [--dir PATH] [--only NAME]]"
 
 const shutdownGrace = 10 * time.Second
 
@@ -63,6 +63,9 @@ func main() {
 		code := run(ctx, os.Args[2:], os.Getenv, time.Now, os.Stdout, os.Stderr)
 		stop()
 		os.Exit(code)
+	}
+	if len(os.Args) > 1 && os.Args[1] == "keygen" {
+		os.Exit(runKeygen(os.Args[2:], os.Stdout, os.Stderr))
 	}
 	if len(os.Args) > 1 && os.Args[1] == "check" {
 		ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)

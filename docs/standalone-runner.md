@@ -10,7 +10,7 @@ A `WARD_RUNNERS` entry: `{"repo":"native:widgets","kids":["metal-1","metal-2"],"
 
 ## Identity and isolation
 
-Each pull runner has its own Ed25519 key. Put the public key in `WARD_TRUSTED_KEYS` with the scopes `runner` and `check`, and the `kid` in the `kids` of each repository that the runner may serve. A runner gets only requests of those repositories. ward rejects a result from a runner that is not in `kids` of the repository, or that did not lease the request. To revoke one runner, remove its key or its `kid`: no other runner changes.
+Each pull runner has its own key, an ML-DSA-65 key that `ward runner install` makes. Put the public key in `WARD_TRUSTED_KEYS` with the scopes `runner` and `check`, and the `kid` in the `kids` of each repository that the runner may serve. A runner gets only requests of those repositories. ward rejects a result from a runner that is not in `kids` of the repository, or that did not lease the request. To revoke one runner, remove its key or its `kid`: no other runner changes.
 
 The runner reports its sandbox in each poll. ward refuses a runner whose sandbox is weaker than `min_isolation` of every repository that it serves. A repository allows `container` only when its entry says `"min_isolation":"container"`. There is no global switch that lowers it.
 

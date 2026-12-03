@@ -2,8 +2,6 @@ package runner_test
 
 import (
 	"context"
-	"crypto/ed25519"
-	"crypto/rand"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -11,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/majorcontext/motte/signing"
 	"github.com/majorcontext/ward/internal/runner"
 	"github.com/majorcontext/ward/internal/runner/sandbox/fake"
 	"github.com/majorcontext/ward/internal/token"
@@ -30,7 +29,16 @@ type pullWard struct {
 	renewStatus     int
 }
 
-func newPullWard(t *testing.T, pub ed25519.PublicKey, argv ...string) (*pullWard, string) {
+func generate(t testing.TB) *signing.Private {
+	t.Helper()
+	k, err := signing.Generate()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return k
+}
+
+func newPullWard(t *testing.T, pub signing.Public, argv ...string) (*pullWard, string) {
 	t.Helper()
 	w := &pullWard{polls: make(chan string, 8), renewals: make(chan string, 8), results: make(chan token.Claims, 8), renewStatus: http.StatusOK}
 	v := token.NewVerifier(token.Key{Kid: "k", Public: pub, Scopes: []token.Scope{token.ScopeRunner, token.ScopeCheck}})
@@ -71,7 +79,7 @@ func newPullWard(t *testing.T, pub ed25519.PublicKey, argv ...string) (*pullWard
 	return w, srv.URL
 }
 
-func startPull(t *testing.T, wardURL string, key ed25519.PrivateKey, clk tickClock) {
+func startPull(t *testing.T, wardURL string, key *signing.Private, clk tickClock) {
 	t.Helper()
 	ctx, cancel := context.WithCancel(t.Context())
 	r := runner.New(ctx, runner.Options{
@@ -93,7 +101,8 @@ func startPull(t *testing.T, wardURL string, key ed25519.PrivateKey, clk tickClo
 
 func TestPullRunsALeasedCheckAndPostsTheResult(t *testing.T) {
 	t.Parallel()
-	pub, key, _ := ed25519.GenerateKey(rand.Reader)
+	key := generate(t)
+	pub := key.Public()
 	w, url := newPullWard(t, pub, "sh", "-c", "exit 0")
 	startPull(t, url, key, tickClock{make(chan time.Time)})
 	if iso := <-w.polls; iso != "gvisor" {
@@ -106,7 +115,8 @@ func TestPullRunsALeasedCheckAndPostsTheResult(t *testing.T) {
 
 func TestPullStopsACheckWhenTheLeaseIsLost(t *testing.T) {
 	t.Parallel()
-	pub, key, _ := ed25519.GenerateKey(rand.Reader)
+	key := generate(t)
+	pub := key.Public()
 	w, url := newPullWard(t, pub, "sh", "-c", "sleep 300")
 	w.renewStatus = http.StatusGone
 	clk := tickClock{make(chan time.Time)}

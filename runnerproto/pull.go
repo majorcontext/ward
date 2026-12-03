@@ -3,9 +3,9 @@ package runnerproto
 import (
 	"bytes"
 	"context"
-	"crypto/ed25519"
 	"encoding/json"
 	"fmt"
+	"github.com/majorcontext/motte/signing"
 	"io"
 	"net/http"
 	"net/url"
@@ -65,7 +65,7 @@ type Renewal struct {
 }
 
 // MintRunnerToken signs a runner token. A pull runner sends it as the bearer credential of a poll and of a renewal.
-func MintRunnerToken(kid string, key ed25519.PrivateKey, subject string, exp time.Time) (string, error) {
+func MintRunnerToken(kid string, key *signing.Private, subject string, exp time.Time) (string, error) {
 	return token.Signer{Kid: kid, Key: key}.Mint(token.Claims{Scope: token.ScopeRunner, Subject: subject, Exp: exp.Unix()})
 }
 

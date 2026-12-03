@@ -21,6 +21,7 @@ func TestHelpExitsZeroAndBadFlagExitsTwo(t *testing.T) {
 		"login":  func(a []string, o, e io.Writer) int { return runLogin(context.Background(), a, env, time.Now, o, e) },
 		"check":  func(a []string, o, e io.Writer) int { return runLocalCheck(context.Background(), a, time.Now, o, e) },
 		"runner": func(a []string, o, e io.Writer) int { return runRunnerInstall(a, o, e) },
+		"keygen": runKeygen,
 	}
 	for name, run := range cmds {
 		for _, h := range []string{"-h", "--help"} {

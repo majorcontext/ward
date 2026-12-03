@@ -3,11 +3,10 @@ package config
 
 import (
 	"bytes"
-	"crypto/ed25519"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/majorcontext/motte/signing"
 	"io"
 	"net/url"
 	"os"
@@ -167,22 +166,18 @@ func (c *Config) loadMirrorEnv(getenv func(string) string) error {
 	return nil
 }
 
-// ReadPrivateKey reads an Ed25519 private key file: the standard base64 of the 64-byte key or of the 32-byte seed.
-func ReadPrivateKey(path string) (ed25519.PrivateKey, error) {
+// ReadPrivateKey reads a private key file: a PKCS#8 PEM block of an ML-DSA-65 or Ed25519 key, or the standard base64 of an
+// Ed25519 private key or of its 32-byte seed.
+func ReadPrivateKey(path string) (*signing.Private, error) {
 	raw, err := os.ReadFile(path)
 	if err != nil {
 		return nil, errors.New("unreadable")
 	}
-	b, err := base64.StdEncoding.DecodeString(strings.TrimSpace(string(raw)))
-	switch {
-	case err != nil:
-		return nil, errors.New("not standard base64")
-	case len(b) == ed25519.SeedSize:
-		return ed25519.NewKeyFromSeed(b), nil
-	case len(b) == ed25519.PrivateKeySize:
-		return ed25519.PrivateKey(b), nil
+	key, err := signing.ParsePrivate(string(raw))
+	if err != nil {
+		return nil, errors.New("not a PKCS#8 PEM key, an Ed25519 private key or a seed")
 	}
-	return nil, errors.New("not an Ed25519 private key or seed")
+	return key, nil
 }
 
 func validRefPattern(p string) bool {
@@ -232,9 +227,9 @@ func parseTrustedKeys(raw string) ([]token.Key, error) {
 	}
 	keys := make([]token.Key, 0, len(in))
 	for _, k := range in {
-		pub, err := base64.StdEncoding.DecodeString(k.Key)
-		if k.Kid == "" || err != nil || len(pub) != ed25519.PublicKeySize {
-			return nil, fmt.Errorf("key %q is not a standard base64 Ed25519 public key", k.Kid)
+		pub, err := signing.ParsePublic(k.Key)
+		if k.Kid == "" || err != nil {
+			return nil, fmt.Errorf("key %q is not a standard base64 Ed25519 or ML-DSA-65 public key", k.Kid)
 		}
 		tk := token.Key{Kid: k.Kid, Public: pub}
 		for _, s := range k.Scopes {

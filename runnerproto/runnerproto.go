@@ -6,12 +6,12 @@ package runnerproto
 import (
 	"bytes"
 	"context"
-	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/majorcontext/motte/signing"
 	"io"
 	"net/http"
 	"strings"
@@ -92,7 +92,7 @@ func Decode(body []byte) (Request, error) {
 }
 
 // MintCheckToken signs a check token for repo. A runner sends it as the bearer credential of PostResult.
-func MintCheckToken(kid string, key ed25519.PrivateKey, repo, subject string, exp time.Time) (string, error) {
+func MintCheckToken(kid string, key *signing.Private, repo, subject string, exp time.Time) (string, error) {
 	return token.Signer{Kid: kid, Key: key}.Mint(token.Claims{Scope: token.ScopeCheck, Repo: repo, Subject: subject, Exp: exp.Unix()})
 }
 

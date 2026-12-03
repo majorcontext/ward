@@ -2,7 +2,6 @@ package main
 
 import (
 	"bytes"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -345,7 +344,7 @@ func TestLandCommandPrintsTheCommitMappingAndFailsOnConflict(t *testing.T) {
 	h.protectMain()
 
 	env := map[string]string{"WARD_URL": "http://" + h.addr, "WARD_KID": "c",
-		"WARD_KEY_FILE": h.writeFile("caller.key", base64.StdEncoding.EncodeToString(h.callerSK.Seed()))}
+		"WARD_KEY_FILE": h.writeFile("caller.key", pemOf(t, h.callerSK))}
 	run := func(args ...string) (int, string, string) {
 		var out, errOut bytes.Buffer
 		code := runLand(t.Context(), args, func(k string) string { return env[k] }, time.Now, &out, &errOut)

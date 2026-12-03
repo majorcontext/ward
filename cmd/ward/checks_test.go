@@ -3,7 +3,6 @@ package main
 import (
 	"bytes"
 	"database/sql"
-	"encoding/base64"
 	"errors"
 	"net/http"
 	"path/filepath"
@@ -299,7 +298,7 @@ func TestLandCommandWaitsForChecksAndReportsAFailedCheck(t *testing.T) {
 	h.branchFrom(base, "feature/ok", "c.txt", "c\n")
 	h.branchFrom(base, "feature/bad", "d.txt", "d\n")
 	env := map[string]string{"WARD_URL": p.URL, "WARD_KID": "c",
-		"WARD_KEY_FILE": h.writeFile("caller.key", base64.StdEncoding.EncodeToString(h.callerSK.Seed()))}
+		"WARD_KEY_FILE": h.writeFile("caller.key", pemOf(t, h.callerSK))}
 	h.fetchAll()
 	start := func(branch string) (*signalWriter, *bytes.Buffer, <-chan int) {
 		out, errOut, done := &signalWriter{want: "checking unit\n", seen: make(chan struct{})}, &bytes.Buffer{}, make(chan int, 1)

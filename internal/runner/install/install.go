@@ -3,9 +3,6 @@
 package install
 
 import (
-	"crypto/ed25519"
-	"crypto/rand"
-	"encoding/base64"
 	"errors"
 	"fmt"
 	"io"
@@ -14,6 +11,7 @@ import (
 	"strings"
 	"text/template"
 
+	"github.com/majorcontext/motte/signing"
 	"github.com/majorcontext/ward/internal/config"
 )
 
@@ -170,14 +168,18 @@ func ensureKey(o Options, uid, gid int, chown bool) (string, error) {
 	path := o.path(o.KeyFile)
 	_, statErr := os.Stat(path)
 	if errors.Is(statErr, os.ErrNotExist) {
-		_, priv, err := ed25519.GenerateKey(rand.Reader)
+		priv, err := signing.Generate()
+		if err != nil {
+			return "", err
+		}
+		pemText, err := priv.PEM()
 		if err != nil {
 			return "", err
 		}
 		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 			return "", err
 		}
-		if err := os.WriteFile(path, []byte(base64.StdEncoding.EncodeToString(priv.Seed())+"\n"), 0o600); err != nil {
+		if err := os.WriteFile(path, pemText, 0o600); err != nil {
 			return "", err
 		}
 	}
@@ -188,7 +190,7 @@ func ensureKey(o Options, uid, gid int, chown bool) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("key file %s: %w", o.KeyFile, err)
 	}
-	return base64.StdEncoding.EncodeToString(key.Public().(ed25519.PublicKey)), nil
+	return key.Public().String(), nil
 }
 
 var (

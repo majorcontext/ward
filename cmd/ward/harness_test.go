@@ -3,9 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
-	"crypto/ed25519"
 	"crypto/hmac"
-	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
@@ -33,6 +31,7 @@ import (
 	"github.com/majorcontext/motte/grant"
 	"github.com/majorcontext/motte/testserver"
 
+	"github.com/majorcontext/motte/signing"
 	"github.com/majorcontext/ward/internal/check"
 	"github.com/majorcontext/ward/internal/config"
 	"github.com/majorcontext/ward/internal/identity/identitytest"
@@ -214,8 +213,8 @@ type harness struct {
 	secret   string
 	notes    chan string
 	cursor   string
-	callerSK ed25519.PrivateKey
-	callerPK ed25519.PublicKey
+	callerSK *signing.Private
+	callerPK signing.Public
 	hist     history
 
 	// http makes the mirror reach the remote over HTTP, which a test needs for the transport, the credential or a held request.
@@ -261,7 +260,8 @@ func buildHarness(t *testing.T, motte *testserver.Server, rem *remote) *harness 
 	t.Parallel()
 	h := &harness{t: t, motte: motte, remote: rem, dataDir: t.TempDir(), files: t.TempDir(),
 		secret: strings.Repeat("h", 32), notes: make(chan string, 4096), counts: map[string]int{}, landRecord: make(chan struct{}, 4)}
-	h.callerPK, h.callerSK, _ = ed25519.GenerateKey(rand.Reader)
+	h.callerSK = mustGenerate(t)
+	h.callerPK = h.callerSK.Public()
 	if err := os.WriteFile(filepath.Join(h.dataDir, "state.db"), stateTemplate, 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -440,10 +440,10 @@ func (h *harness) startWard(o wardOpts) *wardProc {
 	if o.refs == nil {
 		o.refs = []string{"feature/*"}
 	}
-	seed := base64.StdEncoding.EncodeToString(h.motte.Operator.Key.Seed())
+	seed := pemOf(h.t, h.motte.Operator.Key)
 	var keys []map[string]any
 	for _, kid := range []string{"c", "c2", "c3"} {
-		keys = append(keys, map[string]any{"kid": kid, "key": base64.StdEncoding.EncodeToString(h.callerPK), "scopes": []string{"read", "operator", "land", "check", "runner"}})
+		keys = append(keys, map[string]any{"kid": kid, "key": h.callerPK.String(), "scopes": []string{"read", "operator", "land", "check", "runner"}})
 	}
 	trusted, _ := json.Marshal(keys)
 	dataDir, credFile := h.dataDir, h.credFile()
@@ -875,4 +875,22 @@ func (g seenGrant) claims(t testing.TB) grant.Claims {
 		t.Fatalf("grant of %s %s is not readable: %v", g.method, g.path, err)
 	}
 	return c
+}
+
+func mustGenerate(t testing.TB) *signing.Private {
+	t.Helper()
+	k, err := signing.Generate()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return k
+}
+
+func pemOf(t testing.TB, k *signing.Private) string {
+	t.Helper()
+	p, err := k.PEM()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(p)
 }

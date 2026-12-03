@@ -2,12 +2,12 @@ package mirror
 
 import (
 	"context"
-	"crypto/ed25519"
 	"strings"
 	"time"
 
 	"github.com/majorcontext/motte/client"
 	"github.com/majorcontext/motte/grant"
+	"github.com/majorcontext/motte/signing"
 )
 
 const (
@@ -20,7 +20,7 @@ const (
 type MotteConfig struct {
 	URL string
 	Kid string
-	Key ed25519.PrivateKey
+	Key *signing.Private
 }
 
 type motteSigner struct {
