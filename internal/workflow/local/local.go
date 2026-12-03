@@ -12,6 +12,7 @@ import (
 type Config struct {
 	Step    workflow.Step
 	Pending workflow.Pending
+	Clock   workflow.Clock
 	Log     *slog.Logger
 }
 
@@ -27,6 +28,9 @@ type Driver struct {
 var _ workflow.Driver = (*Driver)(nil)
 
 func New(cfg Config) *Driver {
+	if cfg.Clock == nil {
+		cfg.Clock = wall{}
+	}
 	if cfg.Log == nil {
 		cfg.Log = slog.New(slog.DiscardHandler)
 	}
@@ -107,10 +111,12 @@ func (d *Driver) run(ctx context.Context, key workflow.Key, wake chan struct{}) 
 		d.mu.Unlock()
 		delay := workflow.Retry(failures)
 		if failures == 0 {
-			delay = next.At.Sub(time.Now())
+			if delay = next.At.Sub(d.cfg.Clock.Now()); delay <= 0 {
+				continue
+			}
 		}
 		select {
-		case <-time.After(delay):
+		case <-d.cfg.Clock.After(delay):
 		case <-wake:
 		case <-ctx.Done():
 		}
@@ -122,3 +128,8 @@ func (d *Driver) release(key workflow.Key) {
 	delete(d.slots, key)
 	d.mu.Unlock()
 }
+
+type wall struct{}
+
+func (wall) Now() time.Time                         { return time.Now() }
+func (wall) After(d time.Duration) <-chan time.Time { return time.After(d) }

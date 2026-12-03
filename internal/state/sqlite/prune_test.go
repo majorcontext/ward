@@ -36,7 +36,7 @@ func TestPruneKeepsOpenRowsAndRowsThatEndedLater(t *testing.T) {
 		if _, err := s.AddResult(ctx, check.Result{RequestID: id, Repo: "r", Tree: id, Hash: "h", Env: "e", Status: check.StatusFail}); err != nil {
 			t.Fatal(err)
 		}
-		if err := s.SaveLand(ctx, land.Land{ID: id, Repo: "r", Ref: "main", State: land.Failed}); err != nil {
+		if err := s.SaveLands(ctx, land.Land{ID: id, Repo: "r", Ref: "main", State: land.Failed}); err != nil {
 			t.Fatal(err)
 		}
 	}

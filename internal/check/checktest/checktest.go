@@ -4,6 +4,7 @@ package checktest
 import (
 	"context"
 	"errors"
+	"fmt"
 	"testing"
 	"time"
 
@@ -87,6 +88,26 @@ func Run(t *testing.T, newStore func(t *testing.T) check.Store) {
 		got, err := s.Results(ctx, "r", "a", "h", "e", "")
 		if err != nil || len(got) != 1 || got[0].RequestID != "a" || got[0].Status != check.StatusFail {
 			t.Fatalf("results = %+v, %v", got, err)
+		}
+	})
+	t.Run("no request opens for a key that has a fail after the mark of the caller", func(t *testing.T) {
+		s := newStore(t)
+		if _, _, err := s.OpenRequest(ctx, req("a", "t")); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.AddResult(ctx, res("a", "t", check.StatusFail)); err != nil {
+			t.Fatal(err)
+		}
+		id, _ := s.MaxResultID(ctx)
+		for _, c := range []struct {
+			after   int64
+			created bool
+		}{{id - 1, false}, {id, true}} {
+			r := req("b"+fmt.Sprint(c.after), "t")
+			r.FailedAfter = &c.after
+			if _, created, err := s.OpenRequest(ctx, r); err != nil || created != c.created {
+				t.Fatalf("mark %d: created %v, err %v, want created %v", c.after, created, err, c.created)
+			}
 		}
 	})
 	t.Run("a result of a change key belongs to its base tree only", func(t *testing.T) {

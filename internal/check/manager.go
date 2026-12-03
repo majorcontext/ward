@@ -54,10 +54,11 @@ type Manager struct {
 	clock   Clock
 	log     *slog.Logger
 
-	mu      sync.Mutex
-	changed chan struct{}
-	ctx     context.Context
-	wg      sync.WaitGroup
+	mu       sync.Mutex
+	changed  chan struct{}
+	onResult func(repo string)
+	ctx      context.Context
+	wg       sync.WaitGroup
 }
 
 // New returns a manager. wake tells the polling runners that a request is open; it may be nil. A nil clock means the wall clock.
@@ -100,11 +101,21 @@ func (m *Manager) Changed() <-chan struct{} {
 	return m.changed
 }
 
-func (m *Manager) broadcast() {
+func (m *Manager) OnResult(f func(repo string)) {
+	m.mu.Lock()
+	m.onResult = f
+	m.mu.Unlock()
+}
+
+func (m *Manager) broadcast(repo string) {
 	m.mu.Lock()
 	close(m.changed)
 	m.changed = make(chan struct{})
+	f := m.onResult
 	m.mu.Unlock()
+	if f != nil {
+		f(repo)
+	}
 }
 
 // Runner returns the runner of a repository.
@@ -151,6 +162,16 @@ func (m *Manager) Verdict(ctx context.Context, repo, tree, baseTree string, c Ch
 
 // Ensure makes sure that a request for check c of tree is open, and starts its delivery when it opens one.
 func (m *Manager) Ensure(ctx context.Context, repo, tree, commit, base, baseTree string, c Check) error {
+	return m.ensure(ctx, repo, tree, commit, base, baseTree, c, nil)
+}
+
+// EnsureAfter is Ensure for a land with the given mark: it opens no request when the key has a fail after the mark, so a fail
+// that arrives while a land reads its verdicts does not make a second request.
+func (m *Manager) EnsureAfter(ctx context.Context, mark int64, repo, tree, commit, base, baseTree string, c Check) error {
+	return m.ensure(ctx, repo, tree, commit, base, baseTree, c, &mark)
+}
+
+func (m *Manager) ensure(ctx context.Context, repo, tree, commit, base, baseTree string, c Check, failedAfter *int64) error {
 	r, ok := m.runners[repo]
 	if !ok {
 		return ErrNoRunner
@@ -159,7 +180,7 @@ func (m *Manager) Ensure(ctx context.Context, repo, tree, commit, base, baseTree
 	if err != nil {
 		return err
 	}
-	req, created, err := m.store.OpenRequest(ctx, Request{ID: id, Repo: repo, Tree: tree, Commit: commit, Check: c, Hash: c.Hash(), Env: r.Env, Base: base, BaseTree: baseTree, KeyBase: KeyBase(c, baseTree), Open: true})
+	req, created, err := m.store.OpenRequest(ctx, Request{ID: id, Repo: repo, Tree: tree, Commit: commit, Check: c, Hash: c.Hash(), Env: r.Env, Base: base, BaseTree: baseTree, KeyBase: KeyBase(c, baseTree), Open: true, FailedAfter: failedAfter})
 	if err != nil {
 		return err
 	}
@@ -197,7 +218,7 @@ func (m *Manager) Post(ctx context.Context, repo, kid string, p Posted) error {
 		return err
 	}
 	if added {
-		m.broadcast()
+		m.broadcast(req.Repo)
 	}
 	return nil
 }

@@ -32,6 +32,7 @@ type kind int
 const (
 	proceed kind = iota
 	aborted
+	waiting
 	retry
 	failed
 	landed
@@ -53,16 +54,6 @@ type outcome struct {
 // callPause is the time between two sends of the same land call that had no definite answer.
 const callPause = 2 * time.Second
 
-// pause waits callPause on the clock of the service. It returns false when the service stops first.
-func (s *Service) pause(ctx context.Context) bool {
-	select {
-	case <-s.clock.After(callPause):
-		return true
-	case <-ctx.Done():
-		return false
-	}
-}
-
 // noAnswer reports whether err leaves open that motte did the land call: vcs_land_timeout, a passed deadline, a failure of
 // transport, or a 5xx answer. A local fault and any other 4xx answer are not in the class, so they end as internal_error.
 func noAnswer(err error) bool {
@@ -82,17 +73,17 @@ func noAnswer(err error) bool {
 }
 
 // storeFailure ends the attempt with no change to the land, so that a restart or the next land of the ref resumes it.
-func (s *Service) storeFailure(err error) outcome {
-	if s.ctx.Err() != nil {
+func (s *Service) storeFailure(ctx context.Context, err error) outcome {
+	if ctx.Err() != nil {
 		return outcome{kind: aborted}
 	}
 	return outcome{kind: aborted, storeErr: err}
 }
 
 // refusal maps an error of motte to the end of the attempt.
-func (s *Service) refusal(err error) outcome {
+func (s *Service) refusal(ctx context.Context, err error) outcome {
 	switch {
-	case s.ctx.Err() != nil:
+	case ctx.Err() != nil:
 		return outcome{kind: aborted}
 	case errors.Is(err, client.ErrLandConflict):
 		paths := client.ConflictPaths(err)
@@ -113,12 +104,7 @@ func (s *Service) refusal(err error) outcome {
 	return outcome{kind: failed, err: &Error{Code: CodeInternal, Message: "internal error"}}
 }
 
-// judge waits until the checks have a verdict for the tree of each member, in order, up to the first member that has a fail.
-// It sends a request for each pending check, and it records the verdicts after each read. It returns the number of members
-// that passed. A fail ends the wait only after every member before it has passed, and its outcome is the end of the member
-// at that index.
 func (s *Service) judge(ctx context.Context, repo string, ms []*member) (pass int, out outcome) {
-	polls := 0
 	asked := map[string]bool{}
 	ctx, end := span(ctx, "ward.land.checks", attribute.Int("trees", len(ms)))
 	defer func() {
@@ -126,68 +112,60 @@ func (s *Service) judge(ctx context.Context, repo string, ms []*member) (pass in
 		if out.kind == failed || out.storeErr != nil {
 			err = errCheckEnd
 		}
-		end(err, attribute.Int("polls", polls), attribute.Int("passed", pass), attribute.Bool("aborted", out.kind == aborted))
+		end(err, attribute.Int("passed", pass), attribute.Bool("aborted", out.kind == aborted))
 	}()
-	for {
-		polls++
-		changed := s.checks.Changed()
-		pending, failure, failAt := false, outcome{}, -1
-		for i, m := range ms {
-			dirty, waits := false, false
-			for ci, c := range m.checks {
-				v, err := s.checks.Verdict(ctx, repo, m.item.Tree, m.fromTree, c, m.l.Mark)
-				if err != nil {
-					return 0, s.storeFailure(err)
+	pending, failure, failAt := false, outcome{}, -1
+	for i, m := range ms {
+		dirty, waits := false, false
+		for ci, c := range m.checks {
+			v, err := s.checks.Verdict(ctx, repo, m.item.Tree, m.fromTree, c, m.l.Mark)
+			if err != nil {
+				return 0, s.storeFailure(ctx, err)
+			}
+			dirty = dirty || m.l.Checks[ci].State != v.State
+			m.l.Checks[ci].State = v.State
+			switch {
+			case v.State == check.Fail && failAt < 0:
+				failAt = i
+				failure = outcome{kind: failed, err: &Error{Code: CodeCheckFailed, Message: fmt.Sprintf("check %q failed", c.Name),
+					Details: map[string]any{"check": c.Name, "summary": v.Result.Summary, "log_url": v.Result.LogURL}}}
+			case v.State == check.Pending && failAt < 0:
+				waits = true
+				key := m.item.Tree + " " + c.Hash() + " " + check.KeyBase(c, m.fromTree)
+				if asked[key] {
+					continue
 				}
-				dirty = dirty || m.l.Checks[ci].State != v.State
-				m.l.Checks[ci].State = v.State
-				switch {
-				case v.State == check.Fail && failAt < 0:
-					failAt = i
-					failure = outcome{kind: failed, err: &Error{Code: CodeCheckFailed, Message: fmt.Sprintf("check %q failed", c.Name),
-						Details: map[string]any{"check": c.Name, "summary": v.Result.Summary, "log_url": v.Result.LogURL}}}
-				case v.State == check.Pending && failAt < 0:
-					waits = true
-					key := m.item.Tree + " " + c.Hash() + " " + check.KeyBase(c, m.fromTree)
-					if asked[key] {
-						continue
-					}
-					asked[key] = true
-					if err := s.checks.Ensure(ctx, repo, m.item.Tree, m.item.Tip, m.from, m.fromTree, c); err != nil {
-						return 0, s.storeFailure(err)
-					}
+				asked[key] = true
+				if err := s.checks.EnsureAfter(ctx, m.l.Mark, repo, m.item.Tree, m.item.Tip, m.from, m.fromTree, c); err != nil {
+					return 0, s.storeFailure(ctx, err)
 				}
 			}
-			if dirty {
-				if err := s.save(m.l, m.l.State); err != nil {
-					return 0, s.storeFailure(err)
-				}
+		}
+		if dirty {
+			if err := s.save(ctx, m.l, m.l.State); err != nil {
+				return 0, s.storeFailure(ctx, err)
 			}
-			if failAt >= 0 {
-				break
-			}
-			pending = pending || waits
 		}
-		switch {
-		case failAt >= 0 && !pending:
-			return failAt, failure
-		case failAt < 0 && !pending:
-			return len(ms), outcome{}
+		if failAt >= 0 {
+			break
 		}
-		select {
-		case <-changed:
-		case <-ctx.Done():
-			return 0, outcome{kind: aborted}
-		}
+		pending = pending || waits
 	}
+	switch {
+	case failAt >= 0 && !pending:
+		return failAt, failure
+	case failAt < 0 && !pending:
+		return len(ms), outcome{}
+	}
+	return 0, outcome{kind: waiting}
 }
 
 // land is step 5. It stores the call before it sends it, so that a restart repeats the same call.
 func (s *Service) land(ctx context.Context, merger *client.Client, l *Land, base, head string, branchGen int64) outcome {
 	l.Attempt++
 	l.Call = &Call{Base: base, Head: head, Tree: l.Tree, BranchGen: branchGen}
-	if err := s.save(l, Landing); err != nil {
-		return s.storeFailure(err)
+	if err := s.save(ctx, l, Landing); err != nil {
+		return s.storeFailure(ctx, err)
 	}
 	return s.send(ctx, merger, l)
 }
@@ -199,26 +177,51 @@ func (s *Service) send(ctx context.Context, merger *client.Client, l *Land) outc
 	ctx, end := span(ctx, "ward.land.send", attribute.Int("attempt", l.Attempt))
 	res, err := merger.Land(ctx, l.Repo, api.LandRequest{ID: fmt.Sprintf("%s-%d", l.ID, l.Attempt), Ref: l.Ref, Base: c.Base, Head: c.Head, ExpectTree: c.Tree})
 	end(err)
-	if err != nil && s.ctx.Err() == nil && noAnswer(err) {
+	if err != nil && ctx.Err() == nil && noAnswer(err) {
 		return outcome{kind: retry, retryCode: CodeTimeout, keepCall: true}
 	}
 	if err != nil {
-		return s.refusal(err)
+		return s.refusal(ctx, err)
 	}
 	return outcome{kind: landed, landed: res, branchGen: c.BranchGen}
 }
 
-// save stores the land in state st. It wakes the readers of the land when the state changed.
-func (s *Service) save(l *Land, st State) error {
-	changed := l.State != st
-	l.State = st
-	if err := s.store.SaveLand(s.ctx, *l); err != nil {
+type change struct {
+	l  *Land
+	st State
+}
+
+func queued(ls []*Land) []change {
+	cs := make([]change, len(ls))
+	for i, l := range ls {
+		cs[i] = change{l, Queued}
+	}
+	return cs
+}
+
+// saveAll writes the records of one decision in one store transaction. It wakes the readers of the lands when a state changed.
+func (s *Service) saveAll(ctx context.Context, cs ...change) error {
+	ls := make([]Land, len(cs))
+	changed := false
+	for i, c := range cs {
+		changed = changed || c.l.State != c.st
+		c.l.State = c.st
+		if c.st == Queued {
+			c.l.Trial = nil
+		}
+		ls[i] = *c.l
+	}
+	if err := s.store.SaveLands(ctx, ls...); err != nil {
 		return err
 	}
 	if changed {
 		s.notify()
 	}
 	return nil
+}
+
+func (s *Service) save(ctx context.Context, l *Land, st State) error {
+	return s.saveAll(ctx, change{l, st})
 }
 
 // deletable reports whether the branch of a landed land may go: it is no ref that a land may target and no protected ref of
@@ -235,9 +238,9 @@ func (s *Service) deletable(ctx context.Context, l *Land) bool {
 	return !slices.ContainsFunc(patterns, func(p string) bool { return RefMatches(p, l.Branch) })
 }
 
-// finish deletes the branch of a landed land, and records the end.
-func (s *Service) finish(l *Land, out outcome) error {
-	ctx := s.ctx
+// finish deletes the branch of a landed land, and records the end. After a failed land it sets the lands of rest back to the
+// queue in the same transaction.
+func (s *Service) finish(ctx context.Context, l *Land, out outcome, rest ...*Land) error {
 	merger := s.client(grant.ScopeMerge, l.Repo, l.Branch)
 	if out.kind == landed {
 		l.Tip, l.Generation, l.FastForward, l.Commits = out.landed.Tip, out.landed.Generation, out.landed.FastForward, out.landed.Commits
@@ -250,8 +253,8 @@ func (s *Service) finish(l *Land, out outcome) error {
 				s.log.Warn("land: the branch stays", "land", l.ID, "branch", l.Branch, "error", err.Error())
 			}
 		}
-		return s.save(l, Landed)
+		return s.save(ctx, l, Landed)
 	}
 	l.Error = out.err
-	return s.save(l, Failed)
+	return s.saveAll(ctx, append([]change{{l, Failed}}, queued(rest)...)...)
 }

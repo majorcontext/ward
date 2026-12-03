@@ -36,7 +36,7 @@ func (s *Service) runTrain(ctx context.Context, k Key, ls []Land) error {
 	reader, merger := s.client(grant.ScopeRead, k.Repo), s.client(grant.ScopeMerge, k.Repo, k.Ref)
 	tip, err := reader.Ref(ctx, k.Ref)
 	if err != nil {
-		return s.conclude(&ls[0], s.refusal(err))
+		return s.conclude(ctx, &ls[0], s.refusal(ctx, err))
 	}
 	checks, err := requiredChecks(ctx, reader, k.Repo, tip.Commit)
 	var fileErr fileError
@@ -46,52 +46,77 @@ func (s *Service) runTrain(ctx context.Context, k Key, ls []Land) error {
 	}
 	switch {
 	case missing != "":
-		return s.conclude(&ls[0], outcome{kind: failed, err: &Error{Code: CodeRequired, Message: fmt.Sprintf("the check file of the ref has no check %q", missing), Details: map[string]any{"check": missing}}})
+		return s.conclude(ctx, &ls[0], outcome{kind: failed, err: &Error{Code: CodeRequired, Message: fmt.Sprintf("the check file of the ref has no check %q", missing), Details: map[string]any{"check": missing}}})
 	case errors.As(err, &fileErr):
-		return s.conclude(&ls[0], outcome{kind: failed, err: &Error{Code: CodeInvalid, Message: fileErr.Error()}})
+		return s.conclude(ctx, &ls[0], outcome{kind: failed, err: &Error{Code: CodeInvalid, Message: fileErr.Error()}})
 	case err != nil:
-		return s.conclude(&ls[0], s.refusal(err))
+		return s.conclude(ctx, &ls[0], s.refusal(ctx, err))
 	case len(checks) > 0:
 		if _, ok := s.checks.Runner(k.Repo); !ok {
-			return s.conclude(&ls[0], s.refusal(check.ErrNoRunner))
+			return s.conclude(ctx, &ls[0], s.refusal(ctx, check.ErrNoRunner))
 		}
 	}
 	ms, trialErr := s.trial(ctx, reader, merger, k, tip.Commit, ls)
 	if trialErr.kind != proceed {
-		return s.conclude(&ls[0], trialErr)
+		return s.conclude(ctx, &ls[0], trialErr)
 	}
 	ms = s.policies(ctx, reader, k, checks, ms)
 	judged := slices.ContainsFunc(ms, func(m *member) bool { return len(m.checks) > 0 })
 	if judged {
 		if err := s.starts(ctx, reader, tip.Commit, ms); err != nil {
-			return s.conclude(ms[0].l, s.refusal(err))
+			return s.conclude(ctx, ms[0].l, s.refusal(ctx, err))
 		}
 		if err := s.begin(ctx, ms); err != nil {
-			return s.conclude(ms[0].l, s.storeFailure(err))
+			return s.conclude(ctx, ms[0].l, s.storeFailure(ctx, err))
 		}
 	}
+	return s.judgeAndLand(ctx, merger, ms)
+}
+
+func (s *Service) resume(ctx context.Context, k Key, ls []Land) error {
+	ms := make([]*member, len(ls))
+	for i := range ls {
+		t := ls[i].Trial
+		ms[i] = &member{l: &ls[i], head: t.Head, base: t.Base, gen: t.Generation, item: api.TrialItem{Tree: t.Tree, Tip: t.Tip}, from: t.From, fromTree: t.FromTree, checks: t.Checks}
+	}
+	if _, ok := s.checks.Runner(k.Repo); !ok {
+		switch i := slices.IndexFunc(ms, func(m *member) bool { return len(m.checks) > 0 }); {
+		case i == 0:
+			return s.conclude(ctx, ms[0].l, s.refusal(ctx, check.ErrNoRunner), lands(ms[1:])...)
+		case i > 0:
+			return s.judgeAndLand(ctx, s.client(grant.ScopeMerge, k.Repo, k.Ref), ms[:i], lands(ms[i:])...)
+		}
+	}
+	return s.judgeAndLand(ctx, s.client(grant.ScopeMerge, k.Repo, k.Ref), ms)
+}
+
+func (s *Service) judgeAndLand(ctx context.Context, merger *client.Client, ms []*member, after ...*Land) error {
+	repo := ms[0].l.Repo
 	pass, out := len(ms), outcome{}
-	if judged {
-		pass, out = s.judge(ctx, k.Repo, ms)
+	if slices.ContainsFunc(ms, func(m *member) bool { return len(m.checks) > 0 }) {
+		pass, out = s.judge(ctx, repo, ms)
 		if out.kind == aborted {
 			return out.storeErr
 		}
+		if out.kind == waiting {
+			return errWait
+		}
 	}
 	if out.kind == failed {
-		if err := s.finish(ms[pass].l, out); err != nil {
+		if err := s.finish(ctx, ms[pass].l, out, append(lands(ms[pass+1:]), after...)...); err != nil {
 			return err
 		}
 	}
 	for i := range ms[:pass] {
 		ms[i].l.Tree = ms[i].item.Tree
-		if err := s.conclude(ms[i].l, s.land(ctx, merger, ms[i].l, ms[i].base, ms[i].head, ms[i].gen)); err != nil {
+		if err := s.conclude(ctx, ms[i].l, s.land(ctx, merger, ms[i].l, ms[i].base, ms[i].head, ms[i].gen), append(lands(ms[i+1:pass]), after...)...); err != nil {
 			return err
 		}
 		if ms[i].l.State != Landed {
-			return s.requeue(ms[i+1 : pass])
+			return nil
 		}
 	}
-	return s.requeue(ms[min(pass+1, len(ms)):])
+	return nil
 }
 
 // trial reads the branch of each land and makes the trial land. It returns the members that landed in the trial, up to the
@@ -105,7 +130,7 @@ func (s *Service) trial(ctx context.Context, reader, merger *client.Client, k Ke
 		if err != nil {
 			if i == 0 {
 				end(err)
-				return nil, s.refusal(err)
+				return nil, s.refusal(ctx, err)
 			}
 			break
 		}
@@ -113,7 +138,7 @@ func (s *Service) trial(ctx context.Context, reader, merger *client.Client, k Ke
 		if err != nil {
 			if i == 0 {
 				end(err)
-				return nil, s.refusal(err)
+				return nil, s.refusal(ctx, err)
 			}
 			break
 		}
@@ -123,7 +148,7 @@ func (s *Service) trial(ctx context.Context, reader, merger *client.Client, k Ke
 	res, err := merger.LandTrial(ctx, k.Repo, api.TrialRequest{Tip: tip, Changes: changes})
 	end(err)
 	if err != nil {
-		return nil, s.refusal(err)
+		return nil, s.refusal(ctx, err)
 	}
 	if len(res.Items) != len(ms) {
 		s.log.Error("land", "error", "the trial answered a different number of items")
@@ -207,44 +232,43 @@ func (s *Service) begin(ctx context.Context, ms []*member) error {
 			m.l.Checks[i] = CheckState{Name: c.Name, State: check.Pending}
 		}
 	}
-	for _, m := range ms {
-		if err := s.save(m.l, Checking); err != nil {
-			return err
-		}
+	cs := make([]change, len(ms))
+	for i, m := range ms {
+		m.l.Trial = &Trial{Head: m.head, Base: m.base, Generation: m.gen, Tree: m.item.Tree, Tip: m.item.Tip, From: m.from, FromTree: m.fromTree, Checks: m.checks}
+		cs[i] = change{m.l, Checking}
 	}
-	return nil
+	return s.saveAll(ctx, cs...)
 }
 
-// requeue sets the members that the train did not end back to the queue.
-func (s *Service) requeue(ms []*member) error {
-	for _, m := range ms {
-		if err := s.save(m.l, Queued); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-// conclude applies the end of one pass to a land: it records an end, counts a retry, or keeps a call that had no answer.
-func (s *Service) conclude(l *Land, out outcome) error {
+// conclude applies the end of one pass to a land: it records an end, counts a retry, or keeps a call that had no answer. Unless
+// the land landed, it sets the lands of rest back to the queue in the same transaction.
+func (s *Service) conclude(ctx context.Context, l *Land, out outcome, rest ...*Land) error {
 	switch out.kind {
 	case aborted:
 		return out.storeErr
 	case landed, failed:
-		return s.finish(l, out)
+		return s.finish(ctx, l, out, rest...)
 	case retry:
 		if out.keepCall {
-			s.pause(s.ctx)
-			return nil
+			l.Call.NotBefore = s.clock.Now().Add(callPause)
+			return s.saveAll(ctx, append([]change{{l, l.State}}, queued(rest)...)...)
 		}
 		if l.Retries >= maxRetries {
-			return s.finish(l, outcome{kind: failed, err: &Error{Code: out.retryCode, Message: "the ref kept moving or motte kept timing out"}})
+			return s.finish(ctx, l, outcome{kind: failed, err: &Error{Code: out.retryCode, Message: "the ref kept moving or motte kept timing out"}}, rest...)
 		}
 		l.Retries++
 		l.Call = nil
-		return s.save(l, Queued)
+		return s.saveAll(ctx, append([]change{{l, Queued}}, queued(rest)...)...)
 	}
 	return nil
+}
+
+func lands(ms []*member) []*Land {
+	ls := make([]*Land, len(ms))
+	for i, m := range ms {
+		ls[i] = m.l
+	}
+	return ls
 }
 
 // refusedCode reports whether a trial item with this code says that the change itself cannot land.

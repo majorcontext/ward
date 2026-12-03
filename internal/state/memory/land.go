@@ -40,11 +40,13 @@ func (s *Store) NextLands(_ context.Context, key land.Key, n int) ([]land.Land, 
 	return out, nil
 }
 
-func (s *Store) SaveLand(_ context.Context, l land.Land) error {
+func (s *Store) SaveLands(_ context.Context, ls ...land.Land) error {
 	defer s.lock()()
-	for _, have := range s.lands {
-		if have.ID == l.ID {
-			*have = clone(l)
+	for _, l := range ls {
+		for _, have := range s.lands {
+			if have.ID == l.ID {
+				*have = clone(l)
+			}
 		}
 	}
 	return nil

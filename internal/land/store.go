@@ -2,9 +2,11 @@ package land
 
 import (
 	"context"
+	"time"
 
 	"github.com/majorcontext/motte/api"
 
+	"github.com/majorcontext/ward/internal/check"
 	"github.com/majorcontext/ward/wardapi"
 )
 
@@ -42,6 +44,8 @@ type Call struct {
 	Head      string `json:"head"`
 	Tree      string `json:"tree"`
 	BranchGen int64  `json:"branch_generation"`
+	// NotBefore is the time before which the call is not sent again after it had no definite answer.
+	NotBefore time.Time `json:"not_before,omitzero"`
 	// ID is the land id that motte sees when the call lands a batch. It is empty for a call of one land.
 	ID string `json:"id,omitempty"`
 	// Tip, FastForward and Commits are the part of a batch that belongs to this land.
@@ -71,6 +75,18 @@ type Land struct {
 	Mark          int64              `json:"mark"`
 	Attempt       int                `json:"attempt"`
 	Call          *Call              `json:"call,omitempty"`
+	Trial         *Trial             `json:"trial,omitempty"`
+}
+
+type Trial struct {
+	Head       string        `json:"head"`
+	Base       string        `json:"base"`
+	Generation int64         `json:"generation"`
+	Tree       string        `json:"tree"`
+	Tip        string        `json:"tip"`
+	From       string        `json:"from"`
+	FromTree   string        `json:"from_tree"`
+	Checks     []check.Check `json:"checks"`
 }
 
 // Key names the queue of a land.
@@ -83,7 +99,8 @@ type Store interface {
 	Land(ctx context.Context, id string) (Land, bool, error)
 	// NextLands returns up to n of the oldest lands of the key that have not ended, oldest first.
 	NextLands(ctx context.Context, key Key, n int) ([]Land, error)
-	SaveLand(ctx context.Context, l Land) error
+	// SaveLands writes the lands in one transaction: all of them change, or none.
+	SaveLands(ctx context.Context, ls ...Land) error
 	// UnfinishedKeys returns the key of every land that has not ended.
 	UnfinishedKeys(ctx context.Context) ([]Key, error)
 }

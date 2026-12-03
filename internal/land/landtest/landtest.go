@@ -72,7 +72,7 @@ func Run(t *testing.T, newStore func(t *testing.T) land.Store) {
 		}
 		a, _, _ := s.Land(ctx, "a")
 		a.State = land.Landed
-		if err := s.SaveLand(ctx, a); err != nil {
+		if err := s.SaveLands(ctx, a); err != nil {
 			t.Fatal(err)
 		}
 		if got := next(10); !slices.Equal(got, []string{"b", "d"}) {
@@ -80,11 +80,30 @@ func Run(t *testing.T, newStore func(t *testing.T) land.Store) {
 		}
 		b, _, _ := s.Land(ctx, "b")
 		b.State, b.Attempt = land.Checking, 2
-		if err := s.SaveLand(ctx, b); err != nil {
+		if err := s.SaveLands(ctx, b); err != nil {
 			t.Fatal(err)
 		}
 		if got, _, _ := s.Land(ctx, "b"); got.Attempt != 2 || got.State != land.Checking {
 			t.Fatalf("saved land = %+v", got)
+		}
+	})
+	t.Run("save lands writes every land that it is given", func(t *testing.T) {
+		s := newStore(t)
+		for _, l := range []land.Land{mk("a", "r", "main"), mk("b", "r", "main")} {
+			if err := s.InsertLand(ctx, l); err != nil {
+				t.Fatal(err)
+			}
+		}
+		a, _, _ := s.Land(ctx, "a")
+		b, _, _ := s.Land(ctx, "b")
+		a.State, b.State = land.Failed, land.Checking
+		if err := s.SaveLands(ctx, a, b); err != nil {
+			t.Fatal(err)
+		}
+		ga, _, _ := s.Land(ctx, "a")
+		gb, _, _ := s.Land(ctx, "b")
+		if ga.State != land.Failed || gb.State != land.Checking {
+			t.Fatalf("a = %v, b = %v after one save of both", ga.State, gb.State)
 		}
 	})
 	t.Run("unfinished keys list each key with a land that has not ended", func(t *testing.T) {
@@ -96,7 +115,7 @@ func Run(t *testing.T, newStore func(t *testing.T) land.Store) {
 		}
 		c, _, _ := s.Land(ctx, "c")
 		c.State = land.Failed
-		if err := s.SaveLand(ctx, c); err != nil {
+		if err := s.SaveLands(ctx, c); err != nil {
 			t.Fatal(err)
 		}
 		got, err := s.UnfinishedKeys(ctx)

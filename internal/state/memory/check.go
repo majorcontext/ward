@@ -17,6 +17,15 @@ func (s *Store) keyHasPass(r check.Request) bool {
 	return false
 }
 
+func (s *Store) keyHasFailAfter(r check.Request, id int64) bool {
+	for _, res := range s.results {
+		if res.Repo == r.Repo && res.Tree == r.Tree && res.Hash == r.Hash && res.Env == r.Env && res.KeyBase == r.KeyBase && res.Status != check.StatusPass && res.ID > id {
+			return true
+		}
+	}
+	return false
+}
+
 func (s *Store) findRequest(id string) *check.Request {
 	for _, r := range s.requests {
 		if r.ID == id {
@@ -39,7 +48,7 @@ func (s *Store) OpenRequest(_ context.Context, r check.Request) (check.Request, 
 			return clone(*cur), false, nil
 		}
 	}
-	if s.keyHasPass(r) {
+	if s.keyHasPass(r) || r.FailedAfter != nil && s.keyHasFailAfter(r, *r.FailedAfter) {
 		return r, false, nil
 	}
 	s.insertRequest(r)

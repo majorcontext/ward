@@ -16,6 +16,11 @@ type Step func(ctx context.Context, key Key) (Next, error)
 
 type Pending func(ctx context.Context) ([]Key, error)
 
+type Clock interface {
+	Now() time.Time
+	After(d time.Duration) <-chan time.Time
+}
+
 type Driver interface {
 	Start(ctx context.Context) error
 	Signal(ctx context.Context, key Key) error

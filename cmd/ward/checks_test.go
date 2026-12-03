@@ -138,6 +138,74 @@ func TestLandChecksTheNewCandidateWhenAnotherWriterMovesTheRefDuringTheChecks(t 
 	}
 }
 
+func TestLandLandsTheTrialledHeadWhenItsBranchMovesDuringTheChecks(t *testing.T) {
+	h, run := newLandHarness(t), newRunner(t)
+	p := h.startWard(wardOpts{noMirror: true, runner: run})
+	base := h.seedChecked(unitChecks)
+	h.branchFrom(base, "feature/x", "c.txt", "c\n")
+	l := h.postLand(p, "main", "feature/x", nil)
+	req := run.next()
+	h.awaitLand(p, l.ID, "checking")
+	h.push("feature/x", h.commitOn(base, h.with(base, "d.txt", "d\n"), "edit d.txt"), true)
+
+	p.answer(req, "pass", "ok")
+	done := h.awaitLand(p, l.ID, "landed")
+	h.git("fetch", "-q", "origin", "main")
+	if done.Tree != req.Tree || h.treeOf(h.mainTip()) != req.Tree || h.git("show", "FETCH_HEAD:c.txt") != "c" || len(run.extra()) != 0 {
+		t.Fatalf("land = %+v, main tree %s, checked tree %s, extra requests %v: the land must land the head that the checks judged", done, h.treeOf(h.mainTip()), req.Tree, run.extra())
+	}
+}
+
+func TestLandChangesNothingWhenTheWriteThatEndsOneLandAndRequeuesTheNextFails(t *testing.T) {
+	h, run := newLandHarness(t), newRunner(t)
+	logged := make(chan struct{}, 1)
+	hook := func(line string) {
+		if strings.Contains(line, "record the land") {
+			select {
+			case logged <- struct{}{}:
+			default:
+			}
+		}
+	}
+	h.logHook.Store(&hook)
+	p := h.startWard(wardOpts{noMirror: true, runner: run})
+	base := h.seedChecked(unitChecks)
+	first, req, queued := h.queueBehindACheck(p, run, base, "b", "c")
+	p.answer(req, "pass", "ok")
+	h.awaitLand(p, first.ID, "landed")
+	reqs := []runnerRequest{run.next(), run.next()}
+	db, err := sql.Open("sqlite", "file:"+filepath.Join(h.dataDir, "state.db")+"?_pragma=busy_timeout(5000)")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = db.Close() }()
+	if _, err := db.ExecContext(t.Context(), `CREATE TRIGGER failrequeue BEFORE UPDATE ON lands
+		WHEN NEW.body LIKE '%"state":"queued"%' BEGIN SELECT RAISE(ABORT, 'disk full'); END`); err != nil {
+		t.Fatal(err)
+	}
+	p.answer(reqs[0], "fail", "b breaks it")
+	p.answer(reqs[1], "pass", "ok")
+	<-logged
+	tok := h.landToken(h.repo)
+	_, b := p.landGet(tok, queued[0].ID, "")
+	_, c := p.landGet(tok, queued[1].ID, "")
+	if b.State != "checking" || c.State != "checking" {
+		t.Fatalf("b = %q, c = %q after a failed write: the failure of b and the requeue of c are one transaction, so neither may show", b.State, c.State)
+	}
+	if _, err := db.ExecContext(t.Context(), `DROP TRIGGER failrequeue`); err != nil {
+		t.Fatal(err)
+	}
+
+	alone := run.next()
+	p.answer(alone, "pass", "ok")
+	h.awaitLand(p, queued[0].ID, "failed")
+	landed := h.awaitLand(p, queued[1].ID, "landed")
+	h.git("fetch", "-q", "origin", "main")
+	if tree := h.git("ls-tree", "-r", "--name-only", "FETCH_HEAD"); strings.Contains(tree, "b.txt") || !strings.Contains(tree, "c.txt") || landed.Tree != alone.Tree || alone.Tree == reqs[1].Tree {
+		t.Fatalf("main holds %q, c = %+v: the land after a failed land must be judged again without it", tree, landed)
+	}
+}
+
 func TestLandSendsOneRequestForOneTreeWhenTwoLandsWait(t *testing.T) {
 	h, run := newLandHarness(t), newRunner(t)
 	p := h.startWard(wardOpts{noMirror: true, runner: run})

@@ -65,13 +65,20 @@ func (s *Store) NextLands(ctx context.Context, key land.Key, n int) ([]land.Land
 	return out, rows.Err()
 }
 
-func (s *Store) SaveLand(ctx context.Context, l land.Land) error {
-	raw, err := json.Marshal(l)
-	if err != nil {
-		return err
-	}
-	return s.exec(ctx, `UPDATE lands SET ended = ?, ended_at = CASE WHEN ended = 0 AND ? = 1 THEN ? ELSE ended_at END, body = ? WHERE id = ?`,
-		l.State.Ended(), l.State.Ended(), micro(s.now()), string(raw), l.ID)
+func (s *Store) SaveLands(ctx context.Context, ls ...land.Land) error {
+	return s.tx(ctx, func(tx *sql.Tx) error {
+		for _, l := range ls {
+			raw, err := json.Marshal(l)
+			if err != nil {
+				return err
+			}
+			if _, err := tx.ExecContext(ctx, `UPDATE lands SET ended = ?, ended_at = CASE WHEN ended = 0 AND ? = 1 THEN ? ELSE ended_at END, body = ? WHERE id = ?`,
+				l.State.Ended(), l.State.Ended(), micro(s.now()), string(raw), l.ID); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
 }
 
 func (s *Store) UnfinishedKeys(ctx context.Context) ([]land.Key, error) {

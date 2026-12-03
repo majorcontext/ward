@@ -25,6 +25,8 @@ import (
 	"github.com/majorcontext/motte/signing"
 
 	"github.com/majorcontext/ward/internal/check"
+	"github.com/majorcontext/ward/internal/workflow"
+	"github.com/majorcontext/ward/internal/workflow/local"
 )
 
 const (
@@ -36,11 +38,6 @@ const (
 	DefaultReadBudget = 10 * time.Second
 	// trainMax is the most lands that one trial land and one round of checks judge.
 	trainMax = 8
-	// sweepEvery is the time between two kicks of every queue that has lands.
-	sweepEvery = time.Minute
-	// storeBackoffMin and storeBackoffMax bound the wait before a worker retries a failed store operation.
-	storeBackoffMin = time.Second
-	storeBackoffMax = time.Minute
 )
 
 var tracer = otel.Tracer("github.com/majorcontext/ward/internal/land")
@@ -121,11 +118,11 @@ type Service struct {
 	clock  check.Clock
 	log    *slog.Logger
 
+	driver *local.Driver
+
 	mu      sync.Mutex
 	ctx     context.Context
-	workers map[Key]chan struct{}
 	changed chan struct{}
-	wg      sync.WaitGroup
 	// queued holds the time that each land of this process was accepted, for the span of its run.
 	queued sync.Map
 }
@@ -152,7 +149,12 @@ func New(cfg Config, store Store, checks *check.Manager, clock check.Clock, log 
 	if log == nil {
 		log = slog.New(slog.DiscardHandler)
 	}
-	return &Service{cfg: cfg, store: store, checks: checks, clock: clock, log: log, workers: map[Key]chan struct{}{}, changed: make(chan struct{})}
+	s := &Service{cfg: cfg, store: store, checks: checks, clock: clock, log: log, changed: make(chan struct{})}
+	s.driver = local.New(local.Config{Step: s.run, Pending: s.pending, Clock: clock})
+	if checks != nil {
+		checks.OnResult(s.onResult)
+	}
+	return s
 }
 
 // Start resumes every land that has not ended. The queues stop when ctx ends.
@@ -160,42 +162,36 @@ func (s *Service) Start(ctx context.Context) error {
 	s.mu.Lock()
 	s.ctx = ctx
 	s.mu.Unlock()
-	keys, err := s.store.UnfinishedKeys(ctx)
-	if err != nil {
-		return err
-	}
-	for _, k := range keys {
-		s.kick(k)
-	}
-	s.wg.Add(1)
-	go s.sweep(ctx)
-	return nil
+	return s.driver.Start(ctx)
 }
 
-// sweep kicks every queue that has lands, so that a lost worker restarts.
-func (s *Service) sweep(ctx context.Context) {
-	defer s.wg.Done()
-	for {
-		select {
-		case <-s.clock.After(sweepEvery):
-		case <-ctx.Done():
-			return
-		}
-		keys, err := s.store.UnfinishedKeys(ctx)
-		if err != nil {
-			if ctx.Err() == nil {
-				s.log.Error("sweep the land queues", "error", err.Error())
-			}
-			continue
-		}
-		for _, k := range keys {
+// Wait returns when every queue has stopped. Call it after the context of Start ends.
+func (s *Service) Wait() { s.driver.Wait() }
+
+func (s *Service) pending(ctx context.Context) ([]workflow.Key, error) {
+	keys, err := s.store.UnfinishedKeys(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]workflow.Key, len(keys))
+	for i, k := range keys {
+		out[i] = queueKey(k)
+	}
+	return out, nil
+}
+
+func (s *Service) onResult(repo string) {
+	keys, err := s.store.UnfinishedKeys(s.startCtx())
+	if err != nil {
+		s.log.Error("find the land queues of a check result", "repo", repo, "error", err.Error())
+		return
+	}
+	for _, k := range keys {
+		if k.Repo == repo {
 			s.kick(k)
 		}
 	}
 }
-
-// Wait returns when every queue has stopped. Call it after the context of Start ends.
-func (s *Service) Wait() { s.wg.Wait() }
 
 // ErrIDInUse means that the ID of a request belongs to a land of another repository, ref or branch.
 var ErrIDInUse = errors.New("land: the id belongs to another land")
@@ -325,6 +321,12 @@ func (s *Service) done() <-chan struct{} {
 	return s.ctx.Done()
 }
 
+func (s *Service) startCtx() context.Context {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.ctx
+}
+
 func (s *Service) reread(ctx context.Context, id string) (Land, bool, error) {
 	return s.store.Land(ctx, id)
 }
@@ -342,98 +344,71 @@ func (s *Service) notify() {
 	s.mu.Unlock()
 }
 
-// kick starts the worker of a key, or wakes it when it runs.
-func (s *Service) kick(k Key) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.ctx == nil || s.ctx.Err() != nil {
-		return
-	}
-	if wake, ok := s.workers[k]; ok {
-		select {
-		case wake <- struct{}{}:
-		default:
-		}
-		return
-	}
-	wake := make(chan struct{}, 1)
-	s.workers[k] = wake
-	s.wg.Add(1)
-	go s.work(k, wake)
+func queueKey(k Key) workflow.Key { return workflow.Key("land:" + k.Repo + ":" + k.Ref) }
+
+func parseKey(wk workflow.Key) Key {
+	rest := strings.TrimPrefix(string(wk), "land:")
+	i := strings.LastIndex(rest, ":")
+	return Key{rest[:i], rest[i+1:]}
 }
 
-// retire removes the worker of k unless a land arrived since it looked. It returns true when the worker must stop.
-func (s *Service) retire(k Key, wake chan struct{}) bool {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	select {
-	case <-wake:
-		return false
-	default:
-		delete(s.workers, k)
-		return true
-	}
-}
+func (s *Service) kick(k Key) { _ = s.driver.Signal(s.startCtx(), queueKey(k)) }
 
-func (s *Service) work(k Key, wake chan struct{}) {
-	defer s.wg.Done()
-	backoff := time.Duration(0)
-	for {
-		ls, err := s.store.NextLands(s.ctx, k, trainMax)
-		switch {
-		case err != nil:
-			if s.ctx.Err() == nil {
-				s.log.Error("read the land queue", "repo", k.Repo, "ref", k.Ref, "error", err.Error())
-			}
-		case len(ls) == 0:
-			if s.retire(k, wake) {
-				return
-			}
-			backoff = 0
-			continue
-		default:
-			if err = s.step(k, ls); err != nil && s.ctx.Err() == nil {
-				s.log.Error("record the land", "land", ls[0].ID, "error", err.Error())
-			}
-		}
-		if s.ctx.Err() != nil {
-			s.retireNow(k)
-			return
-		}
-		if err == nil {
-			backoff = 0
-			continue
-		}
-		backoff = min(max(2*backoff, storeBackoffMin), storeBackoffMax)
-		select {
-		case <-s.clock.After(backoff):
-		case <-s.ctx.Done():
-			s.retireNow(k)
-			return
-		}
+var errWait = errors.New("land: wait for a check result")
+
+const waitGuard = time.Minute
+
+func (s *Service) run(ctx context.Context, wk workflow.Key) (workflow.Next, error) {
+	k := parseKey(wk)
+	ls, err := s.store.NextLands(ctx, k, trainMax)
+	if err != nil && ctx.Err() == nil {
+		s.log.Error("read the land queue", "repo", k.Repo, "ref", k.Ref, "error", err.Error())
 	}
+	if err != nil || len(ls) == 0 {
+		return workflow.Next{}, err
+	}
+	if c := ls[0].Call; ls[0].State == Landing && c != nil && c.NotBefore.After(s.clock.Now()) {
+		return workflow.Next{At: c.NotBefore}, nil
+	}
+	if ls[0].State == Checking {
+		n := 1
+		for n < len(ls) && ls[n].State == Checking {
+			n++
+		}
+		ls = ls[:n]
+	}
+	switch err = s.step(ctx, k, ls); {
+	case errors.Is(err, errWait):
+		return workflow.Next{At: s.clock.Now().Add(waitGuard)}, nil
+	case err != nil:
+		if ctx.Err() == nil {
+			s.log.Error("record the land", "land", ls[0].ID, "error", err.Error())
+		}
+		return workflow.Next{}, err
+	}
+	return workflow.Next{At: s.clock.Now()}, nil
 }
 
 // step runs the oldest lands of k, as far as one pass takes them: the stored call of a land in the state landing, else one
 // train.
-func (s *Service) step(k Key, ls []Land) error {
+func (s *Service) step(ctx context.Context, k Key, ls []Land) error {
 	if ls[0].State == Landing && ls[0].Call != nil {
-		ctx, end := span(s.ctx, "ward.land.resume", append(s.waited(ls[0]), attribute.String("land_id", ls[0].ID))...)
+		ctx, end := span(ctx, "ward.land.resume", append(s.waited(ls[0]), attribute.String("land_id", ls[0].ID))...)
 		merger := s.client(grant.ScopeMerge, k.Repo, k.Ref)
-		err := s.conclude(&ls[0], s.send(ctx, merger, &ls[0]))
+		err := s.conclude(ctx, &ls[0], s.send(ctx, merger, &ls[0]), checking(ls[1:])...)
 		end(err)
 		return err
 	}
-	ctx, end := span(s.ctx, "ward.land.train", append(s.waited(ls...), attribute.Int("size", len(ls)), attribute.String("land_id", ls[0].ID))...)
+	if ls[0].State == Checking && !slices.ContainsFunc(ls, func(l Land) bool { return l.Trial == nil }) {
+		ctx, end := span(ctx, "ward.land.resume_train", append(s.waited(ls...), attribute.Int("size", len(ls)), attribute.String("land_id", ls[0].ID))...)
+		err := s.resume(ctx, k, ls)
+		end(err)
+		return err
+	}
+	ctx, end := span(ctx, "ward.land.train", append(s.waited(ls...), attribute.Int("size", len(ls)), attribute.String("land_id", ls[0].ID))...)
 	err := s.runTrain(ctx, k, ls)
 	end(err)
 	return err
-}
-
-func (s *Service) retireNow(k Key) {
-	s.mu.Lock()
-	delete(s.workers, k)
-	s.mu.Unlock()
 }
 
 // client returns a client of motte. Only the read client sets a budget, because a budget also replaces the land limit.
@@ -445,4 +420,14 @@ func (s *Service) client(scope grant.Scope, repo string, refs ...string) *client
 	return client.New(s.cfg.URL, func(context.Context) (string, error) {
 		return grant.Signer{Kid: s.cfg.Kid, Key: s.cfg.Key}.Mint(grant.Claims{Scope: scope, Repo: repo, Refs: refs, Subject: "ward", Exp: s.clock.Now().Add(grantLife).Unix()})
 	}, opts...)
+}
+
+func checking(ls []Land) []*Land {
+	var out []*Land
+	for i := range ls {
+		if ls[i].State == Checking {
+			out = append(out, &ls[i])
+		}
+	}
+	return out
 }

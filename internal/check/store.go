@@ -30,6 +30,8 @@ type Request struct {
 	KeyBase    string
 	AcceptedAt time.Time
 	Open       bool
+	// FailedAfter, when set, makes OpenRequest open no request while the key has a fail with a result ID above it.
+	FailedAfter *int64
 }
 
 // Result is a fact about the content of a tree. Its ID orders results across the store.
