@@ -519,7 +519,7 @@ Properties that every driver keeps:
 
 The implementations are `local` (goroutines; its `Wait` returns when every run has stopped) and `manual` (a step runs only inside `Settle` and `Advance`, on a clock that the test owns). The suite `workflowtest.Run` checks one driver. It gets the cases for several drivers over shared state with the first driver that shares state.
 
-The seam is shaped for a Durable Object driver: each key is one object, `Signal` is a request to it, `Next.At` is its alarm, and one run is one request or one alarm. So a step returns inside one call, waits on no wall clock, and starts no goroutine that outlives its call. The packages on the step path compile for `GOOS=js GOARCH=wasm` and use no `os/exec`; the check `static` builds `internal/workflow`, `local`, `manual`, `internal/land`, `internal/mirror`, `fakesyncer`, `internal/check` and `internal/prune` for that target, and fails when any of them depends on `os/exec`. Work that needs a process or a disk, such as the git push of the mirror, runs outside the step path.
+The seam is shaped for a Durable Object driver: each key is one object, `Signal` is a request to it, `Next.At` is its alarm, and one run is one request or one alarm. So a step returns inside one call, waits on no wall clock, and starts no goroutine that outlives its call. The packages on the step path compile for `GOOS=js GOARCH=wasm` and use no `os/exec`; the check `static` builds `internal/workflow`, `local`, `manual`, `internal/land`, `internal/mirror`, `fakesyncer`, `internal/check` and `internal/prune` for that target, and fails when any of them depends on `os/exec`. Work that needs a git process or the clone cache, such as the git push of the mirror, runs outside the step path.
 
 ### Start and stop
 

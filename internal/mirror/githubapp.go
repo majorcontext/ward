@@ -9,9 +9,6 @@ import (
 	"github.com/majorcontext/ward/internal/gitcred/passwordfile"
 )
 
-// DefaultGitHubAPI is the API base URL of the GitHub App credential when the configuration names none.
-const DefaultGitHubAPI = forgeapp.DefaultAPI
-
 // GitHubApp is a GitHub App installation that supplies the remote credential.
 type GitHubApp struct {
 	AppID          int64  `json:"app_id"`

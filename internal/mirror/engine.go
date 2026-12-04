@@ -28,7 +28,7 @@ type Config struct {
 	PublicURL  string
 	HookSecret []byte
 	Mirrors    []Entry
-	// GitHubAPI is the API base URL for the GitHub App credential. Empty means DefaultGitHubAPI.
+	// GitHubAPI is the API base URL for the GitHub App credential. Empty means the default of the GitHub App credential.
 	GitHubAPI  string
 	DiskBudget int64
 	IdleTTL    time.Duration
@@ -45,9 +45,7 @@ type Config struct {
 type Options struct {
 	Clock  Clock
 	Logger *slog.Logger
-	// Remote lists the refs of the git remotes of the mirrors.
 	Remote gitremote.Remote
-	// Syncer does the work that needs git and a disk.
 	Syncer syncer.Syncer
 	// Done is called after a unit of work ends: kind is batch, reconcile, catchup, reset, init, cleanup, seed or seed_refused, and mirror is empty
 	// for work that belongs to no mirror. It must not block.

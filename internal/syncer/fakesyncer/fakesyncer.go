@@ -34,7 +34,6 @@ func (w *World) Commit(parents ...string) string {
 	return sha
 }
 
-// Publish makes the commit and its history reachable at ref of the store at url.
 func (w *World) Publish(url, ref, commit string) {
 	w.add(url, commit)
 	_, _ = w.Remote.Push(context.Background(), "", url, gitremote.Cred{}, []gitremote.PushSpec{{Ref: ref, Commit: commit}})

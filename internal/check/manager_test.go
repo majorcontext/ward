@@ -87,7 +87,6 @@ func (f *readFailer) OpenRequests(ctx context.Context) ([]check.Request, error) 
 
 var unit = check.Check{Name: "unit", Run: []string{"x"}, TimeoutSeconds: 60}
 
-// started returns a store, a clock and a started manager over the store that wrap makes of it. It opens one request.
 func started(t *testing.T, wrap func(check.Store) check.Store) (*sqlite.Store, *stepClock, context.Context, func()) {
 	t.Helper()
 	st, err := sqlite.Open(t.Context(), filepath.Join(t.TempDir(), "state.db"))
