@@ -184,7 +184,6 @@ func TestLandChangesNothingWhenTheWriteThatEndsOneLandAndRequeuesTheNextFails(t 
 		t.Fatal(err)
 	}
 	p.answer(reqs[0], "fail", "b breaks it")
-	p.answer(reqs[1], "pass", "ok")
 	<-logged
 	tok := h.landToken(h.repo)
 	_, b := p.landGet(tok, queued[0].ID, "")
@@ -195,6 +194,7 @@ func TestLandChangesNothingWhenTheWriteThatEndsOneLandAndRequeuesTheNextFails(t 
 	if _, err := db.ExecContext(t.Context(), `DROP TRIGGER failrequeue`); err != nil {
 		t.Fatal(err)
 	}
+	p.answer(reqs[1], "pass", "ok")
 
 	alone := run.next()
 	p.answer(alone, "pass", "ok")
