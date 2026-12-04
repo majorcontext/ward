@@ -17,7 +17,7 @@ The runner reports its sandbox in each poll. ward refuses a runner whose sandbox
 ## What you need
 
 - ward, and a `WARD_RUNNERS` entry for each repository, as above. Use the digest of the check image as `env`, so a new image proves each check again.
-- A key pair for check tokens. Put the public key in `WARD_TRUSTED_KEYS` of ward with a `kid` and the scope `check`. Give the private key (an ML-DSA-65 PKCS#8 PEM file, made with `ward keygen`) to the runner with `WARD_RUNNER_KID` and `WARD_RUNNER_KEY_FILE`.
+- A key pair for check tokens. Put the public key in `WARD_TRUSTED_KEYS` of ward with a `kid` and the scopes `check` and `runner`. Give the private key (an ML-DSA-65 PKCS#8 PEM file, made with `ward keygen`) to the runner with `WARD_RUNNER_KID` and `WARD_RUNNER_KEY_FILE`.
 - A `read` grant of motte for the repositories, in the file of `WARD_RUNNER_MOTTE_GRANT_FILE`. Replace the file before the grant expires: the runner reads it for each fetch.
 - A container engine (`docker` or `podman`), and an OCI image in which the checks run. The image holds the tools that the checks call. The default network is `none`, so the image must hold what a check needs, or you set `WARD_RUNNER_NETWORK`.
 - For gVisor, `runsc` installed and registered as a runtime of the engine. `WARD_RUNNER_SANDBOX=auto` (the default) means `gvisor`, and the runner fails at start without `runsc`. It never drops to a container. Set `container` to run without `runsc`, for repositories whose entry allows it.

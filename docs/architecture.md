@@ -233,7 +233,7 @@ An answer of 410 `vcs_events_pruned` means that the stored cursor fell below the
 2. Register a new subscription, and store its `id` and `cursor` as the `events_cursor`. Clear `last_seq` of every partition.
 3. Reconcile every mirror.
 
-If a step of start, catch-up or Reset fails because motte or the network failed, ward retries it with the backoff of Failure and backoff, and the process keeps serving. Step 2 comes before step 3, so an event that commits after the new subscription is not lost. A subscription whose own cursor fell below the floor stops delivering, and the log of motte names the error. ward has no timer, so it finds this at the next start, because its subscription is missing or its catch-up fails, or because an operator sees `ward_mirror_lag_seconds` grow and calls `POST /v1/hooks/motte/reset`, which answers 202 and does a Reset. That route needs an `operator` token.
+If a step of start, catch-up or Reset fails because motte or the network failed, ward retries it with the backoff of Failure and backoff, and the process keeps serving. If the store fails while ward starts the mirror, ward stops with an error and does not serve. Step 2 comes before step 3, so an event that commits after the new subscription is not lost. A subscription whose own cursor fell below the floor stops delivering, and the log of motte names the error. ward has no timer, so it finds this at the next start, because its subscription is missing or its catch-up fails, or because an operator sees `ward_mirror_lag_seconds` grow and calls `POST /v1/hooks/motte/reset`, which answers 202 and does a Reset. That route needs an `operator` token.
 
 ### Reconcile
 
@@ -520,6 +520,10 @@ Properties that every driver keeps:
 The implementations are `local` (goroutines; its `Wait` returns when every run has stopped) and `manual` (a step runs only inside `Settle` and `Advance`, on a clock that the test owns). The suite `workflowtest.Run` checks one driver. It gets the cases for several drivers over shared state with the first driver that shares state.
 
 The seam is shaped for a Durable Object driver: each key is one object, `Signal` is a request to it, `Next.At` is its alarm, and one run is one request or one alarm. So a step returns inside one call, waits on no wall clock, and starts no goroutine that outlives its call. The packages on the step path compile for `GOOS=js GOARCH=wasm` and use no `os/exec`; the check `static` builds `internal/workflow`, `local`, `manual`, `internal/land`, `internal/mirror`, `fakesyncer`, `internal/check` and `internal/prune` for that target, and fails when any of them depends on `os/exec`. Work that needs a process or a disk, such as the git push of the mirror, runs outside the step path.
+
+### Start and stop
+
+`cmd/ward` is an ordered list of components: the trace exporter, the state store, the mirror, the prune workflow, the check manager, the land service and the HTTP server. The mirror is in the list only when a mirror is configured. ward starts them in that order, and a component registers its stop before the next one starts. If a start step fails, or the context ends during start, ward stops the components that started, in the reverse order, and waits for each of them. A start step that fails because of the store ends ward with an error. A start step of the mirror that fails because motte or the network failed is not a failure of the start: the mirror retries it, as Failure and backoff describes. When the context ends after start, ward stops in the same reverse order: the HTTP server drains first, with a grace of 10 seconds, and the state store closes last.
 
 ### Check workflows
 

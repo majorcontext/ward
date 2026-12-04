@@ -16,7 +16,6 @@ import (
 // gitremote.Remote seam does the work that talks to a remote.
 type gitRunner struct{ gitbin.Runner }
 
-// gitCreds is the credential of one run.
 type gitCreds = gitremote.Cred
 
 type gitError = gitremote.Error

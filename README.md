@@ -16,7 +16,7 @@ ward never runs a check. A runner does, and ward needs one runner entry for each
 |---|---|---|
 | What it is | A service that you already have, or write: it leases a check request and posts a result. | A process of this repository. It fetches the exact tree from motte and runs each check in a sandbox. |
 | Setup | An entry in `WARD_RUNNERS` (`repo`, `kids`, optional `min_isolation`, `env`). | The same entry, plus the environment of `ward runner`, or `ward runner install`. |
-| Sandbox | Its own. | A container through any OCI engine (Docker, Podman), under gVisor (`runsc`) when it is on the path. |
+| Sandbox | Its own. | A container through any OCI engine (Docker, Podman), under gVisor (`runsc`) by default; the runner fails at start without `runsc`, and only an explicit `container` setting runs without it. |
 | Needs | Whatever the service needs. | A container engine, a read grant of motte and a check key that ward trusts. |
 
 A runner can live on any bare-metal Linux host of any provider, or on your own hardware. ward holds no provider code. The host needs a container engine, `runsc` with `/dev/kvm`, a cache directory on local disk and outbound HTTPS. `ward runner install` checks the host, writes the systemd unit and the environment file, and prints what is missing.

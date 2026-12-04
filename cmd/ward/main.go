@@ -103,8 +103,16 @@ func main() {
 // run serves until ctx ends. A nil listener means that run listens on WARD_LISTEN. A non-nil adjust edits the loaded
 // configuration: a test points a mirror at a plain HTTP remote with it.
 func run(ctx context.Context, getenv func(string) string, ln net.Listener, opts mirror.Options, adjust func(*config.Config)) error {
+	return runWith(ctx, getenv, ln, opts, adjust, nil)
+}
+
+func runWith(ctx context.Context, getenv func(string) string, ln net.Listener, opts mirror.Options, adjust func(*config.Config), observe hook) (err error) {
+	parent := ctx
 	ctx, cancelAll := context.WithCancel(ctx)
 	defer cancelAll()
+	if ln != nil {
+		defer func() { _ = ln.Close() }()
+	}
 	cfg, err := config.Load(getenv)
 	if err != nil {
 		return err
@@ -120,89 +128,114 @@ func run(ctx context.Context, getenv func(string) string, ln net.Listener, opts 
 	if err := os.MkdirAll(cfg.Mirror.DataDir, 0o755); err != nil {
 		return err
 	}
-	shutdownTraces, err := telemetry.Setup(ctx, cfg.OTLP)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = shutdownTraces(context.Background()) }()
-	store, err := statesqlite.Open(ctx, cfg.StateFile)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = store.Close() }()
-
 	var clock check.Clock
 	if opts.Clock != nil {
 		clock = opts.Clock
 	}
-	queue := pull.New(store, cfg.Runners, clock)
-	checks := check.New(store, cfg.Runners, clock, opts.Logger)
-	lands := land.New(cfg.Land, store, checks, clock, opts.Logger)
-	if err := checks.Start(ctx); err != nil {
-		return err
-	}
-	if err := lands.Start(ctx); err != nil {
-		return err
-	}
-	defer func() { cancelAll(); lands.Wait(); checks.Wait() }()
-	deps := server.Deps{Store: store, Verifier: token.NewVerifier(cfg.TrustedKeys...), Logger: opts.Logger, Land: lands, Checks: checks, UserTokens: store, Now: time.Now}
-	var viaOIDC identity.Authenticator
-	if cfg.OIDC != nil {
-		if viaOIDC, err = oidc.New(*cfg.OIDC); err != nil {
-			return err
-		}
-	}
-	deps.Human = identity.Chain(viaOIDC, usertoken.Authenticator{Store: store, Now: deps.Now})
-	if len(cfg.Runners) > 0 {
-		deps.Pull = queue
-	}
-	var engine *mirror.Engine
-	if len(cfg.Mirror.Mirrors) > 0 {
-		opts = withGit(opts, cfg.Mirror, opts.Clock)
-		engine = mirror.New(cfg.Mirror, store, opts)
-		deps.Engine, deps.Registry = engine, engine.Registry()
-		if err := engine.Start(ctx); err != nil {
-			return err
-		}
-		defer engine.Wait()
-		defer cancelAll()
-	}
-	if ln == nil {
-		if ln, err = net.Listen("tcp", cfg.Listen); err != nil {
-			return err
-		}
-	}
-	handler := server.New(deps)
-	shutdownMetrics, err := telemetry.SetupMetrics(ctx, cfg.OTLP, handler.Registry())
-	if err != nil {
-		return err
-	}
-	defer func() { _ = shutdownMetrics(context.Background()) }()
-	srv := &http.Server{Handler: handler, ReadHeaderTimeout: 10 * time.Second}
+	var (
+		store          *statesqlite.Store
+		engine         *mirror.Engine
+		pruner         *prune.Service
+		checks         *check.Manager
+		lands          *land.Service
+		srv            *http.Server
+		shutdownTraces func(context.Context) error
+		shutdownMetric func(context.Context) error
+	)
 	errc := make(chan error, 1)
-	go func() {
-		if cfg.TLSCert != "" {
-			errc <- srv.ServeTLS(ln, cfg.TLSCert, cfg.TLSKey)
-			return
+	served := make(chan struct{})
+	life := &lifecycle{cancel: cancelAll, hook: observe}
+	steps := []component{
+		{name: "traces", start: func(ctx context.Context) (err error) {
+			shutdownTraces, err = telemetry.Setup(ctx, cfg.OTLP)
+			return err
+		}, stop: func() { _ = shutdownTraces(context.Background()) }},
+		{name: "store", start: func(ctx context.Context) (err error) {
+			store, err = statesqlite.Open(ctx, cfg.StateFile)
+			return err
+		}, stop: func() { _ = store.Close() }},
+	}
+	if len(cfg.Mirror.Mirrors) > 0 {
+		steps = append(steps, component{name: "engine", start: func(ctx context.Context) error {
+			opts = withGit(opts, cfg.Mirror, opts.Clock)
+			engine = mirror.New(cfg.Mirror, store, opts)
+			return engine.Start(ctx)
+		}, stop: func() { engine.Wait() }})
+	}
+	steps = append(steps,
+		component{name: "prune", start: func(ctx context.Context) error {
+			pruner = prune.NewService(prune.Config{Store: store, Log: opts.Logger})
+			return pruner.Start(ctx)
+		}, stop: func() { pruner.Wait() }},
+		component{name: "checks", start: func(ctx context.Context) error {
+			checks = check.New(store, cfg.Runners, clock, opts.Logger)
+			return checks.Start(ctx)
+		}, stop: func() { checks.Wait() }},
+		component{name: "lands", start: func(ctx context.Context) error {
+			lands = land.New(cfg.Land, store, checks, clock, opts.Logger)
+			return lands.Start(ctx)
+		}, stop: func() { lands.Wait() }},
+		component{name: "http", start: func(context.Context) error {
+			deps := server.Deps{Store: store, Verifier: token.NewVerifier(cfg.TrustedKeys...), Logger: opts.Logger, Land: lands, Checks: checks, UserTokens: store, Now: time.Now}
+			var viaOIDC identity.Authenticator
+			if cfg.OIDC != nil {
+				var err error
+				if viaOIDC, err = oidc.New(*cfg.OIDC); err != nil {
+					return err
+				}
+			}
+			deps.Human = identity.Chain(viaOIDC, usertoken.Authenticator{Store: store, Now: deps.Now})
+			if len(cfg.Runners) > 0 {
+				deps.Pull = pull.New(store, cfg.Runners, clock)
+			}
+			if engine != nil {
+				deps.Engine, deps.Registry = engine, engine.Registry()
+			}
+			var err error
+			if ln == nil {
+				if ln, err = net.Listen("tcp", cfg.Listen); err != nil {
+					return err
+				}
+				defer func() {
+					if err != nil {
+						_ = ln.Close()
+					}
+				}()
+			}
+			handler := server.New(deps)
+			if shutdownMetric, err = telemetry.SetupMetrics(ctx, cfg.OTLP, handler.Registry()); err != nil {
+				return err
+			}
+			srv = &http.Server{Handler: handler, ReadHeaderTimeout: 10 * time.Second}
+			go func() {
+				defer close(served)
+				if cfg.TLSCert != "" {
+					errc <- srv.ServeTLS(ln, cfg.TLSCert, cfg.TLSKey)
+					return
+				}
+				errc <- srv.Serve(ln)
+			}()
+			return nil
+		}, stop: func() {
+			sctx, cancel := context.WithTimeout(context.Background(), shutdownGrace)
+			defer cancel()
+			_ = srv.Shutdown(sctx)
+			_ = ln.Close()
+			<-served
+			_ = shutdownMetric(context.Background())
+		}},
+	)
+	if err := life.start(ctx, steps...); err != nil {
+		if parent.Err() != nil {
+			return nil
 		}
-		errc <- srv.Serve(ln)
-	}()
-	pruner := prune.NewService(prune.Config{Store: store, Log: opts.Logger})
-	if err := pruner.Start(ctx); err != nil {
 		return err
 	}
+	defer life.stop()
 	select {
 	case err = <-errc:
 	case <-ctx.Done():
 	}
-	cancelAll()
-	sctx, cancel := context.WithTimeout(context.Background(), shutdownGrace)
-	defer cancel()
-	_ = srv.Shutdown(sctx)
-	if engine != nil {
-		engine.Wait()
-	}
-	pruner.Wait()
 	if err != nil && !errors.Is(err, http.ErrServerClosed) {
 		return err
 	}

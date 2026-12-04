@@ -48,7 +48,6 @@ func push(w World, specs ...gitremote.PushSpec) (map[string]syncer.Result, error
 	return pushWith(w, noCred, specs...)
 }
 
-// Run runs the suite on a new World from newWorld for each case.
 func Run(t *testing.T, newWorld func(t *testing.T) World) {
 	ctx := context.Background()
 	t.Run("a push moves a ref under a lease on absence and refuses a stale lease", func(t *testing.T) {

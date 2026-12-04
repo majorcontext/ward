@@ -534,14 +534,6 @@ func TestConfigRefusesWhatTheSpecificationRefuses(t *testing.T) {
 	}
 }
 
-func exec_(dir string, args ...string) error {
-	_, err := os.Stat(dir)
-	if err != nil {
-		return err
-	}
-	return gitErr(dir, args...)
-}
-
 func TestMirrorResolvesRelativePaths(t *testing.T) {
 	h := newHarness(t)
 	p := h.startWard(wardOpts{relative: true})

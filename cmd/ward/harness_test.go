@@ -226,6 +226,7 @@ type harness struct {
 
 	started    bool
 	ln         *net.TCPListener
+	view       *keepOpen
 	motteProxy *httptest.Server
 	motteGate  atomic.Pointer[gate]
 	// limitPushes makes the proxy answer 503 to a push of git once pushesLeft pushes passed.
@@ -446,12 +447,20 @@ type wardOpts struct {
 	oidc *identitytest.Issuer
 	// oidcHeader is the header that carries the JWT. Empty means Authorization.
 	oidcHeader string
+	// observe sees each start and stop of a component of ward. parent replaces the context of the test as the parent of the
+	// context of ward. failing lets ward end with an error without failing the test.
+	observe hook
+	parent  context.Context
+	failing bool
 }
 
 type wardProc struct {
 	h    *harness
 	URL  string
 	stop func()
+	err  error
+	// ended closes when run returns.
+	ended <-chan struct{}
 }
 
 func (h *harness) writeFile(name, content string) string {
@@ -540,21 +549,24 @@ func (h *harness) startWard(o wardOpts) *wardProc {
 		c.Mirror.Askpass = askpassBin
 		c.Land.ReadBudget = o.readBudget
 	}
-	ctx, cancel := context.WithCancel(h.t.Context())
+	ctx, cancel := context.WithCancel(cmp.Or(o.parent, h.t.Context()))
 	done := make(chan error, 1)
 	before, reconciles := h.count("init"), h.count("reconcile")
 	first := !h.started
 	h.started = true
+	ended := make(chan struct{})
 	go func() {
-		done <- run(ctx, func(k string) string { return env[k] }, ln, mirror.Options{Clock: cmp.Or[mirror.Clock](o.clock, pollClock{}), Done: h.note, Logger: slog.New(slog.NewTextHandler(testLog{h.t, &h.logHook}, nil))}, adjust)
+		defer close(ended)
+		done <- runWith(ctx, func(k string) string { return env[k] }, ln, mirror.Options{Clock: cmp.Or[mirror.Clock](o.clock, pollClock{}), Done: h.note, Logger: slog.New(slog.NewTextHandler(testLog{h.t, &h.logHook}, nil))}, adjust, o.observe)
 	}()
-	p := &wardProc{h: h, URL: "http://" + h.addr}
+	p := &wardProc{h: h, URL: "http://" + h.addr, ended: ended}
 	var once sync.Once
 	p.stop = func() {
 		once.Do(func() {
 			cancel()
-			if err := <-done; err != nil {
-				h.t.Errorf("ward stopped with %v", err)
+			p.err = <-done
+			if p.err != nil && !o.failing {
+				h.t.Errorf("ward stopped with %v", p.err)
 			}
 			http.DefaultClient.CloseIdleConnections()
 		})
@@ -587,7 +599,8 @@ func (h *harness) listen() net.Listener {
 		h.t.Cleanup(func() { _ = ln.Close() })
 	}
 	_ = h.ln.SetDeadline(time.Time{})
-	return &keepOpen{TCPListener: h.ln}
+	h.view = &keepOpen{TCPListener: h.ln}
+	return h.view
 }
 
 type keepOpen struct {
