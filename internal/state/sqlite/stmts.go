@@ -102,14 +102,6 @@ func (r *gatedRow) Scan(dest ...any) error {
 	return r.row.Scan(dest...)
 }
 
-func (r *gatedRow) Err() error {
-	if r.err != nil {
-		return r.err
-	}
-	defer r.end()
-	return r.row.Err()
-}
-
 func (c *stmts) get(ctx context.Context, q string) (*sql.Stmt, error) {
 	c.mu.Lock()
 	st, ok := c.m[q]

@@ -94,19 +94,16 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 	logger := slog.New(slog.NewJSONHandler(os.Stderr, nil))
-	if err := run(ctx, os.Getenv, nil, mirror.Options{Logger: logger}, nil); err != nil {
+	if err := run(ctx, os.Getenv, nil, mirror.Options{Logger: logger}, nil, nil); err != nil {
 		logger.Error("ward stopped", "error", err.Error())
 		os.Exit(1)
 	}
 }
 
 // run serves until ctx ends. A nil listener means that run listens on WARD_LISTEN. A non-nil adjust edits the loaded
-// configuration: a test points a mirror at a plain HTTP remote with it.
-func run(ctx context.Context, getenv func(string) string, ln net.Listener, opts mirror.Options, adjust func(*config.Config)) error {
-	return runWith(ctx, getenv, ln, opts, adjust, nil)
-}
-
-func runWith(ctx context.Context, getenv func(string) string, ln net.Listener, opts mirror.Options, adjust func(*config.Config), observe hook) (err error) {
+// configuration: a test points a mirror at a plain HTTP remote with it. A non-nil observe sees each start and stop of a
+// component.
+func run(ctx context.Context, getenv func(string) string, ln net.Listener, opts mirror.Options, adjust func(*config.Config), observe hook) (err error) {
 	if ln != nil {
 		defer func() { _ = ln.Close() }()
 	}

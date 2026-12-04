@@ -238,11 +238,10 @@ func (c *ends) Err() error {
 }
 
 func startErrorJoins(t *testing.T, impl Impl) {
-	var running, runs atomic.Int32
+	var running atomic.Int32
 	step := func(context.Context, workflow.Key) (workflow.Next, error) {
 		running.Add(1)
 		defer running.Add(-1)
-		runs.Add(1)
 		time.Sleep(time.Second)
 		return workflow.Next{}, nil
 	}

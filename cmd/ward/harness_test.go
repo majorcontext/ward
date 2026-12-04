@@ -554,7 +554,7 @@ func (h *harness) startWard(o wardOpts) *wardProc {
 	ended := make(chan struct{})
 	go func() {
 		defer close(ended)
-		done <- runWith(ctx, func(k string) string { return env[k] }, ln, mirror.Options{Clock: cmp.Or[mirror.Clock](o.clock, pollClock{}), Done: h.note, Logger: slog.New(slog.NewTextHandler(testLog{h.t, &h.logHook}, nil))}, adjust, o.observe)
+		done <- run(ctx, func(k string) string { return env[k] }, ln, mirror.Options{Clock: cmp.Or[mirror.Clock](o.clock, pollClock{}), Done: h.note, Logger: slog.New(slog.NewTextHandler(testLog{h.t, &h.logHook}, nil))}, adjust, o.observe)
 	}()
 	p := &wardProc{h: h, URL: "http://" + h.addr, ended: ended}
 	var once sync.Once

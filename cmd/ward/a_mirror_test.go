@@ -527,7 +527,7 @@ func TestConfigRefusesWhatTheSpecificationRefuses(t *testing.T) {
 		for k, v := range c.extra {
 			env[k] = v
 		}
-		err := run(t.Context(), func(k string) string { return env[k] }, nil, mirror.Options{}, nil)
+		err := run(t.Context(), func(k string) string { return env[k] }, nil, mirror.Options{}, nil, nil)
 		if err == nil || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("%s: err = %v, want a refusal that names %q", name, err, c.want)
 		}
