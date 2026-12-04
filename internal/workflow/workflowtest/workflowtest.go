@@ -20,12 +20,13 @@ type Harness struct {
 }
 
 type Impl struct {
-	New func(step workflow.Step, pending workflow.Pending) Harness
+	New   func(step workflow.Step, pending workflow.Pending) Harness
+	Exact bool
 }
 
-func want(t *testing.T, n *atomic.Int32, runs int32, when string) {
+func (i Impl) ran(t *testing.T, n *atomic.Int32, since, runs int32, when string) {
 	t.Helper()
-	if got := n.Load(); got != runs {
+	if got := n.Load() - since; got < runs || (i.Exact || runs == 0) && got != runs {
 		t.Fatalf("%s: the key ran %d times, want %d", when, got, runs)
 	}
 }
@@ -105,14 +106,25 @@ func exclusive(t *testing.T, impl Impl) {
 func wakeAt(t *testing.T, impl Impl) {
 	var n atomic.Int32
 	var h Harness
-	h = impl.New(firstRunWaits(&n, &h, 10*time.Second), none)
+	var at time.Time
+	h = impl.New(func(context.Context, workflow.Key) (workflow.Next, error) {
+		n.Add(1)
+		if h.Now().Before(at) {
+			return workflow.Next{At: at}, nil
+		}
+		return workflow.Next{}, nil
+	}, none)
+	at = h.Now().Add(10 * time.Second)
 	start(t, h)
 	_ = h.Driver.Signal(context.Background(), "a")
 	h.Settle()
+	impl.ran(t, &n, 0, 1, "after the signal")
+	first := n.Load()
 	h.Advance(9 * time.Second)
-	want(t, &n, 1, "before its time")
+	impl.ran(t, &n, first, 0, "before its time")
+	before := n.Load()
 	h.Advance(time.Second)
-	want(t, &n, 2, "at its time")
+	impl.ran(t, &n, before, 1, "at its time")
 }
 
 func wakeOnSignal(t *testing.T, impl Impl) {
@@ -120,14 +132,17 @@ func wakeOnSignal(t *testing.T, impl Impl) {
 	var h Harness
 	h = impl.New(firstRunWaits(&n, &h, time.Hour), none)
 	start(t, h)
-	_ = h.Driver.Signal(context.Background(), "a")
-	h.Settle()
-	_ = h.Driver.Signal(context.Background(), "a")
-	h.Settle()
+	signal := func(since int32, when string) {
+		_ = h.Driver.Signal(context.Background(), "a")
+		h.Settle()
+		impl.ran(t, &n, since, 1, when)
+	}
+	signal(0, "a first signal")
+	signal(n.Load(), "a signal that replaces the wake time")
+	idle := n.Load()
 	h.Advance(2 * time.Hour)
-	_ = h.Driver.Signal(context.Background(), "a")
-	h.Settle()
-	want(t, &n, 3, "the wake time that a signal replaced must not fire, a key that returned no time must not run again, and a signal to an idle key must run it")
+	impl.ran(t, &n, idle, 0, "the wake time that a signal replaced")
+	signal(n.Load(), "a signal to an idle key")
 }
 
 func resume(t *testing.T, impl Impl) {
@@ -140,13 +155,18 @@ func resume(t *testing.T, impl Impl) {
 	h := impl.New(step, pending)
 	cancel := start(t, h)
 	h.Settle()
+	impl.ran(t, n["a"], 0, 1, "the first start of a")
+	impl.ran(t, n["b"], 0, 1, "the first start of b")
 	cancel()
 	h.Driver.Wait()
+	a, b := n["a"].Load(), n["b"].Load()
 	h = impl.New(step, pending)
 	start(t, h)
 	h.Settle()
-	if n["a"].Load() != 2 || n["b"].Load() != 2 || n["c"].Load() != 0 {
-		t.Fatalf("runs a=%d b=%d c=%d, want each pending key to run once after each start", n["a"].Load(), n["b"].Load(), n["c"].Load())
+	impl.ran(t, n["a"], a, 1, "the restart of a")
+	impl.ran(t, n["b"], b, 1, "the restart of b")
+	if n["c"].Load() != 0 {
+		t.Fatal("a key with no work ran")
 	}
 }
 
@@ -181,9 +201,11 @@ func retryAfterError(t *testing.T, impl Impl) {
 	start(t, h)
 	_ = h.Driver.Signal(context.Background(), "a")
 	h.Settle()
+	impl.ran(t, &n, 0, 1, "the first signal")
+	failed := n.Load()
 	_ = h.Driver.Signal(context.Background(), "a")
 	h.Settle()
-	want(t, &n, 2, "a signal must end the retry wait")
+	impl.ran(t, &n, failed, 1, "a signal must end the retry wait")
 }
 
 func cancelReachesStep(t *testing.T, impl Impl) {
@@ -212,10 +234,14 @@ func stopOnCancel(t *testing.T, impl Impl) {
 	cancel := start(t, h)
 	_ = h.Driver.Signal(context.Background(), "a")
 	h.Settle()
+	impl.ran(t, &n, 0, 1, "before the stop")
 	cancel()
 	h.Driver.Wait()
+	stopped := n.Load()
 	h.Advance(time.Minute)
-	want(t, &n, 1, "no run may start after the driver stopped")
+	if n.Load() != stopped {
+		t.Fatal("a run started after the driver stopped")
+	}
 	if err := h.Driver.Signal(context.Background(), "a"); !errors.Is(err, workflow.ErrStopped) {
 		t.Fatalf("Signal after the stop returned %v, want ErrStopped", err)
 	}
@@ -280,7 +306,9 @@ func signalWaitsForPending(t *testing.T, impl Impl) {
 		t.Fatal("Start did not return the error of Pending")
 	}
 	h.Settle()
-	want(t, &runs, 0, "a run may not start before Start has read the pending keys")
+	if runs.Load() != 0 {
+		t.Fatal("a run started before Start read the pending keys")
+	}
 }
 
 type LostSignal struct {

@@ -15,7 +15,7 @@ import (
 
 func TestConformance(t *testing.T) {
 	t.Parallel()
-	workflowtest.Run(t, workflowtest.Impl{New: func(step workflow.Step, pending workflow.Pending) workflowtest.Harness {
+	workflowtest.Run(t, workflowtest.Impl{Exact: true, New: func(step workflow.Step, pending workflow.Pending) workflowtest.Harness {
 		d := local.New(local.Config{Step: step, Pending: pending})
 		return workflowtest.Harness{
 			Driver:  d,
