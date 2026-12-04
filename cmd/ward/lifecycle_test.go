@@ -38,7 +38,7 @@ func TestEveryStartStepThatFailsOrIsCancelledStopsWhatStartedInReverse(t *testin
 		}
 		for i, name := range names {
 			for _, mode := range []string{"error", "cancel"} {
-				if mirror && name != "engine" || !mirror && name == "engine" {
+				if mirror && name != "engine" {
 					continue
 				}
 				t.Run(name+"/"+mode, func(t *testing.T) {

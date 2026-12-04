@@ -125,6 +125,21 @@ func Run(t *testing.T, newWorld func(t *testing.T) World) {
 			t.Fatalf("res = %+v, %v", res, err)
 		}
 	})
+	t.Run("one commit that the source lacks fails only its own update", func(t *testing.T) {
+		t.Parallel()
+		w := newWorld(t)
+		have := w.Commit()
+		w.Publish(w.SourceURL(), "refs/heads/have", have)
+		lacking := w.Commit()
+		w.Publish(w.RemoteURL(), "refs/heads/gone", have)
+		res, err := push(w, gitremote.PushSpec{Ref: "refs/heads/up", Commit: have}, gitremote.PushSpec{Ref: "refs/heads/lack", Commit: lacking}, gitremote.PushSpec{Ref: "refs/heads/gone"})
+		if err != nil || res["refs/heads/up"].Err != nil || res["refs/heads/up"].Outcome != gitremote.OK || sourceFailure(res["refs/heads/lack"]) == nil || res["refs/heads/gone"].Err != nil {
+			t.Fatalf("res = %+v, %v", res, err)
+		}
+		if refs := w.Refs(w.RemoteURL()); refs["refs/heads/up"] != have || refs["refs/heads/lack"] != "" {
+			t.Fatalf("remote = %v", refs)
+		}
+	})
 	t.Run("a push with an ended context returns the error and changes nothing, also when it ends in the credential", func(t *testing.T) {
 		t.Parallel()
 		w := newWorld(t)

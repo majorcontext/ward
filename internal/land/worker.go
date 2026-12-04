@@ -199,7 +199,6 @@ func queued(ls []*Land) []change {
 	return cs
 }
 
-// saveAll writes the records of one decision in one store transaction.
 func (s *Service) saveAll(ctx context.Context, cs ...change) error {
 	ls := make([]Land, len(cs))
 	for i, c := range cs {

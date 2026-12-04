@@ -47,7 +47,7 @@ func span(ctx context.Context, name string, attrs ...attribute.KeyValue) (contex
 	ctx, sp := tracer.Start(ctx, name, trace.WithAttributes(attrs...))
 	return ctx, func(err error, attrs ...attribute.KeyValue) {
 		sp.SetAttributes(attrs...)
-		if err != nil {
+		if err != nil && !errors.Is(err, errWait) {
 			sp.AddEvent("exception", trace.WithAttributes(attribute.String("exception.type", fmt.Sprintf("%T", err))))
 			sp.SetStatus(codes.Error, "error")
 		}

@@ -118,22 +118,48 @@ func (s *Syncer) Push(ctx context.Context, req syncer.PushRequest) (map[string]s
 	return res, nil
 }
 
-// fetchSource gets the commits that the clone lacks. A fetch failure that is not the network or the source returns as an
-// error, so that Push repeats on a new clone. A credential failure never discards the clone: the specs whose commits are
-// missing get it, and the other specs proceed.
-func (s *Syncer) fetchSource(ctx context.Context, req syncer.PushRequest, clone string, need []string, final bool) (*syncer.SourceError, error) {
+// fetchSource gets the commits that the clone lacks, and returns the failure of each commit that it could not get. A fetch
+// failure that is not the network or the source returns as an error, so that Push repeats on a new clone. A credential
+// failure never discards the clone. When a fetch of several commits fails, the commits come one by one, so that one commit
+// that the source lacks fails only its own specs.
+func (s *Syncer) fetchSource(ctx context.Context, req syncer.PushRequest, clone string, need []string, final bool) (map[string]*syncer.SourceError, error) {
+	failed := map[string]*syncer.SourceError{}
 	cred, err := req.Source.Cred(ctx)
 	if err != nil {
-		return &syncer.SourceError{Err: err}, nil
+		for _, c := range need {
+			failed[c] = &syncer.SourceError{Err: err}
+		}
+		return failed, nil
 	}
-	if err = s.git.fetch(ctx, clone, req.Source.URL, cred, need); err == nil {
+	err = s.git.fetch(ctx, clone, req.Source.URL, cred, need)
+	if err == nil {
 		return nil, nil
 	}
-	se := &syncer.SourceError{Err: err, Transport: mirror.TransportFailure(err)}
-	if !se.Transport && !final {
-		return nil, se
+	each := [][]string{need}
+	if len(need) > 1 {
+		each = nil
+		for _, c := range need {
+			each = append(each, []string{c})
+		}
 	}
-	return se, nil
+	for _, group := range each {
+		if len(need) > 1 {
+			if err = s.git.fetch(ctx, clone, req.Source.URL, cred, group); err == nil {
+				continue
+			}
+		}
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		se := &syncer.SourceError{Err: err, Transport: mirror.TransportFailure(err)}
+		if !se.Transport && !final {
+			return nil, se
+		}
+		for _, c := range group {
+			failed[c] = se
+		}
+	}
+	return failed, nil
 }
 
 func (s *Syncer) pushOnce(ctx context.Context, req syncer.PushRequest, final bool) (map[string]syncer.Result, error) {
@@ -150,14 +176,14 @@ func (s *Syncer) pushOnce(ctx context.Context, req syncer.PushRequest, final boo
 	results := map[string]syncer.Result{}
 	specs := req.Specs
 	if need := s.missing(ctx, clone, wanted); len(need) > 0 {
-		se, err := s.fetchSource(ctx, req, clone, need, final)
+		failed, err := s.fetchSource(ctx, req, clone, need, final)
 		if err != nil {
 			return nil, err
 		}
-		if se != nil {
+		if len(failed) > 0 {
 			specs = nil
 			for _, sp := range req.Specs {
-				if slices.Contains(need, sp.Commit) {
+				if se, ok := failed[sp.Commit]; ok {
 					results[sp.Ref] = syncer.Result{Err: se}
 				} else {
 					specs = append(specs, sp)

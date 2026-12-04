@@ -18,6 +18,8 @@ func TestCloseDuringTransactionsAndDirectQueriesEnds(t *testing.T) {
 	}
 	stop := make(chan struct{})
 	var users sync.WaitGroup
+	var once sync.Once
+	running := make(chan struct{})
 	for range 8 {
 		users.Add(1)
 		go func() {
@@ -29,6 +31,7 @@ func TestCloseDuringTransactionsAndDirectQueriesEnds(t *testing.T) {
 				default:
 				}
 				_, _ = s.Service(t.Context())
+				once.Do(func() { close(running) })
 				_, _ = s.Wants(t.Context())
 				_, _ = s.HasMirror(t.Context(), "m")
 			}
@@ -37,7 +40,7 @@ func TestCloseDuringTransactionsAndDirectQueriesEnds(t *testing.T) {
 	closed := make(chan struct{})
 	go func() {
 		defer close(closed)
-		time.Sleep(50 * time.Millisecond) //lint:allow wallclock lets the users run before the close
+		<-running
 		_ = s.Close()
 	}()
 	select {

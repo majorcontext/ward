@@ -7,7 +7,7 @@ import (
 	"sync"
 )
 
-// ErrClosed is the error of an operation that starts after Close, or that Close cut off.
+// ErrClosed is the error of an operation that starts after Close begins.
 var ErrClosed = errors.New("sqlite: the store is closed")
 
 // stmts keeps one prepared statement for each query text. The pool has one connection and a transaction holds it, so a

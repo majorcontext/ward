@@ -5,7 +5,6 @@ import (
 	"context"
 	"fmt"
 	"github.com/majorcontext/ward/internal/syncer"
-	"slices"
 	"sort"
 	"sync"
 
@@ -142,19 +141,22 @@ func (s *Syncer) Push(ctx context.Context, req syncer.PushRequest) (map[string]s
 			need = append(need, c)
 		}
 	}
-	var se *syncer.SourceError
+	failed := map[string]*syncer.SourceError{}
 	if len(need) > 0 {
-		if _, err := req.Source.Cred(ctx); err != nil {
-			se = &syncer.SourceError{Err: err}
-		} else if err := s.fetch(req.Repo, req.Source.URL, need); err != nil {
-			se = &syncer.SourceError{Err: err, Transport: true}
+		_, credErr := req.Source.Cred(ctx)
+		for _, c := range need {
+			if credErr != nil {
+				failed[c] = &syncer.SourceError{Err: credErr}
+			} else if err := s.fetch(req.Repo, req.Source.URL, []string{c}); err != nil {
+				failed[c] = &syncer.SourceError{Err: err, Transport: true}
+			}
 		}
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
 	for _, sp := range req.Specs {
-		if se != nil && slices.Contains(need, sp.Commit) {
+		if se, ok := failed[sp.Commit]; ok {
 			results[sp.Ref] = syncer.Result{Err: se}
 		} else {
 			specs = append(specs, sp)

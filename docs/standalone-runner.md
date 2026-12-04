@@ -40,7 +40,7 @@ ward runner install --ward-url https://ward.example.org --kid metal-1 \
   --image registry.example.org/check-env@sha256:...
 ```
 
-The command checks the host, writes `/etc/systemd/system/ward-runner.service` and `/etc/ward-runner/runner.env`, creates the check key, the cache directory and the work directory when they are absent, and prints the `WARD_TRUSTED_KEYS` entry. It prints each missing prerequisite and exits 1. Fix those, add the key and the `kid` to ward, and run `systemctl daemon-reload && systemctl enable --now ward-runner`.
+The command checks the host, writes `/etc/systemd/system/ward-runner.service` and `/etc/ward-runner/runner.env`, creates the check key, the cache directory and the work directory when they are absent, and prints the `WARD_TRUSTED_KEYS` entry. It prints each missing prerequisite that it checks (the engine and `runsc` executables, and KVM) and exits 1. It does not check that the engine registered `runsc`. Fix those, add the key and the `kid` to ward, and run `systemctl daemon-reload && systemctl enable --now ward-runner`.
 
 ## Cache
 
