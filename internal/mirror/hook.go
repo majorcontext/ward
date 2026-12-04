@@ -33,15 +33,14 @@ func (e *Engine) signed(body []byte, header string) bool {
 	return hmac.Equal([]byte(hexSum), []byte(hex.EncodeToString(mac.Sum(nil))))
 }
 
-// hit pairs an event with the mirrors whose repo and patterns match it.
-func (e *Engine) hit(ev api.Event) Hit {
-	h := Hit{Event: ev}
+func (e *Engine) mirrorsOf(ev api.Event) []string {
+	var out []string
 	for _, en := range e.cfg.Mirrors {
 		if en.Repo == ev.Repo && en.Matches(ev.Ref) {
-			h.Mirrors = append(h.Mirrors, en.Name)
+			out = append(out, en.Name)
 		}
 	}
-	return h
+	return out
 }
 
 // Deliver handles one delivery of a ref event. It answers before any git work: it only records state.
@@ -55,8 +54,28 @@ func (e *Engine) Deliver(ctx context.Context, body []byte, signature string) err
 		e.m.hooks.WithLabelValues("bad_body").Inc()
 		return ErrBody
 	}
-	h := e.hit(ev)
-	res, err := e.store.RecordHook(ctx, h, e.clock.Now())
+	kind, err := e.store.Classify(ctx, ev)
+	switch {
+	case err != nil:
+		e.m.hooks.WithLabelValues("error").Inc()
+		return err
+	case kind == HookRepeat:
+		e.m.hooks.WithLabelValues("repeat").Inc()
+		return nil
+	}
+	return e.record(ctx, ev)
+}
+
+func (e *Engine) record(ctx context.Context, ev api.Event) error {
+	mirrors := e.mirrorsOf(ev)
+	defer e.signalMirrors(mirrors)
+	for _, m := range mirrors {
+		if err := e.store.Triggers(ctx, m, []api.Event{ev}, e.clock.Now()); err != nil {
+			e.m.hooks.WithLabelValues("error").Inc()
+			return err
+		}
+	}
+	res, err := e.store.RecordHook(ctx, ev)
 	if err != nil {
 		e.m.hooks.WithLabelValues("error").Inc()
 		return err
@@ -64,9 +83,6 @@ func (e *Engine) Deliver(ctx context.Context, body []byte, signature string) err
 	e.m.hooks.WithLabelValues([]string{"baseline", "in_order", "repeat", "gap"}[res]).Inc()
 	if res == HookGap {
 		e.signal(ctx, serviceKey)
-	}
-	if res != HookRepeat {
-		e.signalMirrors(h.Mirrors)
 	}
 	return nil
 }

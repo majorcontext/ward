@@ -49,12 +49,6 @@ type Service struct {
 	ResetEpoch     int64
 }
 
-// Hit is an event and the names of the mirrors whose patterns match it.
-type Hit struct {
-	Event   api.Event
-	Mirrors []string
-}
-
 // HookResult is how the sequence of a delivered event compares with the partition state.
 type HookResult int
 
@@ -64,6 +58,18 @@ const (
 	HookRepeat
 	HookGap
 )
+
+func ClassifyHook(known bool, last, seq int64) HookResult {
+	switch {
+	case !known:
+		return HookBaseline
+	case seq <= last:
+		return HookRepeat
+	case seq > last+1:
+		return HookGap
+	}
+	return HookInOrder
+}
 
 // Stats summarises the refs of one mirror.
 type Stats struct {
@@ -102,10 +108,10 @@ type Store interface {
 	Service(ctx context.Context) (Service, error)
 	// SetSubscription stores the subscription and the events cursor. With clearSeq it also clears last_seq of every partition.
 	SetSubscription(ctx context.Context, id, cursor string, clearSeq bool) error
-	// RecordHook compares the sequence of the event with its partition, stores last_seq and the triggers, and says how.
-	RecordHook(ctx context.Context, hit Hit, now time.Time) (HookResult, error)
-	// RecordPage stores the triggers of a catch-up page, last_seq where it is higher, and the new cursor.
-	RecordPage(ctx context.Context, hits []Hit, cursor string, now time.Time) error
+	Classify(ctx context.Context, ev api.Event) (HookResult, error)
+	Triggers(ctx context.Context, mirror string, events []api.Event, now time.Time) error
+	RecordHook(ctx context.Context, ev api.Event) (HookResult, error)
+	RecordPage(ctx context.Context, events []api.Event, cursor string) error
 	// Due returns the dirty refs of a mirror that may be acted on now, and the earliest later next_attempt (zero if none).
 	Due(ctx context.Context, mirror string, now time.Time) ([]Ref, time.Time, error)
 	// RecordPush stores a push result. It clears dirty only when the version of the ref is still version.

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 
+	"github.com/majorcontext/motte/api"
 	"github.com/majorcontext/motte/client"
 )
 
@@ -31,13 +32,22 @@ func (e *Engine) catchUp(ctx context.Context, version int64) error {
 		if len(evs) == 0 {
 			return e.finishCatchUp(ctx, version)
 		}
-		hits := make([]Hit, len(evs))
+		byMirror := map[string][]api.Event{}
 		var names []string
-		for i, ev := range evs {
-			hits[i] = e.hit(ev)
-			names = append(names, hits[i].Mirrors...)
+		for _, ev := range evs {
+			for _, m := range e.mirrorsOf(ev) {
+				if byMirror[m] == nil {
+					names = append(names, m)
+				}
+				byMirror[m] = append(byMirror[m], ev)
+			}
 		}
-		if err := e.store.RecordPage(ctx, hits, cursor, e.clock.Now()); err != nil {
+		for _, m := range names {
+			if err := e.store.Triggers(ctx, m, byMirror[m], e.clock.Now()); err != nil {
+				return err
+			}
+		}
+		if err := e.store.RecordPage(ctx, evs, cursor); err != nil {
 			return err
 		}
 		e.signalMirrors(names)

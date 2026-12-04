@@ -31,16 +31,10 @@ func (s *Store) SetSubscription(_ context.Context, id, cursor string, clearSeq b
 
 func (s *Store) advance(e api.Event) mirror.HookResult {
 	last, ok := s.service.LastSeq[e.Partition]
-	res := mirror.HookInOrder
-	switch {
-	case !ok:
-		res = mirror.HookBaseline
-	case e.Seq <= last:
-		return mirror.HookRepeat
-	case e.Seq > last+1:
-		res = mirror.HookGap
+	res := mirror.ClassifyHook(ok, last, e.Seq)
+	if res != mirror.HookRepeat {
+		s.service.LastSeq[e.Partition] = e.Seq
 	}
-	s.service.LastSeq[e.Partition] = e.Seq
 	return res
 }
 
@@ -62,30 +56,34 @@ func (s *Store) trigger(name, ref string, partition int, seq int64, now time.Tim
 	}
 }
 
-func (s *Store) RecordHook(_ context.Context, hit mirror.Hit, now time.Time) (mirror.HookResult, error) {
+func (s *Store) Classify(_ context.Context, ev api.Event) (mirror.HookResult, error) {
 	defer s.lock()()
-	res := s.advance(hit.Event)
-	if res == mirror.HookRepeat {
-		return res, nil
+	last, ok := s.service.LastSeq[ev.Partition]
+	return mirror.ClassifyHook(ok, last, ev.Seq), nil
+}
+
+func (s *Store) Triggers(_ context.Context, name string, events []api.Event, now time.Time) error {
+	defer s.lock()()
+	for _, e := range events {
+		s.trigger(name, e.Ref, e.Partition, e.Seq, now)
 	}
+	return nil
+}
+
+func (s *Store) RecordHook(_ context.Context, ev api.Event) (mirror.HookResult, error) {
+	defer s.lock()()
+	res := s.advance(ev)
 	if res == mirror.HookGap {
 		s.requestWant(mirror.ServiceScope, mirror.WantCatchUp, "", 0)
-	}
-	for _, m := range hit.Mirrors {
-		s.trigger(m, hit.Event.Ref, hit.Event.Partition, hit.Event.Seq, now)
 	}
 	return res, nil
 }
 
-func (s *Store) RecordPage(_ context.Context, hits []mirror.Hit, cursor string, now time.Time) error {
+func (s *Store) RecordPage(_ context.Context, events []api.Event, cursor string) error {
 	defer s.lock()()
-	for _, h := range hits {
-		e := h.Event
+	for _, e := range events {
 		if last, ok := s.service.LastSeq[e.Partition]; !ok || e.Seq > last {
 			s.service.LastSeq[e.Partition] = e.Seq
-		}
-		for _, m := range h.Mirrors {
-			s.trigger(m, e.Ref, e.Partition, e.Seq, now)
 		}
 	}
 	s.service.EventsCursor = cursor

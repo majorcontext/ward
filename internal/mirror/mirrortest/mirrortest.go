@@ -15,8 +15,41 @@ import (
 
 var at = time.Unix(2_000_000, 0).UTC()
 
-func hit(partition int, seq int64, ref string, mirrors ...string) mirror.Hit {
-	return mirror.Hit{Event: api.Event{Partition: partition, Seq: seq, Ref: ref}, Mirrors: mirrors}
+type Hit struct {
+	Event   api.Event
+	Mirrors []string
+}
+
+func hit(partition int, seq int64, ref string, mirrors ...string) Hit {
+	return Hit{Event: api.Event{Partition: partition, Seq: seq, Ref: ref}, Mirrors: mirrors}
+}
+
+func deliver(s mirror.Store, h Hit, now time.Time) (mirror.HookResult, error) {
+	ctx := context.Background()
+	res, err := s.Classify(ctx, h.Event)
+	if err != nil || res == mirror.HookRepeat {
+		return res, err
+	}
+	for _, m := range h.Mirrors {
+		if err := s.Triggers(ctx, m, []api.Event{h.Event}, now); err != nil {
+			return 0, err
+		}
+	}
+	return s.RecordHook(ctx, h.Event)
+}
+
+func page(s mirror.Store, hits []Hit, cursor string, now time.Time) error {
+	ctx := context.Background()
+	var events []api.Event
+	for _, h := range hits {
+		events = append(events, h.Event)
+		for _, m := range h.Mirrors {
+			if err := s.Triggers(ctx, m, []api.Event{h.Event}, now); err != nil {
+				return err
+			}
+		}
+	}
+	return s.RecordPage(ctx, events, cursor)
 }
 
 // Run runs the suite on a new Store from newStore for each case.
@@ -42,7 +75,7 @@ func Run(t *testing.T, newStore func(t *testing.T) mirror.Store) {
 			seq  int64
 			want mirror.HookResult
 		}{{5, mirror.HookBaseline}, {6, mirror.HookInOrder}, {6, mirror.HookRepeat}, {4, mirror.HookRepeat}, {9, mirror.HookGap}} {
-			if got, err := s.RecordHook(ctx, hit(1, c.seq, "main", "m"), at); err != nil || got != c.want {
+			if got, err := deliver(s, hit(1, c.seq, "main", "m"), at); err != nil || got != c.want {
 				t.Fatalf("seq %d: %v, %v; want %v", c.seq, got, err, c.want)
 			}
 		}
@@ -56,7 +89,7 @@ func Run(t *testing.T, newStore func(t *testing.T) mirror.Store) {
 	})
 	t.Run("a subscription replaces the cursor and can clear the sequences", func(t *testing.T) {
 		s := newStore(t)
-		s.RecordHook(ctx, hit(1, 5, "main", "m"), at)
+		deliver(s, hit(1, 5, "main", "m"), at)
 		if err := s.SetSubscription(ctx, "sub", "c1", false); err != nil {
 			t.Fatal(err)
 		}
@@ -71,7 +104,7 @@ func Run(t *testing.T, newStore func(t *testing.T) mirror.Store) {
 	t.Run("a page stores the highest sequence, the triggers and the cursor", func(t *testing.T) {
 		s := newStore(t)
 		s.SetSubscription(ctx, "sub", "c0", false)
-		if err := s.RecordPage(ctx, []mirror.Hit{hit(1, 7, "a", "m"), hit(1, 3, "b", "m")}, "c1", at); err != nil {
+		if err := page(s, []Hit{hit(1, 7, "a", "m"), hit(1, 3, "b", "m")}, "c1", at); err != nil {
 			t.Fatal(err)
 		}
 		svc, _ := s.Service(ctx)
@@ -84,8 +117,8 @@ func Run(t *testing.T, newStore func(t *testing.T) mirror.Store) {
 	})
 	t.Run("a push clears dirty only for the version it read", func(t *testing.T) {
 		s := newStore(t)
-		s.RecordHook(ctx, hit(1, 1, "main", "m"), at)
-		s.RecordHook(ctx, hit(1, 2, "main", "m"), at.Add(time.Second))
+		deliver(s, hit(1, 1, "main", "m"), at)
+		deliver(s, hit(1, 2, "main", "m"), at.Add(time.Second))
 		r := refOf(t, s, "m", "main")
 		if r.Version != 2 || !r.DirtySince.Equal(at) || r.PushedSet {
 			t.Fatalf("ref = %+v", r)
@@ -103,7 +136,7 @@ func Run(t *testing.T, newStore func(t *testing.T) mirror.Store) {
 	})
 	t.Run("a failure counts, keeps its first time and moves the retry only for the current version", func(t *testing.T) {
 		s := newStore(t)
-		s.RecordHook(ctx, hit(1, 1, "main", "m"), at)
+		deliver(s, hit(1, 1, "main", "m"), at)
 		later := at.Add(time.Minute)
 		s.RecordFailure(ctx, "m", "main", 1, mirror.ClassRemoteAuth, "no", later, at.Add(time.Second))
 		s.RecordFailure(ctx, "m", "main", 0, mirror.ClassLocal, "stale", later.Add(time.Hour), at.Add(2*time.Second))
@@ -118,10 +151,10 @@ func Run(t *testing.T, newStore func(t *testing.T) mirror.Store) {
 	})
 	t.Run("due lists the dirty refs that may run and the next retry", func(t *testing.T) {
 		s := newStore(t)
-		s.RecordHook(ctx, hit(1, 1, "b", "m"), at)
-		s.RecordHook(ctx, hit(1, 2, "a", "m"), at)
-		s.RecordHook(ctx, hit(1, 3, "c", "m"), at)
-		s.RecordHook(ctx, hit(1, 4, "z", "other"), at)
+		deliver(s, hit(1, 1, "b", "m"), at)
+		deliver(s, hit(1, 2, "a", "m"), at)
+		deliver(s, hit(1, 3, "c", "m"), at)
+		deliver(s, hit(1, 4, "z", "other"), at)
 		s.RecordFailure(ctx, "m", "c", 1, mirror.ClassMotte, "x", at.Add(time.Minute), at)
 		due, next, err := s.Due(ctx, "m", at)
 		if err != nil || len(due) != 2 || due[0].Name != "a" || due[1].Name != "b" || !next.Equal(at.Add(time.Minute)) {
@@ -197,10 +230,10 @@ func Run(t *testing.T, newStore func(t *testing.T) mirror.Store) {
 	t.Run("stats count dirty and failing refs of each mirror", func(t *testing.T) {
 		s := newStore(t)
 		s.Reconciled(ctx, "m", map[string]string{"a": "", "b": ""}, at, 0, 0)
-		s.RecordHook(ctx, hit(1, 1, "late", "m"), at.Add(time.Hour))
+		deliver(s, hit(1, 1, "late", "m"), at.Add(time.Hour))
 		s.RecordPush(ctx, "m", "a", 1, "s", at)
 		s.RecordFailure(ctx, "m", "b", 1, mirror.ClassRemoteRejected, "x", at, at)
-		s.RecordHook(ctx, hit(1, 2, "z", "n"), at)
+		deliver(s, hit(1, 2, "z", "n"), at)
 		got, err := s.Stats(ctx)
 		if err != nil {
 			t.Fatal(err)
@@ -245,7 +278,7 @@ func Run(t *testing.T, newStore func(t *testing.T) mirror.Store) {
 	})
 	t.Run("a reset writes only the service record and a mirror stores the epoch that it reconciled at", func(t *testing.T) {
 		s := newStore(t)
-		s.RecordHook(ctx, hit(1, 5, "main", "m"), at)
+		deliver(s, hit(1, 5, "main", "m"), at)
 		s.RequestWant(ctx, mirror.ServiceScope, mirror.WantReset, "", 0)
 		if err := s.FinishReset(ctx, "sub", "c", 1); err != nil {
 			t.Fatal(err)
@@ -277,7 +310,7 @@ func Run(t *testing.T, newStore func(t *testing.T) mirror.Store) {
 	})
 	t.Run("a catch-up page stores its cursor before any subscription", func(t *testing.T) {
 		s := newStore(t)
-		if err := s.RecordPage(ctx, nil, "c9", at); err != nil {
+		if err := s.RecordPage(ctx, nil, "c9"); err != nil {
 			t.Fatal(err)
 		}
 		if svc, err := s.Service(ctx); err != nil || svc.EventsCursor != "c9" {
@@ -286,14 +319,36 @@ func Run(t *testing.T, newStore func(t *testing.T) mirror.Store) {
 	})
 	t.Run("a gap in a partition opens the catch-up want in the transaction of the hook", func(t *testing.T) {
 		s := newStore(t)
-		s.RecordHook(ctx, hit(1, 5, "main", "m"), at)
-		s.RecordHook(ctx, hit(1, 6, "main", "m"), at)
+		deliver(s, hit(1, 5, "main", "m"), at)
+		deliver(s, hit(1, 6, "main", "m"), at)
 		if ws, _ := s.Wants(ctx); len(ws) != 0 {
 			t.Fatalf("wants after in-order events = %+v", ws)
 		}
-		s.RecordHook(ctx, hit(1, 9, "main", "m"), at)
+		deliver(s, hit(1, 9, "main", "m"), at)
 		if ws, _ := s.Wants(ctx); len(ws) != 1 || ws[0].Kind != mirror.WantCatchUp || ws[0].Scope != mirror.ServiceScope {
 			t.Fatalf("wants after a gap = %+v", ws)
+		}
+	})
+	t.Run("the service record and the triggers of a mirror are separate writes", func(t *testing.T) {
+		s := newStore(t)
+		ev := hit(1, 5, "main", "m").Event
+		if res, err := s.Classify(ctx, ev); err != nil || res != mirror.HookBaseline {
+			t.Fatalf("classify = %v, %v", res, err)
+		}
+		if svc, _ := s.Service(ctx); len(svc.LastSeq) != 0 {
+			t.Fatalf("classify wrote last_seq: %+v", svc)
+		}
+		if err := s.Triggers(ctx, "m", []api.Event{ev}, at); err != nil {
+			t.Fatal(err)
+		}
+		if svc, _ := s.Service(ctx); len(svc.LastSeq) != 0 {
+			t.Fatalf("a trigger moved last_seq: %+v", svc)
+		}
+		if _, err := s.RecordHook(ctx, hit(1, 6, "other", "m").Event); err != nil {
+			t.Fatal(err)
+		}
+		if refs, _ := s.Refs(ctx, "m", "", 10); len(refs) != 1 {
+			t.Fatalf("the service write made a trigger: %+v", refs)
 		}
 	})
 }

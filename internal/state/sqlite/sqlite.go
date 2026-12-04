@@ -131,16 +131,12 @@ func (s *Store) SetSubscription(ctx context.Context, id, cursor string, clearSeq
 func advance(ctx context.Context, tx *sql.Tx, e api.Event) (mirror.HookResult, error) {
 	var last int64
 	err := tx.QueryRowContext(ctx, `SELECT last_seq FROM partitions WHERE partition = ?`, e.Partition).Scan(&last)
-	res := mirror.HookInOrder
-	switch {
-	case errors.Is(err, sql.ErrNoRows):
-		res = mirror.HookBaseline
-	case err != nil:
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return 0, err
-	case e.Seq <= last:
-		return mirror.HookRepeat, nil
-	case e.Seq > last+1:
-		res = mirror.HookGap
+	}
+	res := mirror.ClassifyHook(!errors.Is(err, sql.ErrNoRows), last, e.Seq)
+	if res == mirror.HookRepeat {
+		return res, nil
 	}
 	_, err = tx.ExecContext(ctx, `
 		INSERT INTO partitions (partition, last_seq) VALUES (?, ?)
@@ -168,36 +164,43 @@ func trigger(ctx context.Context, tx *sql.Tx, mirrorName, ref string, partition 
 	return err
 }
 
-func (s *Store) RecordHook(ctx context.Context, hit mirror.Hit, now time.Time) (mirror.HookResult, error) {
-	var res mirror.HookResult
-	err := s.tx(ctx, func(tx *sql.Tx) error {
-		var err error
-		if res, err = advance(ctx, tx, hit.Event); err != nil || res == mirror.HookRepeat {
-			return err
-		}
-		for _, m := range hit.Mirrors {
-			if err := trigger(ctx, tx, m, hit.Event.Ref, hit.Event.Partition, hit.Event.Seq, now); err != nil {
+func (s *Store) Classify(ctx context.Context, ev api.Event) (mirror.HookResult, error) {
+	var last int64
+	err := s.db.QueryRowContext(ctx, `SELECT last_seq FROM partitions WHERE partition = ?`, ev.Partition).Scan(&last)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return 0, err
+	}
+	return mirror.ClassifyHook(!errors.Is(err, sql.ErrNoRows), last, ev.Seq), nil
+}
+
+func (s *Store) Triggers(ctx context.Context, name string, events []api.Event, now time.Time) error {
+	return s.tx(ctx, func(tx *sql.Tx) error {
+		for _, e := range events {
+			if err := trigger(ctx, tx, name, e.Ref, e.Partition, e.Seq, now); err != nil {
 				return err
 			}
 		}
 		return nil
 	})
+}
+
+func (s *Store) RecordHook(ctx context.Context, ev api.Event) (mirror.HookResult, error) {
+	var res mirror.HookResult
+	err := s.tx(ctx, func(tx *sql.Tx) error {
+		var err error
+		res, err = advance(ctx, tx, ev)
+		return err
+	})
 	return res, err
 }
 
-func (s *Store) RecordPage(ctx context.Context, hits []mirror.Hit, cursor string, now time.Time) error {
+func (s *Store) RecordPage(ctx context.Context, events []api.Event, cursor string) error {
 	return s.tx(ctx, func(tx *sql.Tx) error {
-		for _, h := range hits {
-			e := h.Event
+		for _, e := range events {
 			if _, err := tx.ExecContext(ctx, `
 				INSERT INTO partitions (partition, last_seq) VALUES (?, ?)
 				ON CONFLICT (partition) DO UPDATE SET last_seq = MAX(last_seq, excluded.last_seq)`, e.Partition, e.Seq); err != nil {
 				return err
-			}
-			for _, m := range h.Mirrors {
-				if err := trigger(ctx, tx, m, e.Ref, e.Partition, e.Seq, now); err != nil {
-					return err
-				}
 			}
 		}
 		_, err := tx.ExecContext(ctx, `INSERT INTO service (id, subscription_id, events_cursor) VALUES (1, '', ?)
