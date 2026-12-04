@@ -203,6 +203,11 @@ func Run(t *testing.T, newStore func(t *testing.T) check.Store) {
 			t.Fatalf("supersede on a stale acceptance: %v, %v", ok, err)
 		}
 	})
+	t.Run("supersede of an unknown request does nothing", func(t *testing.T) {
+		if ok, err := newStore(t).Supersede(ctx, "none", time.Time{}, req("b", "t"), at); err != nil || ok {
+			t.Fatalf("supersede of an unknown request: %v, %v", ok, err)
+		}
+	})
 	t.Run("a lease gives the oldest free request of the repositories and a dead lease frees it", func(t *testing.T) {
 		s := newStore(t)
 		other := req("x", "x")

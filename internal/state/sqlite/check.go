@@ -132,8 +132,12 @@ func (s *Store) Supersede(ctx context.Context, old string, seen time.Time, next 
 	err := s.tx(ctx, func(tx stmtTx) error {
 		var open, passed int
 		var accepted int64
-		if err := tx.QueryRowContext(ctx, `SELECT open, accepted_at, (SELECT COUNT(*) FROM check_results WHERE repo = r.repo AND tree = r.tree AND check_hash = r.check_hash AND env = r.env AND key_base = r.key_base AND status = 'pass')
-			FROM check_requests r WHERE id = ?`, old).Scan(&open, &accepted, &passed); err != nil {
+		err := tx.QueryRowContext(ctx, `SELECT open, accepted_at, (SELECT COUNT(*) FROM check_results WHERE repo = r.repo AND tree = r.tree AND check_hash = r.check_hash AND env = r.env AND key_base = r.key_base AND status = 'pass')
+			FROM check_requests r WHERE id = ?`, old).Scan(&open, &accepted, &passed)
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
 			return err
 		}
 		if open == 0 || accepted != micro(seen) || passed > 0 {
