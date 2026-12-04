@@ -4,6 +4,7 @@ package fakeremote
 
 import (
 	"context"
+	"errors"
 	"sync"
 
 	"github.com/majorcontext/ward/internal/gitremote"
@@ -13,16 +14,35 @@ import (
 type Remote struct {
 	mu   sync.Mutex
 	refs map[string]map[string]string
+	fail map[string]gitremote.Kind
 }
 
 var _ gitremote.Remote = (*Remote)(nil)
 
 // New returns a remote with no ref.
-func New() *Remote { return &Remote{refs: map[string]map[string]string{}} }
+func New() *Remote {
+	return &Remote{refs: map[string]map[string]string{}, fail: map[string]gitremote.Kind{}}
+}
+
+func (r *Remote) Fail(url string, k gitremote.Kind) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.fail[url] = k
+}
+
+func (r *Remote) failure(url string) error {
+	if k, ok := r.fail[url]; ok {
+		return &gitremote.Error{Kind: k, Transport: true, Err: errors.New("fakeremote: the call failed")}
+	}
+	return nil
+}
 
 func (r *Remote) List(_ context.Context, url string, _ gitremote.Cred) (map[string]string, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if err := r.failure(url); err != nil {
+		return nil, err
+	}
 	out := map[string]string{}
 	for k, v := range r.refs[url] {
 		out[k] = v
@@ -33,6 +53,9 @@ func (r *Remote) List(_ context.Context, url string, _ gitremote.Cred) (map[stri
 func (r *Remote) Push(_ context.Context, _, url string, _ gitremote.Cred, specs []gitremote.PushSpec) (map[string]gitremote.Outcome, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if err := r.failure(url); err != nil {
+		return nil, err
+	}
 	if r.refs[url] == nil {
 		r.refs[url] = map[string]string{}
 	}

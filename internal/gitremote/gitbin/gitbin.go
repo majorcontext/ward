@@ -63,7 +63,7 @@ func (g Runner) Run(ctx context.Context, dir string, c gitremote.Cred, stdin str
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	if err := cmd.Run(); err != nil {
-		return stdout.String(), &gitremote.Error{Stderr: stderr.String(), Err: err, TimedOut: errors.Is(ctx.Err(), context.DeadlineExceeded)}
+		return stdout.String(), Fail(stderr.String(), err, errors.Is(ctx.Err(), context.DeadlineExceeded))
 	}
 	return stdout.String(), nil
 }

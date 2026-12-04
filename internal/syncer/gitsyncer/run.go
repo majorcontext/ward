@@ -74,7 +74,7 @@ func (g *gitRunner) setLocalRefs(ctx context.Context, clone string, refs map[str
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	if err := cmd.Run(); err != nil {
-		return &gitError{Stderr: stderr.String(), Err: err}
+		return gitbin.Fail(stderr.String(), err, false)
 	}
 	return nil
 }

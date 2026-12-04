@@ -49,11 +49,20 @@ type Remote interface {
 	Push(ctx context.Context, clone, url string, c Cred, specs []PushSpec) (map[string]Outcome, error)
 }
 
-// Error is a failure of a git run. Stderr is its error output, and TimedOut is true when the time limit ended it.
+type Kind int
+
+const (
+	KindOther Kind = iota
+	KindUnreachable
+	KindAuth
+	KindRejected
+)
+
 type Error struct {
-	Stderr   string
-	Err      error
-	TimedOut bool
+	Kind      Kind
+	Transport bool
+	Stderr    string
+	Err       error
 }
 
 func (e *Error) Error() string { return "git: " + e.Err.Error() }

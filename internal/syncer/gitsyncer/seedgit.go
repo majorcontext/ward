@@ -7,6 +7,8 @@ import (
 	"os/exec"
 	"strconv"
 	"strings"
+
+	"github.com/majorcontext/ward/internal/gitremote/gitbin"
 )
 
 // revRange is the stdin of rev-list: the tip, then each excluded commit.
@@ -50,7 +52,7 @@ func (g *gitRunner) listObjects(ctx context.Context, clone, in string, max int) 
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	if err := cmd.Run(); err != nil && !w.over {
-		return "", false, &gitError{Stderr: stderr.String(), Err: err, TimedOut: errors.Is(ctx.Err(), context.DeadlineExceeded)}
+		return "", false, gitbin.Fail(stderr.String(), err, errors.Is(ctx.Err(), context.DeadlineExceeded))
 	}
 	return w.buf.String(), w.over, nil
 }

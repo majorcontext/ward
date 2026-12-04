@@ -4,6 +4,8 @@ package remotetest
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"strings"
@@ -14,7 +16,8 @@ import (
 
 // Impl builds the implementation under test. New returns an empty remote and the URL that names it.
 type Impl struct {
-	New func(t *testing.T) (gitremote.Remote, string)
+	New  func(t *testing.T) (gitremote.Remote, string)
+	Fail func(t *testing.T, k gitremote.Kind) (gitremote.Remote, string)
 }
 
 func git(t *testing.T, dir string, args ...string) string {
@@ -64,6 +67,22 @@ func Run(t *testing.T, impl Impl) {
 		return got
 	}
 
+	for _, k := range []gitremote.Kind{gitremote.KindUnreachable, gitremote.KindAuth} {
+		t.Run(fmt.Sprintf("a failed call reports the kind %d", k), func(t *testing.T) {
+			if impl.Fail == nil {
+				t.Skip("the implementation cannot fail on demand")
+			}
+			r, url := impl.Fail(t, k)
+			_, lerr := r.List(ctx, url, gitremote.Cred{})
+			_, perr := r.Push(ctx, clone, url, gitremote.Cred{}, []gitremote.PushSpec{{Ref: ref, Commit: c1}})
+			for _, err := range []error{lerr, perr} {
+				var ge *gitremote.Error
+				if !errors.As(err, &ge) || ge.Kind != k || !ge.Transport {
+					t.Errorf("err = %v, want a gitremote.Error of kind %d with Transport set", err, k)
+				}
+			}
+		})
+	}
 	t.Run("an empty remote lists no ref", func(t *testing.T) {
 		r, url := impl.New(t)
 		if got := list(t, r, url); len(got) != 0 {

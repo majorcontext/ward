@@ -1,6 +1,8 @@
 package gitbin_test
 
 import (
+	"net/http"
+	"net/http/httptest"
 	"os/exec"
 	"testing"
 	"time"
@@ -18,5 +20,16 @@ func TestConformance(t *testing.T) {
 			t.Fatalf("git init: %v\n%s", err, out)
 		}
 		return gitbin.Runner{Home: t.TempDir(), Timeout: time.Minute}, "file://" + dir
+	}, Fail: func(t *testing.T, k gitremote.Kind) (gitremote.Remote, string) {
+		url := "http://127.0.0.1:1/r.git"
+		if k == gitremote.KindAuth {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("WWW-Authenticate", "Basic")
+				w.WriteHeader(http.StatusUnauthorized)
+			}))
+			t.Cleanup(srv.Close)
+			url = srv.URL + "/r.git"
+		}
+		return gitbin.Runner{Home: t.TempDir(), Timeout: time.Minute}, url
 	}})
 }

@@ -129,7 +129,7 @@ func TestAWholeCallErrorKeepsTheSourceFailures(t *testing.T) {
 	}
 	st := &recordStore{pushed: map[string]string{}, failed: map[string]Class{}}
 	denied := func(syncer.PushRequest) (map[string]syncer.Result, error) {
-		return map[string]syncer.Result{"refs/heads/update": sourceFail, "refs/heads/gone": {Err: &gitremote.Error{Stderr: "Authentication failed", Err: errors.New("push")}}}, nil
+		return map[string]syncer.Result{"refs/heads/update": sourceFail, "refs/heads/gone": {Err: &gitremote.Error{Kind: gitremote.KindAuth, Err: errors.New("push")}}}, nil
 	}
 	e := &Engine{store: st, syncer: &scripted{script: []step{denied}}, remote: fakeremote.New(), clock: realClock{}, log: slog.New(slog.DiscardHandler),
 		motte: motteSigner{cfg: MotteConfig{URL: "http://motte", Kid: "k", Key: key}, clock: realClock{}},
