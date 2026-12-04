@@ -18,7 +18,6 @@ type stmts struct {
 	mu      sync.Mutex
 	m       map[string]*sql.Stmt
 	pending map[string]struct{}
-	closed  bool
 
 	gate     sync.Mutex
 	idle     *sync.Cond
@@ -105,13 +104,9 @@ func (r *gatedRow) Scan(dest ...any) error {
 func (c *stmts) get(ctx context.Context, q string) (*sql.Stmt, error) {
 	c.mu.Lock()
 	st, ok := c.m[q]
-	closed := c.closed
 	c.mu.Unlock()
 	if ok {
 		return st, nil
-	}
-	if closed {
-		return nil, sql.ErrConnDone
 	}
 	st, err := c.db.PrepareContext(ctx, q)
 	if err != nil {
@@ -119,11 +114,8 @@ func (c *stmts) get(ctx context.Context, q string) (*sql.Stmt, error) {
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if old, ok := c.m[q]; ok || c.closed {
+	if old, ok := c.m[q]; ok {
 		_ = st.Close()
-		if c.closed {
-			return nil, sql.ErrConnDone
-		}
 		return old, nil
 	}
 	c.m[q] = st
@@ -134,7 +126,7 @@ func (c *stmts) cached(q string) *sql.Stmt {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	st, ok := c.m[q]
-	if !ok && !c.closed {
+	if !ok {
 		c.pending[q] = struct{}{}
 	}
 	return st
@@ -155,7 +147,6 @@ func (c *stmts) prepare(ctx context.Context) {
 
 func (c *stmts) close() {
 	c.mu.Lock()
-	c.closed = true
 	held := c.m
 	c.m = map[string]*sql.Stmt{}
 	c.mu.Unlock()

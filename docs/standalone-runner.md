@@ -88,4 +88,4 @@ A container engine in a pod needs rights. Either set `runner.privileged=true`, o
 
 ## Writing another runner
 
-Read `runnerproto/runner.schema.json`. A Go runner imports `runnerproto`. A runner in another language polls and renews leases and posts results as the schema says.
+Read `runnerproto/runner.schema.json`. A Go runner imports `runnerproto`. A runner in another language polls and renews leases and posts results as the schema says. Its tokens follow the Caller token contract of the architecture: an ML-DSA-65 signature under the context `ward-token-v1` over the base64url payload text without padding.
