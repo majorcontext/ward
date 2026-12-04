@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"github.com/majorcontext/ward/internal/syncer"
 	"io/fs"
 	"os"
@@ -66,12 +67,18 @@ func (s *Syncer) Trim(ctx context.Context) (syncer.CacheState, error) {
 	}
 	var clones []cloneInfo
 	var total int64
-	entries, _ := os.ReadDir(s.clonesDir())
+	var errs []error
+	entries, err := os.ReadDir(s.clonesDir())
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		errs = append(errs, err)
+	}
 	for _, d := range entries {
 		path := filepath.Join(s.clonesDir(), d.Name())
 		repo, configured := byDir[d.Name()]
 		if !configured {
-			_ = os.RemoveAll(path)
+			if err := os.RemoveAll(path); err != nil {
+				errs = append(errs, err)
+			}
 			continue
 		}
 		info, err := d.Info()
@@ -90,7 +97,10 @@ func (s *Syncer) Trim(ctx context.Context) (syncer.CacheState, error) {
 			return false
 		}
 		defer lock.Unlock()
-		_ = os.RemoveAll(c.path)
+		if err := os.RemoveAll(c.path); err != nil {
+			errs = append(errs, err)
+			return false
+		}
 		total -= c.size
 		return true
 	}
@@ -107,5 +117,5 @@ func (s *Syncer) Trim(ctx context.Context) (syncer.CacheState, error) {
 		}
 		remove(c)
 	}
-	return syncer.CacheState{Bytes: total, OverBudget: total > s.cfg.DiskBudget}, ctx.Err()
+	return syncer.CacheState{Bytes: total, OverBudget: total > s.cfg.DiskBudget}, errors.Join(append(errs, ctx.Err())...)
 }

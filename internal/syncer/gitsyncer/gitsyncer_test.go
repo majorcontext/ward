@@ -90,3 +90,12 @@ func TestGitSyncerConforms(t *testing.T) {
 	t.Parallel()
 	syncertest.Run(t, newWorld)
 }
+
+func TestTrimReturnsTheErrorOfTheDirectoryRead(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	_ = os.WriteFile(filepath.Join(dir, "clones"), nil, 0o600)
+	if _, err := gitsyncer.New(gitsyncer.Config{DataDir: dir}).Trim(t.Context()); err == nil {
+		t.Error("trim of a cache that cannot be read returned no error")
+	}
+}
