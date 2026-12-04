@@ -27,7 +27,6 @@ func NewWorld() *World {
 	return &World{Remote: fakeremote.New(), parents: map[string][]string{}, has: map[string]map[string]bool{}}
 }
 
-// Commit makes a commit with the parents.
 func (w *World) Commit(parents ...string) string {
 	w.mu.Lock()
 	defer w.mu.Unlock()
@@ -218,7 +217,27 @@ func (s *Syncer) SeedPlan(ctx context.Context, req syncer.SeedPlanRequest) ([]sy
 		s.w.mu.Unlock()
 		lease := req.TargetRefs[stored]
 		var steps []string
-		for _, i := range syncer.PlanChunks(len(chain), func(from, to int) bool { return to-from <= req.Limits.Objects }) {
+		fits := func(from, to int) bool {
+			s.w.mu.Lock()
+			defer s.w.mu.Unlock()
+			have := map[string]bool{}
+			for h := range held {
+				have[h] = true
+			}
+			if from >= 0 {
+				for _, a := range s.w.ancestors(chain[from]) {
+					have[a] = true
+				}
+			}
+			n := 0
+			for _, a := range s.w.ancestors(chain[to]) {
+				if !have[a] {
+					n++
+				}
+			}
+			return n <= req.Limits.Objects
+		}
+		for _, i := range syncer.PlanChunks(len(chain), fits) {
 			steps = append(steps, chain[i])
 		}
 		if len(steps) == 0 || steps[len(steps)-1] != tip {
@@ -227,7 +246,11 @@ func (s *Syncer) SeedPlan(ctx context.Context, req syncer.SeedPlanRequest) ([]sy
 		for _, step := range steps {
 			plan = append(plan, syncer.SeedPush{Stored: stored, Git: git, Lease: lease, Commit: step})
 			lease = step
-			held[step] = true
+			s.w.mu.Lock()
+			for _, a := range s.w.ancestors(step) {
+				held[a] = true
+			}
+			s.w.mu.Unlock()
 		}
 	}
 	return plan, nil

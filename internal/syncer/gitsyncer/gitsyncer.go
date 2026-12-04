@@ -34,7 +34,7 @@ type Config struct {
 	DiskBudget int64
 	IdleTTL    time.Duration
 	Repos      []string
-	Clock      mirror.Clock
+	Clock      interface{ Now() time.Time }
 	Log        *slog.Logger
 }
 
@@ -49,8 +49,7 @@ var _ syncer.Syncer = (*Syncer)(nil)
 
 type realClock struct{}
 
-func (realClock) Now() time.Time                         { return time.Now() }
-func (realClock) After(d time.Duration) <-chan time.Time { return time.After(d) }
+func (realClock) Now() time.Time { return time.Now() }
 
 func New(cfg Config) *Syncer {
 	if cfg.Timeout == 0 {
@@ -119,15 +118,15 @@ func (s *Syncer) Push(ctx context.Context, req syncer.PushRequest) (map[string]s
 	return res, nil
 }
 
-// fetchSource gets the commits that the clone lacks. The first failure that is not the network or the source returns as an
-// error, so that Push repeats on a new clone. Else it returns the failure, and the specs whose commits are missing get it.
+// fetchSource gets the commits that the clone lacks. A fetch failure that is not the network or the source returns as an
+// error, so that Push repeats on a new clone. A credential failure never discards the clone: the specs whose commits are
+// missing get it, and the other specs proceed.
 func (s *Syncer) fetchSource(ctx context.Context, req syncer.PushRequest, clone string, need []string, final bool) (*syncer.SourceError, error) {
-	var err error
-	var cred gitremote.Cred
-	if cred, err = req.Source.Cred(ctx); err == nil {
-		err = s.git.fetch(ctx, clone, req.Source.URL, cred, need)
+	cred, err := req.Source.Cred(ctx)
+	if err != nil {
+		return &syncer.SourceError{Err: err, Transport: mirror.TransportFailure(err)}, nil
 	}
-	if err == nil {
+	if err = s.git.fetch(ctx, clone, req.Source.URL, cred, need); err == nil {
 		return nil, nil
 	}
 	se := &syncer.SourceError{Err: err, Transport: mirror.TransportFailure(err)}

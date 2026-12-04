@@ -107,7 +107,7 @@ func started(t *testing.T, wrap func(check.Store) check.Store) (*sqlite.Store, *
 	}
 	stop := func() { cancel(); m.Wait() }
 	t.Cleanup(stop)
-	if err := m.Ensure(ctx, "r", "tree", "commit", "", "", unit); err != nil {
+	if err := m.EnsureAfter(ctx, 0, "r", "tree", "commit", "", "", unit); err != nil {
 		t.Fatal(err)
 	}
 	return st, clk, ctx, stop

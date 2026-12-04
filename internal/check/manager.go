@@ -149,13 +149,9 @@ func (m *Manager) Verdict(ctx context.Context, repo, tree, baseTree string, c Ch
 	return Verdict{State: Pending}, nil
 }
 
-// Ensure makes sure that a request for check c of tree is open, and starts its delivery when it opens one.
-func (m *Manager) Ensure(ctx context.Context, repo, tree, commit, base, baseTree string, c Check) error {
-	return m.ensure(ctx, repo, tree, commit, base, baseTree, c, nil)
-}
-
-// EnsureAfter is Ensure for a land with the given mark: it opens no request when the key has a fail after the mark, so a fail
-// that arrives while a land reads its verdicts does not make a second request.
+// EnsureAfter makes sure that a request for check c of tree is open, and starts its delivery when it opens one. It opens no
+// request when the key has a fail after the mark, so a fail that arrives while a land reads its verdicts does not make a
+// second request.
 func (m *Manager) EnsureAfter(ctx context.Context, mark int64, repo, tree, commit, base, baseTree string, c Check) error {
 	return m.ensure(ctx, repo, tree, commit, base, baseTree, c, &mark)
 }

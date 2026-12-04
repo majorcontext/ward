@@ -110,7 +110,6 @@ func specsOf(targets []*target) []gitremote.PushSpec {
 	return specs
 }
 
-// attempt does one pass over the due refs.
 func (e *Engine) attempt(ctx context.Context, en Entry, due []Ref) {
 	if targets := e.readTargets(ctx, en, due); len(targets) > 0 {
 		e.run(ctx, en, targets, false)

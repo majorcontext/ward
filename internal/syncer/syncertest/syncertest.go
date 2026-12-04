@@ -1,4 +1,4 @@
-// Package syncertest is the conformance suite of mirror.Syncer.
+// Package syncertest is the conformance suite of syncer.Syncer.
 package syncertest
 
 import (
@@ -143,6 +143,38 @@ func Run(t *testing.T, newWorld func(t *testing.T) World) {
 			Remote: syncer.Endpoint{URL: w.RemoteURL()}, Specs: []gitremote.PushSpec{{Ref: "refs/heads/update", Commit: missing}, {Ref: "refs/heads/gone"}}})
 		if err == nil || res != nil || w.Refs(w.RemoteURL())["refs/heads/gone"] != c {
 			t.Fatalf("a context that ends in the credential: res = %+v, %v, remote %v", res, err, w.Refs(w.RemoteURL()))
+		}
+	})
+	t.Run("a seed plan counts the objects that a merge adds from every parent", func(t *testing.T) {
+		t.Parallel()
+		w := newWorld(t)
+		a := w.Commit()
+		b := w.Commit(a)
+		c := w.Commit(a)
+		d := w.Commit(b, c)
+		w.Publish(w.RemoteURL(), "refs/heads/main", d)
+		plan, err := w.Syncer().SeedPlan(ctx, syncer.SeedPlanRequest{Repo: "r", Remote: syncer.Endpoint{URL: w.RemoteURL()}, Patterns: []string{"*"}, TargetRefs: map[string]string{},
+			Limits: syncer.SeedLimits{Objects: 3 * w.ObjectsPerCommit(), Packed: 1 << 40, Inflated: 1 << 40}})
+		if err != nil || len(plan) < 2 || plan[len(plan)-1].Commit != d {
+			t.Fatalf("plan = %+v, %v", plan, err)
+		}
+	})
+	t.Run("a credential failure fails only the specs that need the source and keeps the clone", func(t *testing.T) {
+		t.Parallel()
+		w := newWorld(t)
+		cached := w.Commit()
+		w.Publish(w.SourceURL(), "refs/heads/cached", cached)
+		sy := w.Syncer()
+		warm := syncer.PushRequest{Repo: "r", Source: source(w, noCred), Remote: syncer.Endpoint{URL: w.RemoteURL()}, Specs: []gitremote.PushSpec{{Ref: "refs/heads/cached", Commit: cached}}}
+		if res, err := sy.Push(ctx, warm); err != nil || res["refs/heads/cached"].Err != nil {
+			t.Fatalf("warm push = %+v, %v", res, err)
+		}
+		missing := w.Commit()
+		w.Publish(w.SourceURL(), "refs/heads/missing", missing)
+		res, err := sy.Push(ctx, syncer.PushRequest{Repo: "r", Source: source(w, func(context.Context) (gitremote.Cred, error) { return gitremote.Cred{}, errors.New("denied") }), Remote: syncer.Endpoint{URL: w.RemoteURL()},
+			Specs: []gitremote.PushSpec{{Ref: "refs/heads/cached", Commit: cached}, {Ref: "refs/heads/other", Commit: missing}}})
+		if err != nil || res["refs/heads/cached"].Err != nil || sourceFailure(res["refs/heads/other"]) == nil {
+			t.Fatalf("res = %+v, %v", res, err)
 		}
 	})
 	t.Run("a seed plan splits a history by the limit and a push source on a fresh instance carries it out", func(t *testing.T) {
