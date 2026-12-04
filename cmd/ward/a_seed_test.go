@@ -292,7 +292,7 @@ func TestStartDeletesOnlyTheNonMirrorableRefsThatAnEarlierSeedWrote(t *testing.T
 	for _, step := range []error{
 		store.SetSeed(t.Context(), mirrorName, "done"),
 		store.SetSeedRef(t.Context(), mirrorName, "refs/pull/1/head", mirror.SeedRef{Commit: c}),
-		store.Reconciled(t.Context(), mirrorName, map[string]string{"refs/pull/1/head": ""}, now),
+		store.Reconciled(t.Context(), mirrorName, map[string]string{"refs/pull/1/head": ""}, now, 0, 0),
 		store.RecordFailure(t.Context(), mirrorName, "refs/pull/1/head", 1, mirror.ClassRemoteRejected, "rejected", now, now),
 		store.Close(),
 	} {

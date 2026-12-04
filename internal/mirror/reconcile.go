@@ -47,7 +47,7 @@ func (e *Engine) reconcile(ctx context.Context, en Entry) error {
 			}
 		}
 	}
-	if err := e.store.Reconciled(ctx, en.Name, targets, e.clock.Now()); err != nil {
+	if err := e.store.Reconciled(ctx, en.Name, targets, e.clock.Now(), 0, 0); err != nil {
 		return err
 	}
 	e.wakeMirrors([]string{en.Name})

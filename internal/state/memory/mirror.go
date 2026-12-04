@@ -24,6 +24,7 @@ func (s *Store) SetSubscription(_ context.Context, id, cursor string, clearSeq b
 	s.service.SubscriptionID, s.service.EventsCursor = id, cursor
 	if clearSeq {
 		clear(s.service.LastSeq)
+		s.service.ResetEpoch++
 	}
 	return nil
 }
@@ -150,7 +151,7 @@ func (s *Store) SetPushed(_ context.Context, name, ref, pushed string) error {
 	return nil
 }
 
-func (s *Store) Reconciled(_ context.Context, name string, targets map[string]string, now time.Time) error {
+func (s *Store) Reconciled(_ context.Context, name string, targets map[string]string, now time.Time, version, epoch int64) error {
 	defer s.lock()()
 	for ref, pushed := range targets {
 		s.trigger(name, ref, -1, 0, now)
@@ -158,6 +159,8 @@ func (s *Store) Reconciled(_ context.Context, name string, targets map[string]st
 		r.Pushed, r.PushedSet = pushed, true
 	}
 	s.mirrors[name] = true
+	s.mirrorEpoch[name] = epoch
+	s.clearWant(name, mirror.WantReconcile, version)
 	return nil
 }
 

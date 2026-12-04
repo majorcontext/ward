@@ -52,6 +52,18 @@ CREATE INDEX check_requests_key_base ON check_requests (repo, tree, check_hash, 
 CREATE INDEX check_results_key_base ON check_results (repo, tree, check_hash, env, key_base);
 DROP INDEX check_requests_key;
 DROP INDEX check_results_key;`,
+	`CREATE TABLE wants (
+	scope TEXT NOT NULL,
+	kind TEXT NOT NULL,
+	version INTEGER NOT NULL DEFAULT 0,
+	attempts INTEGER NOT NULL DEFAULT 0,
+	next_at INTEGER NOT NULL DEFAULT 0,
+	message TEXT NOT NULL DEFAULT '',
+	PRIMARY KEY (scope, kind)
+);
+CREATE TABLE want_versions (scope TEXT PRIMARY KEY, last INTEGER NOT NULL);
+ALTER TABLE service ADD COLUMN reset_epoch INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE mirrors ADD COLUMN reset_epoch INTEGER NOT NULL DEFAULT 0;`,
 }
 
 func migrate(ctx context.Context, db *sql.DB, now time.Time) error {

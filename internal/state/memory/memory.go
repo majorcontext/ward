@@ -30,12 +30,15 @@ type lease struct {
 type Store struct {
 	mu sync.Mutex
 
-	service  mirror.Service
-	mirrors  map[string]bool
-	seeds    map[string]string
-	seedRefs map[refKey]mirror.SeedRef
-	cleaned  map[string]bool
-	refs     map[refKey]*mirror.Ref
+	service     mirror.Service
+	mirrors     map[string]bool
+	mirrorEpoch map[string]int64
+	seeds       map[string]string
+	seedRefs    map[refKey]mirror.SeedRef
+	cleaned     map[string]bool
+	refs        map[refKey]*mirror.Ref
+	wants       map[[2]string]mirror.Want
+	wantVersion map[string]int64
 
 	requests []*check.Request
 	results  []check.Result
@@ -47,12 +50,15 @@ type Store struct {
 // New returns an empty store.
 func New() *Store {
 	return &Store{
-		service:  mirror.Service{LastSeq: map[int]int64{}},
-		mirrors:  map[string]bool{},
-		seeds:    map[string]string{},
-		seedRefs: map[refKey]mirror.SeedRef{},
-		cleaned:  map[string]bool{},
-		refs:     map[refKey]*mirror.Ref{},
+		service:     mirror.Service{LastSeq: map[int]int64{}},
+		mirrors:     map[string]bool{},
+		mirrorEpoch: map[string]int64{},
+		seeds:       map[string]string{},
+		seedRefs:    map[refKey]mirror.SeedRef{},
+		cleaned:     map[string]bool{},
+		refs:        map[refKey]*mirror.Ref{},
+		wants:       map[[2]string]mirror.Want{},
+		wantVersion: map[string]int64{},
 	}
 }
 

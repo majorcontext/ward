@@ -137,7 +137,7 @@ func Run(t *testing.T, newStore func(t *testing.T) mirror.Store) {
 		if has, _ := s.HasMirror(ctx, "m"); has {
 			t.Fatal("mirror known before a reconcile")
 		}
-		if err := s.Reconciled(ctx, "m", map[string]string{"a": "sa", "b": ""}, at); err != nil {
+		if err := s.Reconciled(ctx, "m", map[string]string{"a": "sa", "b": ""}, at, 0, 0); err != nil {
 			t.Fatal(err)
 		}
 		if has, _ := s.HasMirror(ctx, "m"); !has {
@@ -161,7 +161,7 @@ func Run(t *testing.T, newStore func(t *testing.T) mirror.Store) {
 		s.SetSeedRef(ctx, "m", "a", mirror.SeedRef{Commit: "c1", Next: "c2"})
 		s.SetSeedRef(ctx, "m", "b", mirror.SeedRef{Commit: "c3"})
 		s.SetSeedRef(ctx, "m", "a", mirror.SeedRef{Commit: "c2"})
-		s.Reconciled(ctx, "m", map[string]string{"a": "", "keep": ""}, at)
+		s.Reconciled(ctx, "m", map[string]string{"a": "", "keep": ""}, at, 0, 0)
 		want := map[string]mirror.SeedRef{"a": {Commit: "c2"}, "b": {Commit: "c3"}}
 		if st, _ := s.Seed(ctx, "m"); st != "started" {
 			t.Fatalf("seed = %q", st)
@@ -187,8 +187,8 @@ func Run(t *testing.T, newStore func(t *testing.T) mirror.Store) {
 	})
 	t.Run("refs page by name within one mirror", func(t *testing.T) {
 		s := newStore(t)
-		s.Reconciled(ctx, "m", map[string]string{"c": "", "a": "", "b": ""}, at)
-		s.Reconciled(ctx, "other", map[string]string{"a": ""}, at)
+		s.Reconciled(ctx, "m", map[string]string{"c": "", "a": "", "b": ""}, at, 0, 0)
+		s.Reconciled(ctx, "other", map[string]string{"a": ""}, at, 0, 0)
 		page, err := s.Refs(ctx, "m", "a", 1)
 		if err != nil || len(page) != 1 || page[0].Name != "b" {
 			t.Fatalf("page = %+v, %v", page, err)
@@ -196,7 +196,7 @@ func Run(t *testing.T, newStore func(t *testing.T) mirror.Store) {
 	})
 	t.Run("stats count dirty and failing refs of each mirror", func(t *testing.T) {
 		s := newStore(t)
-		s.Reconciled(ctx, "m", map[string]string{"a": "", "b": ""}, at)
+		s.Reconciled(ctx, "m", map[string]string{"a": "", "b": ""}, at, 0, 0)
 		s.RecordHook(ctx, hit(1, 1, "late", "m"), at.Add(time.Hour))
 		s.RecordPush(ctx, "m", "a", 1, "s", at)
 		s.RecordFailure(ctx, "m", "b", 1, mirror.ClassRemoteRejected, "x", at, at)
@@ -215,6 +215,64 @@ func Run(t *testing.T, newStore func(t *testing.T) mirror.Store) {
 		}
 		if n := by["n"]; n.Reconciled || n.Dirty != 1 {
 			t.Fatalf("n = %+v", n)
+		}
+	})
+	t.Run("a want keeps its version across retries and clears only at the version that a run saw", func(t *testing.T) {
+		s := newStore(t)
+		want := func() mirror.Want {
+			ws, err := s.Wants(ctx)
+			if err != nil || len(ws) != 1 {
+				t.Fatalf("wants = %+v, %v", ws, err)
+			}
+			return ws[0]
+		}
+		s.RequestWant(ctx, "m", mirror.WantReconcile, "")
+		s.DeferWant(ctx, "m", mirror.WantReconcile, 1, 2, at)
+		if w := want(); w.Version != 1 || w.Attempts != 2 || !w.NextAt.Equal(at) {
+			t.Fatalf("after a retry = %+v", w)
+		}
+		s.RequestWant(ctx, "m", mirror.WantReconcile, "")
+		s.DeferWant(ctx, "m", mirror.WantReconcile, 1, 5, at)
+		s.ClearWant(ctx, "m", mirror.WantReconcile, 1)
+		if w := want(); w.Version != 2 || w.Attempts != 0 || !w.NextAt.IsZero() {
+			t.Fatalf("a request after the read must survive a defer and a clear at the old version: %+v", w)
+		}
+		s.Reconciled(ctx, "m", nil, at, 2, 0)
+		s.DeferWant(ctx, "m", mirror.WantReconcile, 2, 1, at)
+		if ws, _ := s.Wants(ctx); len(ws) != 0 {
+			t.Fatalf("wants = %+v", ws)
+		}
+	})
+	t.Run("a reset writes only the service record and a mirror stores the epoch that it reconciled at", func(t *testing.T) {
+		s := newStore(t)
+		s.RecordHook(ctx, hit(1, 5, "main", "m"), at)
+		s.RequestWant(ctx, mirror.ServiceScope, mirror.WantReset, "")
+		if err := s.FinishReset(ctx, "sub", "c", 1); err != nil {
+			t.Fatal(err)
+		}
+		svc, _ := s.Service(ctx)
+		ws, _ := s.Wants(ctx)
+		if svc.SubscriptionID != "sub" || len(svc.LastSeq) != 0 || svc.ResetEpoch != 1 || len(ws) != 0 {
+			t.Fatalf("service = %+v, wants = %+v", svc, ws)
+		}
+		if e, _ := s.MirrorEpoch(ctx, "m"); e != 0 {
+			t.Fatalf("epoch before a reconcile = %d", e)
+		}
+		s.Reconciled(ctx, "m", nil, at, 0, svc.ResetEpoch)
+		if e, _ := s.MirrorEpoch(ctx, "m"); e != 1 {
+			t.Fatalf("epoch after a reconcile = %d", e)
+		}
+	})
+	t.Run("a finished seed is done and asks for a reconcile", func(t *testing.T) {
+		s := newStore(t)
+		s.DeferWant(ctx, "m", mirror.WantSeed, 0, 3, at)
+		if err := s.FinishSeed(ctx, "m"); err != nil {
+			t.Fatal(err)
+		}
+		state, _ := s.Seed(ctx, "m")
+		ws, _ := s.Wants(ctx)
+		if state != "done" || len(ws) != 1 || ws[0].Kind != mirror.WantReconcile {
+			t.Fatalf("seed = %q, wants = %+v", state, ws)
 		}
 	})
 }

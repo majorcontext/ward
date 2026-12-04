@@ -46,6 +46,7 @@ type Service struct {
 	SubscriptionID string
 	EventsCursor   string
 	LastSeq        map[int]int64
+	ResetEpoch     int64
 }
 
 // Hit is an event and the names of the mirrors whose patterns match it.
@@ -73,6 +74,24 @@ type Stats struct {
 	OldestDirty time.Time
 }
 
+const (
+	ServiceScope    = ""
+	WantInit        = "init"
+	WantCatchUp     = "catchup"
+	WantReset       = "reset"
+	WantReconcile   = "reconcile"
+	WantSeed        = "seed"
+	WantSeedRefused = "seed_refused"
+)
+
+type Want struct {
+	Scope, Kind string
+	Version     int64
+	Attempts    int
+	NextAt      time.Time
+	Message     string
+}
+
 // Store is the transactional state store. Each method that writes is one transaction.
 type Store interface {
 	Ping(ctx context.Context) error
@@ -91,7 +110,14 @@ type Store interface {
 	RecordFailure(ctx context.Context, mirror, ref string, version int64, class Class, message string, next, now time.Time) error
 	SetPushed(ctx context.Context, mirror, ref, pushed string) error
 	// Reconciled triggers each ref of targets, sets its pushed value, and records the mirror.
-	Reconciled(ctx context.Context, mirror string, targets map[string]string, now time.Time) error
+	Reconciled(ctx context.Context, mirror string, targets map[string]string, now time.Time, version, epoch int64) error
+	Wants(ctx context.Context) ([]Want, error)
+	RequestWant(ctx context.Context, scope, kind, message string) error
+	DeferWant(ctx context.Context, scope, kind string, version int64, attempts int, next time.Time) error
+	ClearWant(ctx context.Context, scope, kind string, version int64) error
+	FinishReset(ctx context.Context, id, cursor string, version int64) error
+	MirrorEpoch(ctx context.Context, mirror string) (int64, error)
+	FinishSeed(ctx context.Context, mirror string) error
 	// Seed returns the seed record of a mirror: empty, started or done.
 	Seed(ctx context.Context, mirror string) (string, error)
 	SetSeed(ctx context.Context, mirror, state string) error

@@ -23,6 +23,7 @@ func TestOpenMigratesAFileOfTheEarlierRelease(t *testing.T) {
 		`INSERT INTO lands (id, repo, ref, ended, body) VALUES ('l1', 'r', 'main', 1, '{"id":"l1","repo":"r","ref":"main","state":"landed"}')`,
 		`INSERT INTO check_requests (id, repo, tree, commit_sha, check_json, check_hash, env, open) VALUES ('c1', 'r', 't', 'x', '{}', 'h', 'e', 0)`,
 		`INSERT INTO mirrors (name) VALUES ('m')`,
+		`INSERT INTO seeds (mirror, state) VALUES ('m', 'started')`,
 		`INSERT INTO check_results (request_id, repo, tree, check_hash, env, status, summary, log_url) VALUES ('c1', 'r', 't', 'h', 'e', 'pass', '', '')`,
 	} {
 		if _, err := old.Exec(q); err != nil {
@@ -49,6 +50,12 @@ func TestOpenMigratesAFileOfTheEarlierRelease(t *testing.T) {
 	}
 	if ok, err := s.HasMirror(t.Context(), "m"); err != nil || !ok {
 		t.Fatalf("mirror = %v, %v", ok, err)
+	}
+	if st, err := s.Seed(t.Context(), "m"); err != nil || st != "started" {
+		t.Fatalf("seed = %q, %v", st, err)
+	}
+	if ws, err := s.Wants(t.Context()); err != nil || len(ws) != 0 {
+		t.Fatalf("wants = %+v, %v: an upgraded file starts with none", ws, err)
 	}
 	if n, err := s.Prune(t.Context(), now); err != nil || n != 0 {
 		t.Fatalf("prune at the upgrade = %d, %v: rows that predate the upgrade must outlive one retention period", n, err)

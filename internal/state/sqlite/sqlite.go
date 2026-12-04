@@ -85,7 +85,7 @@ func (s *Store) tx(ctx context.Context, fn func(*sql.Tx) error) error {
 func (s *Store) Service(ctx context.Context) (mirror.Service, error) {
 	out := mirror.Service{LastSeq: map[int]int64{}}
 	err := s.tx(ctx, func(tx *sql.Tx) error {
-		err := tx.QueryRowContext(ctx, `SELECT subscription_id, events_cursor FROM service`).Scan(&out.SubscriptionID, &out.EventsCursor)
+		err := tx.QueryRowContext(ctx, `SELECT subscription_id, events_cursor, reset_epoch FROM service`).Scan(&out.SubscriptionID, &out.EventsCursor, &out.ResetEpoch)
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return err
 		}
@@ -107,19 +107,24 @@ func (s *Store) Service(ctx context.Context) (mirror.Service, error) {
 	return out, err
 }
 
+func setSubscription(ctx context.Context, tx *sql.Tx, id, cursor string, clearSeq bool) error {
+	if _, err := tx.ExecContext(ctx, `
+		INSERT INTO service (id, subscription_id, events_cursor) VALUES (1, ?, ?)
+		ON CONFLICT (id) DO UPDATE SET subscription_id = excluded.subscription_id, events_cursor = excluded.events_cursor`, id, cursor); err != nil {
+		return err
+	}
+	if clearSeq {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM partitions`); err != nil {
+			return err
+		}
+		_, err := tx.ExecContext(ctx, `UPDATE service SET reset_epoch = reset_epoch + 1`)
+		return err
+	}
+	return nil
+}
+
 func (s *Store) SetSubscription(ctx context.Context, id, cursor string, clearSeq bool) error {
-	return s.tx(ctx, func(tx *sql.Tx) error {
-		if _, err := tx.ExecContext(ctx, `
-			INSERT INTO service (id, subscription_id, events_cursor) VALUES (1, ?, ?)
-			ON CONFLICT (id) DO UPDATE SET subscription_id = excluded.subscription_id, events_cursor = excluded.events_cursor`, id, cursor); err != nil {
-			return err
-		}
-		if clearSeq {
-			_, err := tx.ExecContext(ctx, `DELETE FROM partitions`)
-			return err
-		}
-		return nil
-	})
+	return s.tx(ctx, func(tx *sql.Tx) error { return setSubscription(ctx, tx, id, cursor, clearSeq) })
 }
 
 // advance stores the sequence of an event in its partition when it is new, and says how it compared.
@@ -266,7 +271,7 @@ func (s *Store) SetPushed(ctx context.Context, name, ref, pushed string) error {
 	return s.exec(ctx, `UPDATE refs SET pushed = ? WHERE mirror = ? AND ref = ?`, pushed, name, ref)
 }
 
-func (s *Store) Reconciled(ctx context.Context, name string, targets map[string]string, now time.Time) error {
+func (s *Store) Reconciled(ctx context.Context, name string, targets map[string]string, now time.Time, version, epoch int64) error {
 	return s.tx(ctx, func(tx *sql.Tx) error {
 		for ref, pushed := range targets {
 			if err := trigger(ctx, tx, name, ref, -1, 0, now); err != nil {
@@ -276,8 +281,10 @@ func (s *Store) Reconciled(ctx context.Context, name string, targets map[string]
 				return err
 			}
 		}
-		_, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO mirrors (name) VALUES (?)`, name)
-		return err
+		if _, err := tx.ExecContext(ctx, `INSERT INTO mirrors (name, reset_epoch) VALUES (?, ?) ON CONFLICT (name) DO UPDATE SET reset_epoch = excluded.reset_epoch`, name, epoch); err != nil {
+			return err
+		}
+		return clearWant(ctx, tx, name, mirror.WantReconcile, version)
 	})
 }
 
