@@ -11,6 +11,7 @@ import (
 
 	"github.com/majorcontext/ward/internal/check"
 	"github.com/majorcontext/ward/internal/state/sqlite"
+	"github.com/majorcontext/ward/internal/workflow/local"
 )
 
 // stepClock is a clock that a test moves.
@@ -99,7 +100,7 @@ func started(t *testing.T, wrap func(check.Store) check.Store) (*sqlite.Store, *
 		store = wrap(st)
 	}
 	clk := &stepClock{now: time.Unix(1_000_000, 0), added: make(chan struct{}, 64)}
-	m := check.New(store, []check.Runner{{Repo: "r", Kids: []string{"k"}, Env: "e"}}, clk, nil)
+	m := check.New(store, []check.Runner{{Repo: "r", Kids: []string{"k"}, Env: "e"}}, clk, nil, local.Factory)
 	ctx, cancel := context.WithCancel(t.Context())
 	if err := m.Start(ctx); err != nil {
 		t.Fatal(err)
@@ -179,7 +180,7 @@ func TestStartReplacesALateRequestOfAnEarlierProcess(t *testing.T) {
 	old, _, _ := st.Lease(ctx, []string{"r"}, "k", "l1", clk.Now(), clk.Now().Add(time.Second))
 	stop()
 	clk.advance(time.Hour)
-	second := check.New(st, []check.Runner{{Repo: "r", Kids: []string{"k"}, Env: "e"}}, clk, nil)
+	second := check.New(st, []check.Runner{{Repo: "r", Kids: []string{"k"}, Env: "e"}}, clk, nil, local.Factory)
 	ctx2, cancel := context.WithCancel(t.Context())
 	t.Cleanup(func() { cancel(); second.Wait() })
 	_ = second.Start(ctx2)

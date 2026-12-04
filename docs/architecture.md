@@ -509,6 +509,8 @@ A workflow has a `Key` and a `Step`: `func(ctx, key) (Next, error)`. Each workfl
 
 The driver has two methods. `Start(ctx)` calls `Pending`, a function of the workflow that lists every key that has work, and runs each of them once, so a restart resumes the work. A driver starts once. `Signal(ctx, key)` records that the state of the key changed. It returns an error when the driver cannot record that.
 
+A workflow does not build its driver. Its constructor takes a `workflow.Factory`, a function from `workflow.Bound` (the `Step`, the `Pending`, the clock and the log of the workflow) to a `workflow.Handle`, which is a `Driver` with a `Wait` that returns when every run has stopped. `cmd/ward` is the composition code: it passes `local.Factory`, so only that code names a driver implementation.
+
 Properties that every driver keeps:
 
 - At most one run of a key at a time. Runs of different keys may overlap. A driver that shares keys across instances must end a run that lost its right to run before another instance starts one, and the store writes of that run must not apply after that.
@@ -562,7 +564,7 @@ Every external provider sits behind an interface that its consumer owns. A provi
 | mirror-remote | `internal/gitremote.Remote` | `internal/gitremote/remotetest.Run` | `internal/gitremote/gitbin`, `internal/gitremote/fakeremote` | |
 | mirror-remote-credential | `internal/gitcred.Credential` | `internal/gitcred/credtest.Run` | `internal/gitcred/passwordfile`, `internal/gitcred/forgeapp` | |
 | prune-store | `internal/prune.Store` | `internal/prune/prunetest.Run` | `internal/state/sqlite`, `internal/state/memory` | |
-| workflow-driver | `internal/workflow.Driver` | `internal/workflow/workflowtest.Run` | `internal/workflow/local`, `internal/workflow/manual` | |
+| workflow-driver | `internal/workflow.Handle` | `internal/workflow/workflowtest.Run` | `internal/workflow/local`, `internal/workflow/manual` | |
 | release-publisher | `internal/release/publish.Publisher` | `internal/release/publish/publishtest.Run` | `internal/release/publish/dir`, `internal/release/publish/github` | |
 
 - A cell that names Go code is `dir.Identifier`: the directory is relative to the module root.

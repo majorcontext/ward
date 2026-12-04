@@ -28,9 +28,10 @@ type Driver struct {
 	ctx  context.Context
 	now  time.Time
 	keys map[workflow.Key]*entry
+	wg   sync.WaitGroup
 }
 
-var _ workflow.Driver = (*Driver)(nil)
+var _ workflow.Handle = (*Driver)(nil)
 
 func New(cfg Config) *Driver {
 	return &Driver{cfg: cfg, now: cfg.Start, keys: map[workflow.Key]*entry{}}
@@ -76,6 +77,8 @@ func (d *Driver) Signal(_ context.Context, key workflow.Key) error {
 	return nil
 }
 
+func (d *Driver) Wait() { d.wg.Wait() }
+
 func (d *Driver) Advance(by time.Duration) {
 	d.mu.Lock()
 	d.now = d.now.Add(by)
@@ -108,6 +111,7 @@ func (d *Driver) Settle() {
 			delete(d.keys, key)
 		}
 		d.mu.Unlock()
+		d.wg.Done()
 	}
 }
 
@@ -121,6 +125,7 @@ func (d *Driver) due() (workflow.Key, bool) {
 		if !e.running && (e.dirty || (!e.at.IsZero() && !e.at.After(d.now))) {
 			e.dirty = false
 			e.running = true
+			d.wg.Add(1)
 			return k, true
 		}
 	}

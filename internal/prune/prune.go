@@ -6,7 +6,6 @@ import (
 	"time"
 
 	"github.com/majorcontext/ward/internal/workflow"
-	"github.com/majorcontext/ward/internal/workflow/local"
 )
 
 const (
@@ -53,11 +52,11 @@ func (w *Workflow) Step(ctx context.Context, _ workflow.Key) (workflow.Next, err
 }
 
 // Service runs the prune on the wall clock: a timer of the injected clock is a step that a test of the workers counts and advances.
-type Service struct{ driver *local.Driver }
+type Service struct{ driver workflow.Handle }
 
-func NewService(cfg Config) *Service {
+func NewService(cfg Config, drive workflow.Factory) *Service {
 	w := New(cfg)
-	return &Service{driver: local.New(local.Config{Step: w.Step, Pending: w.Pending, Log: w.cfg.Log})}
+	return &Service{driver: drive(workflow.Bound{Step: w.Step, Pending: w.Pending, Log: w.cfg.Log})}
 }
 
 func (s *Service) Start(ctx context.Context) error { return s.driver.Start(ctx) }

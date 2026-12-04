@@ -12,7 +12,6 @@ import (
 	"time"
 
 	"github.com/majorcontext/ward/internal/workflow"
-	"github.com/majorcontext/ward/internal/workflow/local"
 	"github.com/majorcontext/ward/runnerproto"
 	"github.com/majorcontext/ward/wardapi"
 )
@@ -58,7 +57,7 @@ type Manager struct {
 	runners map[string]Runner
 	clock   Clock
 
-	driver *local.Driver
+	driver workflow.Handle
 
 	mu       sync.Mutex
 	onResult func(repo string)
@@ -66,7 +65,7 @@ type Manager struct {
 }
 
 // New returns a manager. A nil clock means the wall clock.
-func New(store Store, runners []Runner, clock Clock, log *slog.Logger) *Manager {
+func New(store Store, runners []Runner, clock Clock, log *slog.Logger, drive workflow.Factory) *Manager {
 	if clock == nil {
 		clock = RealClock()
 	}
@@ -77,7 +76,7 @@ func New(store Store, runners []Runner, clock Clock, log *slog.Logger) *Manager 
 	for _, r := range runners {
 		m.runners[r.Repo] = r
 	}
-	m.driver = local.New(local.Config{Step: m.run, Pending: m.pending, Clock: clock, Log: log})
+	m.driver = drive(workflow.Bound{Step: m.run, Pending: m.pending, Clock: clock, Log: log})
 	return m
 }
 

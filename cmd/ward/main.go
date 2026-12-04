@@ -28,6 +28,7 @@ import (
 	"github.com/majorcontext/ward/internal/syncer/gitsyncer"
 	"github.com/majorcontext/ward/internal/telemetry"
 	"github.com/majorcontext/ward/internal/token"
+	"github.com/majorcontext/ward/internal/workflow/local"
 )
 
 // version is set at build time with -ldflags "-X main.version=...".
@@ -153,21 +154,22 @@ func run(ctx context.Context, getenv func(string) string, ln net.Listener, opts 
 	if len(cfg.Mirror.Mirrors) > 0 {
 		steps = append(steps, component{name: "engine", start: func(ctx context.Context) error {
 			opts = withGit(opts, cfg.Mirror, opts.Clock)
+			opts.Drive = local.Factory
 			engine = mirror.New(cfg.Mirror, store, opts)
 			return engine.Start(ctx)
 		}, stop: func() { engine.Wait() }})
 	}
 	steps = append(steps,
 		component{name: "prune", start: func(ctx context.Context) error {
-			pruner = prune.NewService(prune.Config{Store: store, Log: opts.Logger})
+			pruner = prune.NewService(prune.Config{Store: store, Log: opts.Logger}, local.Factory)
 			return pruner.Start(ctx)
 		}, stop: func() { pruner.Wait() }},
 		component{name: "checks", start: func(ctx context.Context) error {
-			checks = check.New(store, cfg.Runners, clock, opts.Logger)
+			checks = check.New(store, cfg.Runners, clock, opts.Logger, local.Factory)
 			return checks.Start(ctx)
 		}, stop: func() { checks.Wait() }},
 		component{name: "lands", start: func(ctx context.Context) error {
-			lands = land.New(cfg.Land, store, checks, clock, opts.Logger)
+			lands = land.New(cfg.Land, store, checks, clock, opts.Logger, local.Factory)
 			return lands.Start(ctx)
 		}, stop: func() { lands.Wait() }},
 		component{name: "http", start: func(ctx context.Context) error {

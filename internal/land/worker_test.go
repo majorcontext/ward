@@ -12,6 +12,8 @@ import (
 	"testing/synctest"
 
 	"github.com/majorcontext/motte/client"
+
+	"github.com/majorcontext/ward/internal/workflow/local"
 )
 
 func TestNoAnswerClass(t *testing.T) {
@@ -57,7 +59,7 @@ func TestACheckResultRunsTheQueuesOfItsRepository(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		st := &queueStore{}
-		s := New(Config{}, st, nil, nil, nil)
+		s := New(Config{}, st, nil, nil, nil, local.Factory)
 		ctx, cancel := context.WithCancel(t.Context())
 		_ = s.Start(ctx)
 		synctest.Wait()

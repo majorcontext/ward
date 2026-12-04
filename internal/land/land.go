@@ -26,7 +26,6 @@ import (
 
 	"github.com/majorcontext/ward/internal/check"
 	"github.com/majorcontext/ward/internal/workflow"
-	"github.com/majorcontext/ward/internal/workflow/local"
 )
 
 const (
@@ -118,7 +117,7 @@ type Service struct {
 	clock  check.Clock
 	log    *slog.Logger
 
-	driver *local.Driver
+	driver workflow.Handle
 
 	mu  sync.Mutex
 	ctx context.Context
@@ -141,7 +140,7 @@ func (s *Service) waited(ls ...Land) []attribute.KeyValue {
 }
 
 // New returns a service. A nil clock means the wall clock.
-func New(cfg Config, store Store, checks *check.Manager, clock check.Clock, log *slog.Logger) *Service {
+func New(cfg Config, store Store, checks *check.Manager, clock check.Clock, log *slog.Logger, drive workflow.Factory) *Service {
 	if clock == nil {
 		clock = check.RealClock()
 	}
@@ -149,7 +148,7 @@ func New(cfg Config, store Store, checks *check.Manager, clock check.Clock, log 
 		log = slog.New(slog.DiscardHandler)
 	}
 	s := &Service{cfg: cfg, store: store, checks: checks, clock: clock, log: log}
-	s.driver = local.New(local.Config{Step: s.run, Pending: s.pending, Clock: clock})
+	s.driver = drive(workflow.Bound{Step: s.run, Pending: s.pending, Clock: clock})
 	if checks != nil {
 		checks.OnResult(s.onResult)
 	}

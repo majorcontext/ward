@@ -25,7 +25,11 @@ type Driver struct {
 	wg    sync.WaitGroup
 }
 
-var _ workflow.Driver = (*Driver)(nil)
+var _ workflow.Handle = (*Driver)(nil)
+
+func Factory(b workflow.Bound) workflow.Handle {
+	return New(Config{Step: b.Step, Pending: b.Pending, Clock: b.Clock, Log: b.Log})
+}
 
 func New(cfg Config) *Driver {
 	if cfg.Clock == nil {

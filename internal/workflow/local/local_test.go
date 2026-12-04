@@ -22,7 +22,6 @@ func TestConformance(t *testing.T) {
 			Now:     time.Now,
 			Advance: func(by time.Duration) { time.Sleep(by); synctest.Wait() }, //lint:allow wallclock the suite runs every case in a synctest bubble
 			Settle:  synctest.Wait,
-			Stop:    d.Wait,
 		}
 	}})
 }

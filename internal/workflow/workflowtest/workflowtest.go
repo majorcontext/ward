@@ -13,11 +13,10 @@ import (
 )
 
 type Harness struct {
-	Driver  workflow.Driver
+	Driver  workflow.Handle
 	Now     func() time.Time
 	Advance func(d time.Duration)
 	Settle  func()
-	Stop    func()
 }
 
 type Impl struct {
@@ -65,7 +64,7 @@ func start(t *testing.T, h Harness) context.CancelFunc {
 	if err := h.Driver.Start(ctx); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { cancel(); h.Stop() })
+	t.Cleanup(func() { cancel(); h.Driver.Wait() })
 	return cancel
 }
 
@@ -142,7 +141,7 @@ func resume(t *testing.T, impl Impl) {
 	cancel := start(t, h)
 	h.Settle()
 	cancel()
-	h.Stop()
+	h.Driver.Wait()
 	h = impl.New(step, pending)
 	start(t, h)
 	h.Settle()
@@ -214,7 +213,7 @@ func stopOnCancel(t *testing.T, impl Impl) {
 	_ = h.Driver.Signal(context.Background(), "a")
 	h.Settle()
 	cancel()
-	h.Stop()
+	h.Driver.Wait()
 	h.Advance(time.Minute)
 	want(t, &n, 1, "no run may start after the driver stopped")
 	if err := h.Driver.Signal(context.Background(), "a"); !errors.Is(err, workflow.ErrStopped) {

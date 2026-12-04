@@ -11,6 +11,7 @@ import (
 	"github.com/majorcontext/ward/internal/check"
 	"github.com/majorcontext/ward/internal/land"
 	"github.com/majorcontext/ward/internal/state/memory"
+	"github.com/majorcontext/ward/internal/workflow/local"
 )
 
 func TestAFailedStoredCallSetsTheCheckingLandsAfterItBackToTheQueue(t *testing.T) {
@@ -30,7 +31,7 @@ func TestAFailedStoredCallSetsTheCheckingLandsAfterItBackToTheQueue(t *testing.T
 			t.Fatal(err)
 		}
 	}
-	s := land.New(land.Config{URL: srv.URL, Kid: "k", Key: key}, st, nil, nil, nil)
+	s := land.New(land.Config{URL: srv.URL, Kid: "k", Key: key}, st, nil, nil, nil, local.Factory)
 	if err := s.Start(t.Context()); err != nil {
 		t.Fatal(err)
 	}
@@ -58,7 +59,7 @@ func TestAFailedLandOfAResumedPrefixSetsTheLandsAfterItBackToTheQueue(t *testing
 			t.Fatal(err)
 		}
 	}
-	s := land.New(land.Config{URL: srv.URL, Kid: "k", Key: key}, st, check.New(st, nil, nil, nil), nil, nil)
+	s := land.New(land.Config{URL: srv.URL, Kid: "k", Key: key}, st, check.New(st, nil, nil, nil, local.Factory), nil, nil, local.Factory)
 	if err := s.Start(t.Context()); err != nil {
 		t.Fatal(err)
 	}

@@ -3,6 +3,7 @@ package workflow
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"time"
 )
 
@@ -25,6 +26,20 @@ type Driver interface {
 	Start(ctx context.Context) error
 	Signal(ctx context.Context, key Key) error
 }
+
+type Bound struct {
+	Step    Step
+	Pending Pending
+	Clock   Clock
+	Log     *slog.Logger
+}
+
+type Handle interface {
+	Driver
+	Wait()
+}
+
+type Factory func(Bound) Handle
 
 var (
 	ErrNotStarted = errors.New("workflow: the driver is not started")

@@ -7,14 +7,13 @@ import (
 	"github.com/majorcontext/ward/internal/gitcred"
 	"github.com/majorcontext/ward/internal/gitremote"
 	"github.com/majorcontext/ward/internal/syncer"
+	"github.com/majorcontext/ward/internal/workflow"
 	"log/slog"
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
 
 	"github.com/majorcontext/motte/client"
-
-	"github.com/majorcontext/ward/internal/workflow/local"
 )
 
 const (
@@ -47,6 +46,7 @@ type Options struct {
 	Logger *slog.Logger
 	Remote gitremote.Remote
 	Syncer syncer.Syncer
+	Drive  workflow.Factory
 	// Done is called after a unit of work ends: kind is batch, reconcile, catchup, reset, init, cleanup, seed or seed_refused, and mirror is empty
 	// for work that belongs to no mirror. It must not block.
 	Done func(kind, mirror string)
@@ -65,7 +65,7 @@ type Engine struct {
 	m       *metrics
 	entries map[string]Entry
 	creds   map[string]gitcred.Credential
-	driver  *local.Driver
+	driver  workflow.Handle
 }
 
 // New builds an engine over a state store.
@@ -85,8 +85,8 @@ func New(cfg Config, store Store, opts Options) *Engine {
 	if cfg.SeedMaxBytes == 0 {
 		cfg.SeedMaxBytes = DefaultSeedMaxBytes
 	}
-	if opts.Remote == nil || opts.Syncer == nil {
-		panic("mirror: Options.Remote and Options.Syncer are required")
+	if opts.Remote == nil || opts.Syncer == nil || opts.Drive == nil {
+		panic("mirror: Options.Remote, Options.Syncer and Options.Drive are required")
 	}
 	e := &Engine{
 		remote: opts.Remote, syncer: opts.Syncer,
@@ -96,7 +96,7 @@ func New(cfg Config, store Store, opts Options) *Engine {
 		entries: map[string]Entry{},
 		creds:   map[string]gitcred.Credential{},
 	}
-	e.driver = local.New(local.Config{Step: e.step, Pending: e.pending, Clock: opts.Clock, Log: opts.Logger})
+	e.driver = opts.Drive(workflow.Bound{Step: e.step, Pending: e.pending, Clock: opts.Clock, Log: opts.Logger})
 	for _, en := range cfg.Mirrors {
 		e.entries[en.Name] = en
 		e.creds[en.Name] = credentialOf(en, cfg.GitHubAPI, cfg.DataDir, opts.Clock)

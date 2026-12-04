@@ -9,6 +9,7 @@ import (
 	"github.com/majorcontext/ward/internal/check"
 	"github.com/majorcontext/ward/internal/land"
 	"github.com/majorcontext/ward/internal/state/memory"
+	"github.com/majorcontext/ward/internal/workflow/local"
 )
 
 type quietStore struct{ land.Store }
@@ -21,7 +22,7 @@ func TestGetSeesAStateThatAnotherProcessWrote(t *testing.T) {
 		st, ctx := quietStore{memory.New()}, t.Context()
 		l := land.Land{ID: "a", Repo: "r", Ref: "main", State: land.Queued}
 		_ = st.InsertLand(ctx, l)
-		s := land.New(land.Config{}, st, nil, nil, nil)
+		s := land.New(land.Config{}, st, nil, nil, nil, local.Factory)
 		_ = s.Start(ctx)
 		got := make(chan land.State, 1)
 		go func() {
