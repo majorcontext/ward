@@ -503,7 +503,7 @@ The chart `charts/ward` runs one replica with the strategy `Recreate`, because t
 
 ## Durable work
 
-Durable state is in the state store. Durable work is a workflow: a resumable step over that state, driven through the seam `workflow.Driver` of `internal/workflow`. The land queue and the mirror use the seam (see Land and Mirror workflows). The timed jobs do not use it yet (see Workflows on the driver).
+Durable state is in the state store. Durable work is a workflow: a resumable step over that state, driven through the seam `workflow.Driver` of `internal/workflow`. The land queue, the mirror, the check manager and the prune of old state use the seam (see Land, Check workflows, Mirror workflows and Prune workflow). The long-poll waiters do not use it yet (see Workflows on the driver).
 
 A workflow has a `Key` and a `Step`: `func(ctx, key) (Next, error)`. Each workflow kind has its own driver, and a key names its kind and its subject, for example `land:<repo>:<ref>` or `mirror:<name>`, so that keys of two kinds never meet. A step reads the durable state of the key, does the work that it can do now, records the result in the state store, and returns. `Next.At` is the time at which the key needs a run again. A zero `Next.At` means that the key needs a run only after a signal. A step keeps no state outside the state store. A step writes the records of one decision in one store transaction (`SaveLands`), so a stop leaves the state before the decision or after it. The one write that is not in the transaction is a move of a ref in motte. It is safe because the tree that it moves the ref to was judged, and a replay of the stored call, or a new pass from the ref, re-derives the state. A step that has a wait of its own, such as a backoff, returns it as `Next.At`.
 
@@ -519,7 +519,15 @@ Properties that every driver keeps:
 
 The implementations are `local` (goroutines; its `Wait` returns when every run has stopped) and `manual` (a step runs only inside `Settle` and `Advance`, on a clock that the test owns). The suite `workflowtest.Run` checks one driver. It gets the cases for several drivers over shared state with the first driver that shares state.
 
-The seam is shaped for a Durable Object driver: each key is one object, `Signal` is a request to it, `Next.At` is its alarm, and one run is one request or one alarm. So a step returns inside one call, waits on no wall clock, and starts no goroutine that outlives its call. The packages on the step path compile for `GOOS=js GOARCH=wasm` and use no `os/exec`; the check `static` builds `internal/workflow`, `local`, `manual`, `internal/land`, `internal/mirror` and `fakesyncer` for that target, and fails when `internal/mirror` depends on `os/exec`. The check manager still starts a goroutine for each check request that a pass opens; it moves onto the seam with the timed jobs (see Workflows on the driver). Work that needs a process or a disk, such as the git push of the mirror, runs outside the step path.
+The seam is shaped for a Durable Object driver: each key is one object, `Signal` is a request to it, `Next.At` is its alarm, and one run is one request or one alarm. So a step returns inside one call, waits on no wall clock, and starts no goroutine that outlives its call. The packages on the step path compile for `GOOS=js GOARCH=wasm` and use no `os/exec`; the check `static` builds `internal/workflow`, `local`, `manual`, `internal/land`, `internal/mirror`, `fakesyncer`, `internal/check` and `internal/prune` for that target, and fails when any of them depends on `os/exec`. Work that needs a process or a disk, such as the git push of the mirror, runs outside the step path.
+
+### Check workflows
+
+The key `check:<repo>` replaces the late requests of one repository. A request that a land or another caller opens stores one open request in one transaction, and then signals the key and wakes the polling runners. A run reads the open requests of the repository again and keeps no state. A request that no runner leased has no deadline. A request that a runner leased is late `timeout_seconds` plus 10 minutes after its latest lease began. A run replaces a late request with one new request (the store does it in one transaction, and it refuses while a lease is live), and wakes the polling runners. When a lease is live, the run looks again when it ends, and at least 1 second later. A lease is a write of the store that sends no signal, so a run that sees an open request with no lease returns the time one minute later as a backstop, and then reads the lease and the deadline. A run returns the earliest of these times, and no time when the repository has no open request. A result that a runner posts only stores the result and calls the land service, so a deadline that passed for a closed request makes an empty run. A run that fails to read or write the store returns the error, and the driver repeats it after its backoff of 1 second doubled up to 1 minute; the earlier cap of 5 minutes is gone. A restart lists each repository that has an open request as a key (`Pending`), so a late request is replaced after a restart.
+
+### Prune workflow
+
+The key `prune:state` deletes the state that ended more than 30 days ago: the lands that ended, the check requests that closed, and the leases that no request needs. A run prunes at once and returns `Next.At` one hour later. A failed run returns the error, so the driver repeats it after its backoff. The workflow runs on the wall clock, not on the injected clock, so the clock of a test does not count its hour as a timer.
 
 ### Mirror workflows
 
@@ -563,7 +571,7 @@ Nothing in this section is built. Each paragraph names the intent and the motte 
 
 ### Workflows on the driver
 
-The timed jobs (the prune and the check manager timers) move onto `workflow.Driver`, and the timers inside goroutines go away. A long-poll waiter holds no in-process state that a second process lacks: it reads the store again at a short bound, 500 milliseconds on the injected clock, until the state differs or the wait ends. A process that did not make the change sees it by the read, so the answer of a status route does not depend on which process runs the step. The cost is a read at each bound for each waiter, and a delay of at most the bound after a change.
+The timed jobs (the prune and the check manager timers) now run on `workflow.Driver`. What is left is the long-poll waiters. A long-poll waiter holds no in-process state that a second process lacks: it reads the store again at a short bound, 500 milliseconds on the injected clock, until the state differs or the wait ends. A process that did not make the change sees it by the read, so the answer of a status route does not depend on which process runs the step. The cost is a read at each bound for each waiter, and a delay of at most the bound after a change.
 
 ### Change requests
 

@@ -348,7 +348,7 @@ func TestRequestIsLeasableAgainWhenItsLeaseEnds(t *testing.T) {
 	}
 
 	late := 60*time.Second + 10*time.Minute
-	waitTimer(late)
+	waitTimer(time.Minute)
 	clk.advance(late)
 	second := run.next()
 	if second.Tree != first.Tree {

@@ -72,17 +72,17 @@ func (c *stepClock) advance(d time.Duration) {
 	c.timers = rest
 }
 
-// readFailer makes the next reads of a request fail.
+// readFailer makes the next reads of the open requests fail.
 type readFailer struct {
 	check.Store
 	fail atomic.Int32
 }
 
-func (f *readFailer) Request(ctx context.Context, id string) (check.Request, bool, error) {
+func (f *readFailer) OpenRequests(ctx context.Context) ([]check.Request, error) {
 	if f.fail.Add(-1) >= 0 {
-		return check.Request{}, false, errors.New("the store is busy")
+		return nil, errors.New("the store is busy")
 	}
-	return f.Store.Request(ctx, id)
+	return f.Store.OpenRequests(ctx)
 }
 
 func TestLateRequestIsSentAgainAfterAStoreReadFails(t *testing.T) {
@@ -105,13 +105,15 @@ func TestLateRequestIsSentAgainAfterAStoreReadFails(t *testing.T) {
 		t.Fatal(err)
 	}
 	late := 60*time.Second + 10*time.Minute
-	clk.waitTimer(t, late)
+	clk.waitTimer(t, time.Minute)
 	first, ok, err := st.Lease(ctx, []string{"r"}, "k", "l1", clk.Now(), clk.Now().Add(time.Second))
 	if err != nil || !ok {
 		t.Fatalf("lease = %v %v", ok, err)
 	}
+	clk.advance(time.Minute)
+	clk.waitTimer(t, late-time.Minute)
 	store.fail.Store(1)
-	clk.advance(late)
+	clk.advance(late - time.Minute)
 	clk.waitTimer(t, time.Second)
 	clk.advance(time.Second)
 	for {
@@ -149,18 +151,54 @@ func TestPullRequestIsNotReplacedWhileQueuedOrLeased(t *testing.T) {
 		return reqs[0].ID
 	}
 	first, limit := open(), 60*time.Second+10*time.Minute
-	clk.waitTimer(t, limit)
+	clk.waitTimer(t, time.Minute)
 	clk.advance(limit)
-	clk.waitTimer(t, limit)
+	clk.waitTimer(t, time.Minute)
+	if open() != first {
+		t.Fatal("a request that waited in the queue was replaced")
+	}
 	_, _, _ = st.Lease(ctx, []string{"r"}, "k", "l1", clk.Now(), clk.Now().Add(time.Hour))
 	clk.advance(limit)
 	clk.waitTimer(t, time.Hour-limit)
 	if open() != first {
-		t.Fatal("a request that waited in the queue or holds a live lease was replaced")
+		t.Fatal("a request that holds a live lease was replaced")
 	}
 	clk.advance(time.Hour - limit)
-	clk.waitTimer(t, limit)
+	clk.waitTimer(t, time.Minute)
 	if open() == first {
 		t.Fatal("a request whose lease ended was not replaced")
+	}
+}
+
+func TestStartReplacesALateRequestOfAnEarlierProcess(t *testing.T) {
+	t.Parallel()
+	st, err := sqlite.Open(t.Context(), filepath.Join(t.TempDir(), "state.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = st.Close() }()
+	clk := &stepClock{now: time.Unix(1_000_000, 0), added: make(chan struct{}, 64)}
+	runners := []check.Runner{{Repo: "r", Kids: []string{"k"}, Env: "e"}}
+	first := check.New(st, runners, nil, clk, nil)
+	ctx, cancel := context.WithCancel(t.Context())
+	_ = first.Start(ctx)
+	_ = first.Ensure(ctx, "r", "tree", "commit", "", "", check.Check{Name: "unit", Run: []string{"x"}, TimeoutSeconds: 60})
+	old, _, _ := st.Lease(ctx, []string{"r"}, "k", "l1", clk.Now(), clk.Now().Add(time.Second))
+	cancel()
+	first.Wait()
+	clk.advance(time.Hour)
+	second := check.New(st, runners, nil, clk, nil)
+	ctx2, cancel2 := context.WithCancel(t.Context())
+	defer func() { cancel2(); second.Wait() }()
+	_ = second.Start(ctx2)
+	for {
+		if reqs, _ := st.OpenRequests(ctx2); len(reqs) == 1 && reqs[0].ID != old.ID {
+			return
+		}
+		select {
+		case <-clk.added:
+		case <-time.After(20 * time.Second): //lint:allow wallclock a wait on a goroutine that no bubble holds
+			t.Fatal("a late request of an earlier process was not replaced after the start")
+		}
 	}
 }

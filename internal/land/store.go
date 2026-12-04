@@ -46,12 +46,6 @@ type Call struct {
 	BranchGen int64  `json:"branch_generation"`
 	// NotBefore is the time before which the call is not sent again after it had no definite answer.
 	NotBefore time.Time `json:"not_before,omitzero"`
-	// ID is the land id that motte sees when the call lands a batch. It is empty for a call of one land.
-	ID string `json:"id,omitempty"`
-	// Tip, FastForward and Commits are the part of a batch that belongs to this land.
-	Tip         string             `json:"tip,omitempty"`
-	FastForward bool               `json:"fast_forward,omitempty"`
-	Commits     []api.LandedCommit `json:"commits,omitempty"`
 }
 
 // Land is the record of one land. Attempt counts the times that the land reached step 5, and Call is the call of the latest. Mark is the result position after which a fail counts for this land.

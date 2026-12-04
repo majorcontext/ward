@@ -7,14 +7,20 @@ import (
 	"errors"
 	"log/slog"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
+	"github.com/majorcontext/ward/internal/workflow"
+	"github.com/majorcontext/ward/internal/workflow/local"
 	"github.com/majorcontext/ward/runnerproto"
 	"github.com/majorcontext/ward/wardapi"
 )
 
-const resendMargin = 10 * time.Minute
+const (
+	resendMargin = 10 * time.Minute
+	guard        = time.Minute
+)
 
 var (
 	// ErrInvalid means that a posted result breaks a rule of the body.
@@ -46,7 +52,7 @@ type Verdict struct {
 // Posted is the body that a runner posts.
 type Posted = runnerproto.Result
 
-// Manager keeps the results and sends the check requests. It has no poll: a result wakes the waiters.
+// Manager keeps the results and sends the check requests. Each repository has one workflow, check:<repo>, that replaces a late request.
 type Manager struct {
 	store   Store
 	runners map[string]Runner
@@ -54,11 +60,11 @@ type Manager struct {
 	clock   Clock
 	log     *slog.Logger
 
+	driver *local.Driver
+
 	mu       sync.Mutex
-	changed  chan struct{}
 	onResult func(repo string)
 	ctx      context.Context
-	wg       sync.WaitGroup
 }
 
 // New returns a manager. wake tells the polling runners that a request is open; it may be nil. A nil clock means the wall clock.
@@ -69,37 +75,24 @@ func New(store Store, runners []Runner, wake func(), clock Clock, log *slog.Logg
 	if log == nil {
 		log = slog.New(slog.DiscardHandler)
 	}
-	m := &Manager{store: store, runners: map[string]Runner{}, wake: wake, clock: clock, log: log, changed: make(chan struct{})}
+	m := &Manager{store: store, runners: map[string]Runner{}, wake: wake, clock: clock, log: log}
 	for _, r := range runners {
 		m.runners[r.Repo] = r
 	}
+	m.driver = local.New(local.Config{Step: m.run, Pending: m.pending, Clock: clock, Log: log})
 	return m
 }
 
-// Start resumes every open request. The deliveries stop when ctx ends.
+// Start resumes the workflow of every repository that has an open request. The workflows stop when ctx ends.
 func (m *Manager) Start(ctx context.Context) error {
 	m.mu.Lock()
 	m.ctx = ctx
 	m.mu.Unlock()
-	open, err := m.store.OpenRequests(ctx)
-	if err != nil {
-		return err
-	}
-	for _, r := range open {
-		m.spawn(r)
-	}
-	return nil
+	return m.driver.Start(ctx)
 }
 
-// Wait returns when every delivery has stopped. Call it after the context of Start ends.
-func (m *Manager) Wait() { m.wg.Wait() }
-
-// Changed returns a channel that closes at the next result. Take it before reading the state that the result changes.
-func (m *Manager) Changed() <-chan struct{} {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	return m.changed
-}
+// Wait returns when every workflow has stopped. Call it after the context of Start ends.
+func (m *Manager) Wait() { m.driver.Wait() }
 
 func (m *Manager) OnResult(f func(repo string)) {
 	m.mu.Lock()
@@ -109,8 +102,6 @@ func (m *Manager) OnResult(f func(repo string)) {
 
 func (m *Manager) broadcast(repo string) {
 	m.mu.Lock()
-	close(m.changed)
-	m.changed = make(chan struct{})
 	f := m.onResult
 	m.mu.Unlock()
 	if f != nil {
@@ -180,12 +171,15 @@ func (m *Manager) ensure(ctx context.Context, repo, tree, commit, base, baseTree
 	if err != nil {
 		return err
 	}
-	req, created, err := m.store.OpenRequest(ctx, Request{ID: id, Repo: repo, Tree: tree, Commit: commit, Check: c, Hash: c.Hash(), Env: r.Env, Base: base, BaseTree: baseTree, KeyBase: KeyBase(c, baseTree), Open: true, FailedAfter: failedAfter})
+	_, created, err := m.store.OpenRequest(ctx, Request{ID: id, Repo: repo, Tree: tree, Commit: commit, Check: c, Hash: c.Hash(), Env: r.Env, Base: base, BaseTree: baseTree, KeyBase: KeyBase(c, baseTree), Open: true, FailedAfter: failedAfter})
 	if err != nil {
 		return err
 	}
 	if created {
-		m.spawn(req)
+		m.kick(repo)
+		if m.wake != nil {
+			m.wake()
+		}
 	}
 	return nil
 }
@@ -223,78 +217,75 @@ func (m *Manager) Post(ctx context.Context, repo, kid string, p Posted) error {
 	return nil
 }
 
-func (m *Manager) spawn(r Request) {
-	m.wg.Add(1)
-	go m.deliver(m.ctx, r)
+func checkKey(repo string) workflow.Key { return workflow.Key("check:" + repo) }
+
+func (m *Manager) kick(repo string) {
+	m.mu.Lock()
+	ctx := m.ctx
+	m.mu.Unlock()
+	_ = m.driver.Signal(ctx, checkKey(repo))
 }
 
-// deliver wakes the polling runners, waits for the result, and opens a new request when the result is late.
-func (m *Manager) deliver(ctx context.Context, req Request) {
-	defer m.wg.Done()
-	for {
-		if m.wake != nil {
-			m.wake()
-		}
-		next, ok := m.awaitResult(ctx, req)
-		if !ok {
-			return
-		}
-		req = next
+func (m *Manager) pending(ctx context.Context) ([]workflow.Key, error) {
+	open, err := m.store.OpenRequests(ctx)
+	if err != nil {
+		return nil, err
 	}
+	var keys []workflow.Key
+	for _, r := range open {
+		if k := checkKey(r.Repo); !slices.Contains(keys, k) {
+			keys = append(keys, k)
+		}
+	}
+	return keys, nil
 }
 
-// awaitResult waits until the request ends, or until it is late, and then replaces it. An error of the store does not end
-// the wait: it is logged and the step is tried again after the backoff.
-func (m *Manager) awaitResult(ctx context.Context, req Request) (Request, bool) {
-	late := m.clock.After(m.lateIn(req, req.AcceptedAt))
-	isLate, failures := false, 0
-	for {
-		changed := m.Changed()
-		cur, ok, err := m.store.Request(ctx, req.ID)
-		if err == nil {
-			if !ok || !cur.Open {
-				return Request{}, false
-			}
-			if isLate {
-				var next Request
-				var leased *LeasedError
-				if wait := m.lateIn(req, cur.AcceptedAt); wait > 0 {
-					late, isLate = m.clock.After(wait), false
-				} else if next, ok, err = m.resend(ctx, req); errors.As(err, &leased) {
-					late, isLate, err = m.clock.After(max(leased.Until.Sub(m.clock.Now()), time.Second)), false, nil
-				} else if err == nil {
-					return next, ok
-				}
-			}
-		}
-		var retry <-chan time.Time
-		if err != nil {
-			if ctx.Err() != nil {
-				return Request{}, false
-			}
-			failures++
-			m.log.Warn("check request state not read", "request_id", req.ID, "attempt", failures)
-			retry = m.clock.After(backoff(failures))
-		}
-		select {
-		case <-changed:
-		case <-late:
-			isLate, late = true, nil
-		case <-retry:
-		case <-ctx.Done():
-			return Request{}, false
+// run replaces each late request of one repository. Next.At is the earliest time at which an open request is late. A request
+// that no runner leased has no time, and a lease is a write of the store that sends no signal, so the run looks again after
+// guard while such a request is open.
+func (m *Manager) run(ctx context.Context, key workflow.Key) (workflow.Next, error) {
+	repo := strings.TrimPrefix(string(key), "check:")
+	open, err := m.store.OpenRequests(ctx)
+	if err != nil {
+		return workflow.Next{}, err
+	}
+	var at time.Time
+	arm := func(t time.Time) {
+		if at.IsZero() || t.Before(at) {
+			at = t
 		}
 	}
-}
-
-// lateIn returns the time until a request that a runner took at from is late. A pull request is taken when a runner leases
-// it, so it has no time to take while it waits in the queue.
-func (m *Manager) lateIn(req Request, from time.Time) time.Duration {
-	limit := time.Duration(req.Check.TimeoutSeconds)*time.Second + resendMargin
-	if from.IsZero() {
-		return limit
+	for _, req := range open {
+		if req.Repo != repo {
+			continue
+		}
+		if req.AcceptedAt.IsZero() {
+			arm(m.clock.Now().Add(guard))
+			continue
+		}
+		due := req.AcceptedAt.Add(time.Duration(req.Check.TimeoutSeconds)*time.Second + resendMargin)
+		if due.After(m.clock.Now()) {
+			arm(due)
+			continue
+		}
+		_, replaced, err := m.resend(ctx, req)
+		var leased *LeasedError
+		switch {
+		case errors.As(err, &leased):
+			arm(leased.Until)
+			if !leased.Until.After(m.clock.Now()) {
+				arm(m.clock.Now().Add(time.Second))
+			}
+		case err != nil:
+			return workflow.Next{}, err
+		case replaced:
+			if m.wake != nil {
+				m.wake()
+			}
+			arm(m.clock.Now().Add(guard))
+		}
 	}
-	return from.Add(limit).Sub(m.clock.Now())
+	return workflow.Next{At: at}, nil
 }
 
 func (m *Manager) resend(ctx context.Context, old Request) (Request, bool, error) {
