@@ -41,7 +41,7 @@ func (s *Store) InsertLand(ctx context.Context, l land.Land) error {
 }
 
 func (s *Store) Land(ctx context.Context, id string) (land.Land, bool, error) {
-	l, err := decodeLand(s.db.QueryRowContext(ctx, `SELECT body FROM lands WHERE id = ?`, id))
+	l, err := decodeLand(s.q.QueryRowContext(ctx, `SELECT body FROM lands WHERE id = ?`, id))
 	if errors.Is(err, sql.ErrNoRows) {
 		return land.Land{}, false, nil
 	}
@@ -49,7 +49,7 @@ func (s *Store) Land(ctx context.Context, id string) (land.Land, bool, error) {
 }
 
 func (s *Store) NextLands(ctx context.Context, key land.Key, n int) ([]land.Land, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT body FROM lands WHERE repo = ? AND ref = ? AND ended = 0 ORDER BY seq LIMIT ?`, key.Repo, key.Ref, n)
+	rows, err := s.q.QueryContext(ctx, `SELECT body FROM lands WHERE repo = ? AND ref = ? AND ended = 0 ORDER BY seq LIMIT ?`, key.Repo, key.Ref, n)
 	if err != nil {
 		return nil, err
 	}
@@ -66,7 +66,7 @@ func (s *Store) NextLands(ctx context.Context, key land.Key, n int) ([]land.Land
 }
 
 func (s *Store) SaveLands(ctx context.Context, ls ...land.Land) error {
-	return s.tx(ctx, func(tx *sql.Tx) error {
+	return s.tx(ctx, func(tx stmtTx) error {
 		for _, l := range ls {
 			raw, err := json.Marshal(l)
 			if err != nil {
@@ -82,7 +82,7 @@ func (s *Store) SaveLands(ctx context.Context, ls ...land.Land) error {
 }
 
 func (s *Store) UnfinishedKeys(ctx context.Context) ([]land.Key, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT DISTINCT repo, ref FROM lands WHERE ended = 0`)
+	rows, err := s.q.QueryContext(ctx, `SELECT DISTINCT repo, ref FROM lands WHERE ended = 0`)
 	if err != nil {
 		return nil, err
 	}

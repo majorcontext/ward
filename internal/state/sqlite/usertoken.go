@@ -52,7 +52,7 @@ func scanUserToken(row scanner) (usertoken.Record, error) {
 }
 
 func (s *Store) UserTokenByHash(ctx context.Context, hash string) (usertoken.Record, error) {
-	r, err := scanUserToken(s.db.QueryRowContext(ctx, `SELECT `+userTokenColumns+` FROM user_tokens WHERE hash = ?`, hash))
+	r, err := scanUserToken(s.q.QueryRowContext(ctx, `SELECT `+userTokenColumns+` FROM user_tokens WHERE hash = ?`, hash))
 	if errors.Is(err, sql.ErrNoRows) {
 		return usertoken.Record{}, usertoken.ErrNotFound
 	}
@@ -60,7 +60,7 @@ func (s *Store) UserTokenByHash(ctx context.Context, hash string) (usertoken.Rec
 }
 
 func (s *Store) UserTokens(ctx context.Context) ([]usertoken.Record, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT `+userTokenColumns+` FROM user_tokens ORDER BY created_at DESC, id DESC`)
+	rows, err := s.q.QueryContext(ctx, `SELECT `+userTokenColumns+` FROM user_tokens ORDER BY created_at DESC, id DESC`)
 	if err != nil {
 		return nil, err
 	}
@@ -77,7 +77,7 @@ func (s *Store) UserTokens(ctx context.Context) ([]usertoken.Record, error) {
 }
 
 func (s *Store) RevokeUserToken(ctx context.Context, id string, at time.Time) error {
-	res, err := s.db.ExecContext(ctx, `UPDATE user_tokens SET revoked_at = CASE WHEN revoked_at = 0 THEN ? ELSE revoked_at END WHERE id = ?`, micro(at), id)
+	res, err := s.q.ExecContext(ctx, `UPDATE user_tokens SET revoked_at = CASE WHEN revoked_at = 0 THEN ? ELSE revoked_at END WHERE id = ?`, micro(at), id)
 	if err != nil {
 		return err
 	}

@@ -62,7 +62,7 @@ func scanRequest(row scanner) (check.Request, error) {
 	return r, json.Unmarshal([]byte(raw), &r.Check)
 }
 
-func insertRequest(ctx context.Context, tx *sql.Tx, r check.Request) error {
+func insertRequest(ctx context.Context, tx stmtTx, r check.Request) error {
 	raw, err := json.Marshal(r.Check)
 	if err != nil {
 		return err
@@ -74,7 +74,7 @@ func insertRequest(ctx context.Context, tx *sql.Tx, r check.Request) error {
 
 func (s *Store) OpenRequest(ctx context.Context, r check.Request) (check.Request, bool, error) {
 	out, created := r, false
-	err := s.tx(ctx, func(tx *sql.Tx) error {
+	err := s.tx(ctx, func(tx stmtTx) error {
 		cur, err := scanRequest(tx.QueryRowContext(ctx, `SELECT `+requestColumns+` FROM check_requests
 			WHERE repo = ? AND tree = ? AND check_hash = ? AND env = ? AND key_base = ? AND open = 1 ORDER BY rowid LIMIT 1`, r.Repo, r.Tree, r.Hash, r.Env, r.KeyBase))
 		if err == nil {
@@ -103,7 +103,7 @@ func (s *Store) OpenRequest(ctx context.Context, r check.Request) (check.Request
 }
 
 func (s *Store) Request(ctx context.Context, id string) (check.Request, bool, error) {
-	r, err := scanRequest(s.db.QueryRowContext(ctx, `SELECT `+requestColumns+` FROM check_requests WHERE id = ?`, id))
+	r, err := scanRequest(s.q.QueryRowContext(ctx, `SELECT `+requestColumns+` FROM check_requests WHERE id = ?`, id))
 	if errors.Is(err, sql.ErrNoRows) {
 		return check.Request{}, false, nil
 	}
@@ -111,7 +111,7 @@ func (s *Store) Request(ctx context.Context, id string) (check.Request, bool, er
 }
 
 func (s *Store) OpenRequests(ctx context.Context) ([]check.Request, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT `+requestColumns+` FROM check_requests WHERE open = 1 ORDER BY rowid`)
+	rows, err := s.q.QueryContext(ctx, `SELECT `+requestColumns+` FROM check_requests WHERE open = 1 ORDER BY rowid`)
 	if err != nil {
 		return nil, err
 	}
@@ -129,7 +129,7 @@ func (s *Store) OpenRequests(ctx context.Context) ([]check.Request, error) {
 
 func (s *Store) Supersede(ctx context.Context, old string, next check.Request, now time.Time) (bool, error) {
 	done := false
-	err := s.tx(ctx, func(tx *sql.Tx) error {
+	err := s.tx(ctx, func(tx stmtTx) error {
 		var open, passed int
 		if err := tx.QueryRowContext(ctx, `SELECT open, (SELECT COUNT(*) FROM check_results WHERE repo = r.repo AND tree = r.tree AND check_hash = r.check_hash AND env = r.env AND key_base = r.key_base AND status = 'pass')
 			FROM check_requests r WHERE id = ?`, old).Scan(&open, &passed); err != nil {
@@ -156,7 +156,7 @@ func (s *Store) Supersede(ctx context.Context, old string, next check.Request, n
 
 func (s *Store) AddResult(ctx context.Context, r check.Result) (bool, error) {
 	added := false
-	err := s.tx(ctx, func(tx *sql.Tx) error {
+	err := s.tx(ctx, func(tx stmtTx) error {
 		res, err := tx.ExecContext(ctx, `INSERT INTO check_results (request_id, repo, tree, check_hash, env, key_base, status, summary, log_url)
 			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (request_id) DO NOTHING`,
 			r.RequestID, r.Repo, r.Tree, r.Hash, r.Env, r.KeyBase, string(r.Status), r.Summary, r.LogURL)
@@ -179,7 +179,7 @@ func (s *Store) AddResult(ctx context.Context, r check.Result) (bool, error) {
 }
 
 func (s *Store) Results(ctx context.Context, repo, tree, hash, env, keyBase string) ([]check.Result, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT id, request_id, status, summary, log_url FROM check_results
+	rows, err := s.q.QueryContext(ctx, `SELECT id, request_id, status, summary, log_url FROM check_results
 		WHERE repo = ? AND tree = ? AND check_hash = ? AND env = ? AND key_base = ? ORDER BY id`, repo, tree, hash, env, keyBase)
 	if err != nil {
 		return nil, err
@@ -200,7 +200,7 @@ func (s *Store) Results(ctx context.Context, repo, tree, hash, env, keyBase stri
 
 func (s *Store) MaxResultID(ctx context.Context) (int64, error) {
 	var n int64
-	err := s.db.QueryRowContext(ctx, `SELECT COALESCE(MAX(id), 0) FROM check_results`).Scan(&n)
+	err := s.q.QueryRowContext(ctx, `SELECT COALESCE(MAX(id), 0) FROM check_results`).Scan(&n)
 	return n, err
 }
 
@@ -215,7 +215,7 @@ func (s *Store) Lease(ctx context.Context, repos []string, kid, leaseID string, 
 		args = append(args, r)
 	}
 	args = append(args, micro(now))
-	err := s.tx(ctx, func(tx *sql.Tx) error {
+	err := s.tx(ctx, func(tx stmtTx) error {
 		r, err := scanRequest(tx.QueryRowContext(ctx, `SELECT `+requestColumns+` FROM check_requests r
 			WHERE open = 1 AND repo IN (?`+strings.Repeat(`, ?`, len(repos)-1)+`)
 			AND NOT EXISTS (SELECT 1 FROM check_leases l WHERE l.request_id = r.id AND l.until > ?)
@@ -247,7 +247,7 @@ func (s *Store) RenewLease(ctx context.Context, leaseID, kid string, repos []str
 	for _, r := range repos {
 		args = append(args, r)
 	}
-	res, err := s.db.ExecContext(ctx, `UPDATE check_leases SET until = ? WHERE lease_id = ? AND kid = ?
+	res, err := s.q.ExecContext(ctx, `UPDATE check_leases SET until = ? WHERE lease_id = ? AND kid = ?
 		AND EXISTS (SELECT 1 FROM check_requests r WHERE r.id = check_leases.request_id AND r.open = 1 AND r.repo IN (?`+strings.Repeat(`, ?`, len(repos)-1)+`))
 		AND NOT EXISTS (SELECT 1 FROM check_leases n WHERE n.request_id = check_leases.request_id AND n.seq > check_leases.seq)`,
 		args...)
@@ -260,6 +260,6 @@ func (s *Store) RenewLease(ctx context.Context, leaseID, kid string, repos []str
 
 func (s *Store) Leased(ctx context.Context, requestID, kid string) (bool, error) {
 	var n int
-	err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM check_leases WHERE request_id = ? AND kid = ?`, requestID, kid).Scan(&n)
+	err := s.q.QueryRowContext(ctx, `SELECT COUNT(*) FROM check_leases WHERE request_id = ? AND kid = ?`, requestID, kid).Scan(&n)
 	return n > 0, err
 }

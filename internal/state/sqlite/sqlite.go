@@ -19,6 +19,7 @@ import (
 // Store is the state of ward on one SQLite file: the mirror, the check requests and results, the lands and the user tokens.
 type Store struct {
 	db  *sql.DB
+	q   *stmts
 	now func() time.Time
 }
 
@@ -38,7 +39,7 @@ func Open(ctx context.Context, path string, opts ...Option) (*Store, error) {
 		return nil, fmt.Errorf("sqlite: %w", err)
 	}
 	db.SetMaxOpenConns(1)
-	s := &Store{db: db, now: time.Now}
+	s := &Store{db: db, q: newStmts(db), now: time.Now}
 	for _, o := range opts {
 		o(s)
 	}
@@ -49,7 +50,10 @@ func Open(ctx context.Context, path string, opts ...Option) (*Store, error) {
 	return s, nil
 }
 
-func (s *Store) Close() error { return s.db.Close() }
+func (s *Store) Close() error {
+	s.q.close()
+	return s.db.Close()
+}
 
 func (s *Store) Ping(ctx context.Context) error { return s.db.PingContext(ctx) }
 
@@ -67,11 +71,13 @@ func fromMicro(v int64) time.Time {
 	return time.UnixMicro(v).UTC()
 }
 
-func (s *Store) tx(ctx context.Context, fn func(*sql.Tx) error) error {
-	tx, err := s.db.BeginTx(ctx, nil)
+func (s *Store) tx(ctx context.Context, fn func(stmtTx) error) error {
+	raw, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("sqlite: %w", err)
 	}
+	defer s.q.prepare(context.WithoutCancel(ctx))
+	tx := stmtTx{Tx: raw, c: s.q}
 	if err := fn(tx); err != nil {
 		_ = tx.Rollback()
 		return fmt.Errorf("sqlite: %w", err)
@@ -84,7 +90,7 @@ func (s *Store) tx(ctx context.Context, fn func(*sql.Tx) error) error {
 
 func (s *Store) Service(ctx context.Context) (mirror.Service, error) {
 	out := mirror.Service{LastSeq: map[int]int64{}}
-	err := s.tx(ctx, func(tx *sql.Tx) error {
+	err := s.tx(ctx, func(tx stmtTx) error {
 		err := tx.QueryRowContext(ctx, `SELECT subscription_id, events_cursor, reset_epoch FROM service`).Scan(&out.SubscriptionID, &out.EventsCursor, &out.ResetEpoch)
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return err
@@ -107,7 +113,7 @@ func (s *Store) Service(ctx context.Context) (mirror.Service, error) {
 	return out, err
 }
 
-func setSubscription(ctx context.Context, tx *sql.Tx, id, cursor string, clearSeq bool) error {
+func setSubscription(ctx context.Context, tx stmtTx, id, cursor string, clearSeq bool) error {
 	if _, err := tx.ExecContext(ctx, `
 		INSERT INTO service (id, subscription_id, events_cursor) VALUES (1, ?, ?)
 		ON CONFLICT (id) DO UPDATE SET subscription_id = excluded.subscription_id, events_cursor = excluded.events_cursor`, id, cursor); err != nil {
@@ -124,11 +130,11 @@ func setSubscription(ctx context.Context, tx *sql.Tx, id, cursor string, clearSe
 }
 
 func (s *Store) SetSubscription(ctx context.Context, id, cursor string, clearSeq bool) error {
-	return s.tx(ctx, func(tx *sql.Tx) error { return setSubscription(ctx, tx, id, cursor, clearSeq) })
+	return s.tx(ctx, func(tx stmtTx) error { return setSubscription(ctx, tx, id, cursor, clearSeq) })
 }
 
 // advance stores the sequence of an event in its partition when it is new, and says how it compared.
-func advance(ctx context.Context, tx *sql.Tx, e api.Event) (mirror.HookResult, error) {
+func advance(ctx context.Context, tx stmtTx, e api.Event) (mirror.HookResult, error) {
 	var last int64
 	err := tx.QueryRowContext(ctx, `SELECT last_seq FROM partitions WHERE partition = ?`, e.Partition).Scan(&last)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
@@ -147,7 +153,7 @@ func advance(ctx context.Context, tx *sql.Tx, e api.Event) (mirror.HookResult, e
 	return res, err
 }
 
-func trigger(ctx context.Context, tx *sql.Tx, mirrorName, ref string, partition int, seq int64, now time.Time) error {
+func trigger(ctx context.Context, tx stmtTx, mirrorName, ref string, partition int, seq int64, now time.Time) error {
 	_, err := tx.ExecContext(ctx, `
 		INSERT INTO refs (mirror, ref, last_partition, last_seq, dirty, version, dirty_since, next_attempt)
 		VALUES (?, ?, ?, ?, 1, 1, ?, ?)
@@ -166,7 +172,7 @@ func trigger(ctx context.Context, tx *sql.Tx, mirrorName, ref string, partition 
 
 func (s *Store) Classify(ctx context.Context, ev api.Event) (mirror.HookResult, error) {
 	var last int64
-	err := s.db.QueryRowContext(ctx, `SELECT last_seq FROM partitions WHERE partition = ?`, ev.Partition).Scan(&last)
+	err := s.q.QueryRowContext(ctx, `SELECT last_seq FROM partitions WHERE partition = ?`, ev.Partition).Scan(&last)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return 0, err
 	}
@@ -174,7 +180,7 @@ func (s *Store) Classify(ctx context.Context, ev api.Event) (mirror.HookResult, 
 }
 
 func (s *Store) Triggers(ctx context.Context, name string, events []api.Event, now time.Time) error {
-	return s.tx(ctx, func(tx *sql.Tx) error {
+	return s.tx(ctx, func(tx stmtTx) error {
 		for _, e := range events {
 			if err := trigger(ctx, tx, name, e.Ref, e.Partition, e.Seq, now); err != nil {
 				return err
@@ -186,7 +192,7 @@ func (s *Store) Triggers(ctx context.Context, name string, events []api.Event, n
 
 func (s *Store) RecordHook(ctx context.Context, ev api.Event) (mirror.HookResult, error) {
 	var res mirror.HookResult
-	err := s.tx(ctx, func(tx *sql.Tx) error {
+	err := s.tx(ctx, func(tx stmtTx) error {
 		var err error
 		res, err = advance(ctx, tx, ev)
 		return err
@@ -195,7 +201,7 @@ func (s *Store) RecordHook(ctx context.Context, ev api.Event) (mirror.HookResult
 }
 
 func (s *Store) RecordPage(ctx context.Context, events []api.Event, cursor string) error {
-	return s.tx(ctx, func(tx *sql.Tx) error {
+	return s.tx(ctx, func(tx stmtTx) error {
 		for _, e := range events {
 			if _, err := tx.ExecContext(ctx, `
 				INSERT INTO partitions (partition, last_seq) VALUES (?, ?)
@@ -233,7 +239,7 @@ func scanRefs(rows *sql.Rows) ([]mirror.Ref, error) {
 func (s *Store) Due(ctx context.Context, name string, now time.Time) ([]mirror.Ref, time.Time, error) {
 	var due []mirror.Ref
 	var next time.Time
-	err := s.tx(ctx, func(tx *sql.Tx) error {
+	err := s.tx(ctx, func(tx stmtTx) error {
 		rows, err := tx.QueryContext(ctx, `SELECT `+refColumns+` FROM refs WHERE mirror = ? AND dirty = 1 AND next_attempt <= ? ORDER BY ref`, name, micro(now))
 		if err != nil {
 			return err
@@ -254,7 +260,7 @@ func (s *Store) Due(ctx context.Context, name string, now time.Time) ([]mirror.R
 }
 
 func (s *Store) exec(ctx context.Context, q string, args ...any) error {
-	return s.tx(ctx, func(tx *sql.Tx) error {
+	return s.tx(ctx, func(tx stmtTx) error {
 		_, err := tx.ExecContext(ctx, q, args...)
 		return err
 	})
@@ -279,7 +285,7 @@ func (s *Store) SetPushed(ctx context.Context, name, ref, pushed string) error {
 }
 
 func (s *Store) Reconciled(ctx context.Context, name string, targets map[string]string, now time.Time, version, epoch int64) error {
-	return s.tx(ctx, func(tx *sql.Tx) error {
+	return s.tx(ctx, func(tx stmtTx) error {
 		for ref, pushed := range targets {
 			if err := trigger(ctx, tx, name, ref, -1, 0, now); err != nil {
 				return err
@@ -297,13 +303,13 @@ func (s *Store) Reconciled(ctx context.Context, name string, targets map[string]
 
 func (s *Store) HasMirror(ctx context.Context, name string) (bool, error) {
 	var n int
-	err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM mirrors WHERE name = ?`, name).Scan(&n)
+	err := s.q.QueryRowContext(ctx, `SELECT COUNT(*) FROM mirrors WHERE name = ?`, name).Scan(&n)
 	return n > 0, err
 }
 
 func (s *Store) Seed(ctx context.Context, name string) (string, error) {
 	var state string
-	err := s.db.QueryRowContext(ctx, `SELECT state FROM seeds WHERE mirror = ?`, name).Scan(&state)
+	err := s.q.QueryRowContext(ctx, `SELECT state FROM seeds WHERE mirror = ?`, name).Scan(&state)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", nil
 	}
@@ -315,7 +321,7 @@ func (s *Store) SetSeed(ctx context.Context, name, state string) error {
 }
 
 func (s *Store) SeedRefs(ctx context.Context, name string) (map[string]mirror.SeedRef, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT ref, commit_sha, next FROM seed_refs WHERE mirror = ?`, name)
+	rows, err := s.q.QueryContext(ctx, `SELECT ref, commit_sha, next FROM seed_refs WHERE mirror = ?`, name)
 	if err != nil {
 		return nil, err
 	}
@@ -339,12 +345,12 @@ func (s *Store) SetSeedRef(ctx context.Context, name, ref string, r mirror.SeedR
 
 func (s *Store) SeedCleaned(ctx context.Context, name string) (bool, error) {
 	var n int
-	err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM seed_cleanups WHERE mirror = ?`, name).Scan(&n)
+	err := s.q.QueryRowContext(ctx, `SELECT COUNT(*) FROM seed_cleanups WHERE mirror = ?`, name).Scan(&n)
 	return n > 0, err
 }
 
 func (s *Store) FinishSeedCleanup(ctx context.Context, name string, refs []string) error {
-	return s.tx(ctx, func(tx *sql.Tx) error {
+	return s.tx(ctx, func(tx stmtTx) error {
 		for _, ref := range refs {
 			for _, table := range []string{"refs", "seed_refs"} {
 				if _, err := tx.ExecContext(ctx, `DELETE FROM `+table+` WHERE mirror = ? AND ref = ?`, name, ref); err != nil {
@@ -358,7 +364,7 @@ func (s *Store) FinishSeedCleanup(ctx context.Context, name string, refs []strin
 }
 
 func (s *Store) StateRefs(ctx context.Context, name string) ([]string, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT ref FROM refs WHERE mirror = ? ORDER BY ref`, name)
+	rows, err := s.q.QueryContext(ctx, `SELECT ref FROM refs WHERE mirror = ? ORDER BY ref`, name)
 	if err != nil {
 		return nil, err
 	}
@@ -375,7 +381,7 @@ func (s *Store) StateRefs(ctx context.Context, name string) ([]string, error) {
 }
 
 func (s *Store) Refs(ctx context.Context, name, after string, limit int) ([]mirror.Ref, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT `+refColumns+` FROM refs WHERE mirror = ? AND ref > ? ORDER BY ref LIMIT ?`, name, after, limit)
+	rows, err := s.q.QueryContext(ctx, `SELECT `+refColumns+` FROM refs WHERE mirror = ? AND ref > ? ORDER BY ref LIMIT ?`, name, after, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -384,7 +390,7 @@ func (s *Store) Refs(ctx context.Context, name, after string, limit int) ([]mirr
 
 func (s *Store) Stats(ctx context.Context) ([]mirror.Stats, error) {
 	var out []mirror.Stats
-	err := s.tx(ctx, func(tx *sql.Tx) error {
+	err := s.tx(ctx, func(tx stmtTx) error {
 		byName := map[string]*mirror.Stats{}
 		get := func(n string) *mirror.Stats {
 			if byName[n] == nil {
@@ -441,7 +447,7 @@ func (s *Store) Stats(ctx context.Context) ([]mirror.Stats, error) {
 // it. It returns the number of rows deleted.
 func (s *Store) Prune(ctx context.Context, before time.Time) (int64, error) {
 	var total int64
-	err := s.tx(ctx, func(tx *sql.Tx) error {
+	err := s.tx(ctx, func(tx stmtTx) error {
 		for _, q := range []string{
 			`DELETE FROM check_requests WHERE open = 0 AND closed_at < ?`,
 			`DELETE FROM check_leases WHERE until < ? AND NOT EXISTS (SELECT 1 FROM check_requests r WHERE r.id = request_id AND r.open = 1)`,
