@@ -90,13 +90,19 @@ func (s *Store) lock() func() {
 // clone copies a value through JSON, as the SQLite store stores it, so that the caller and the store never share a slice, a map
 // or a pointer.
 func clone[T any](v T) T {
-	raw, err := json.Marshal(v)
+	out, err := tryClone(v)
 	if err != nil {
 		panic(err)
 	}
-	var out T
-	if err := json.Unmarshal(raw, &out); err != nil {
-		panic(err)
-	}
 	return out
+}
+
+func tryClone[T any](v T) (T, error) {
+	var out T
+	raw, err := json.Marshal(v)
+	if err != nil {
+		return out, err
+	}
+	err = json.Unmarshal(raw, &out)
+	return out, err
 }

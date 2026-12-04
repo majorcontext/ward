@@ -106,6 +106,24 @@ func Run(t *testing.T, newStore func(t *testing.T) land.Store) {
 			t.Fatalf("a = %v, b = %v after one save of both", ga.State, gb.State)
 		}
 	})
+	t.Run("save lands changes none of the lands when one cannot be stored", func(t *testing.T) {
+		s := newStore(t)
+		for _, id := range []string{"a", "b"} {
+			if err := s.InsertLand(ctx, mk(id, "r", "main")); err != nil {
+				t.Fatal(err)
+			}
+		}
+		a, _, _ := s.Land(ctx, "a")
+		b, _, _ := s.Land(ctx, "b")
+		a.State, b.State = land.Failed, land.Failed
+		b.Error = &land.Error{Details: map[string]any{"x": make(chan int)}}
+		if err := s.SaveLands(ctx, a, b); err == nil {
+			t.Fatal("save lands stored a land that cannot be encoded")
+		}
+		if got, _, _ := s.Land(ctx, "a"); got.State == land.Failed {
+			t.Fatal("the first land changed although the second failed")
+		}
+	})
 	t.Run("unfinished keys list each key with a land that has not ended", func(t *testing.T) {
 		s := newStore(t)
 		for _, l := range []land.Land{mk("a", "r", "main"), mk("b", "r", "main"), mk("c", "r", "dev")} {

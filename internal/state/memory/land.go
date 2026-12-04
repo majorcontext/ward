@@ -42,13 +42,21 @@ func (s *Store) NextLands(_ context.Context, key land.Key, n int) ([]land.Land, 
 
 func (s *Store) SaveLands(_ context.Context, ls ...land.Land) error {
 	defer s.lock()()
-	for _, l := range ls {
+	cs := make([]land.Land, len(ls))
+	for i, l := range ls {
+		c, err := tryClone(l)
+		if err != nil {
+			return err
+		}
+		cs[i] = c
+	}
+	for _, l := range cs {
 		for _, have := range s.lands {
 			if have.ID == l.ID {
 				if l.State.Ended() && !have.State.Ended() {
 					s.endedAt[l.ID] = s.now()
 				}
-				*have = clone(l)
+				*have = l
 			}
 		}
 	}
