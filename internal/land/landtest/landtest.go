@@ -3,6 +3,7 @@ package landtest
 
 import (
 	"context"
+	"errors"
 	"reflect"
 	"slices"
 	"testing"
@@ -122,6 +123,20 @@ func Run(t *testing.T, newStore func(t *testing.T) land.Store) {
 		}
 		if got, _, _ := s.Land(ctx, "a"); got.State == land.Failed {
 			t.Fatal("the first land changed although the second failed")
+		}
+	})
+	t.Run("save lands refuses lands of two queue keys and changes none", func(t *testing.T) {
+		s := newStore(t)
+		_ = s.InsertLand(ctx, mk("a", "r", "main"))
+		_ = s.InsertLand(ctx, mk("b", "r", "dev"))
+		a, _, _ := s.Land(ctx, "a")
+		b, _, _ := s.Land(ctx, "b")
+		a.State, b.State = land.Failed, land.Failed
+		if err := s.SaveLands(ctx, a, b); !errors.Is(err, land.ErrBatchKeys) {
+			t.Fatalf("save of two keys: err = %v, want ErrBatchKeys", err)
+		}
+		if got, _, _ := s.Land(ctx, "a"); got.State == land.Failed {
+			t.Fatal("a land changed although the batch was refused")
 		}
 	})
 	t.Run("unfinished keys list each key with a land that has not ended", func(t *testing.T) {

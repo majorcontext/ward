@@ -66,6 +66,9 @@ func (s *Store) NextLands(ctx context.Context, key land.Key, n int) ([]land.Land
 }
 
 func (s *Store) SaveLands(ctx context.Context, ls ...land.Land) error {
+	if err := land.CheckBatch(ls); err != nil {
+		return err
+	}
 	return s.tx(ctx, func(tx stmtTx) error {
 		for _, l := range ls {
 			raw, err := json.Marshal(l)

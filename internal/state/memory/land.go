@@ -42,6 +42,9 @@ func (s *Store) NextLands(_ context.Context, key land.Key, n int) ([]land.Land, 
 
 func (s *Store) SaveLands(_ context.Context, ls ...land.Land) error {
 	defer s.lock()()
+	if err := land.CheckBatch(ls); err != nil {
+		return err
+	}
 	cs := make([]land.Land, len(ls))
 	for i, l := range ls {
 		c, err := tryClone(l)

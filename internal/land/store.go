@@ -2,6 +2,7 @@ package land
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/majorcontext/motte/api"
@@ -86,6 +87,17 @@ type Trial struct {
 // Key names the queue of a land.
 type Key struct{ Repo, Ref string }
 
+var ErrBatchKeys = errors.New("land: a batch of lands names more than one queue key")
+
+func CheckBatch(ls []Land) error {
+	for _, l := range ls {
+		if l.Repo != ls[0].Repo || l.Ref != ls[0].Ref {
+			return ErrBatchKeys
+		}
+	}
+	return nil
+}
+
 // Store is the transactional state of the lands. Each method that writes is one transaction.
 type Store interface {
 	// InsertLand stores a new land. Lands of one key keep the order of insertion.
@@ -93,7 +105,8 @@ type Store interface {
 	Land(ctx context.Context, id string) (Land, bool, error)
 	// NextLands returns up to n of the oldest lands of the key that have not ended, oldest first.
 	NextLands(ctx context.Context, key Key, n int) ([]Land, error)
-	// SaveLands writes the lands in one transaction: all of them change, or none.
+	// SaveLands writes the lands of one queue key in one transaction: all of them change, or none. It changes none and returns
+	// ErrBatchKeys when the lands name more than one key.
 	SaveLands(ctx context.Context, ls ...Land) error
 	// UnfinishedKeys returns the key of every land that has not ended.
 	UnfinishedKeys(ctx context.Context) ([]Key, error)
