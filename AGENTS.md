@@ -17,7 +17,7 @@ The CI job `leak` runs `leaklint` of `majorcontext/tools` against the secret `LE
 - Write the failing contract test first for a change in what a caller receives.
 - Write a unit test only for pure code: codecs, the token, ref pattern matching.
 - Name the failure a test catches before you write it.
-- Added test lines stay at or below added code lines. A fix may add up to 15 test lines, or as many as its code lines if more, when the test is the failing-first proof of that fix.
+- Added test lines stay at or below added code lines, except the failing-first proof of a fix, which has no line limit.
 - No wall-clock waits in tests: `time.Sleep` and `time.After` only inside a `synctest.Test` bubble; otherwise use channels. A wait that no bubble can hold, such as a cross-process wait, carries a `//lint:allow wallclock REASON` comment on its line. The analyzer `wallclock` of `majorcontext/tools` enforces this.
 - Every top-level `TestXxx` calls `t.Parallel()`, or `testdata/serial-tests.txt` lists it as `package TestName reason`. The analyzer `paralleltests` enforces this.
 - Run Go tests with `-race`.
