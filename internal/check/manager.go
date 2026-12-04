@@ -164,12 +164,12 @@ func (m *Manager) ensure(ctx context.Context, repo, tree, commit, base, baseTree
 	if err != nil {
 		return err
 	}
-	_, created, err := m.store.OpenRequest(ctx, Request{ID: id, Repo: repo, Tree: tree, Commit: commit, Check: c, Hash: c.Hash(), Env: r.Env, Base: base, BaseTree: baseTree, KeyBase: KeyBase(c, baseTree), Open: true, FailedAfter: failedAfter})
+	open, created, err := m.store.OpenRequest(ctx, Request{ID: id, Repo: repo, Tree: tree, Commit: commit, Check: c, Hash: c.Hash(), Env: r.Env, Base: base, BaseTree: baseTree, KeyBase: KeyBase(c, baseTree), Open: true, FailedAfter: failedAfter})
 	if err != nil {
 		return err
 	}
-	if created {
-		m.kick(repo)
+	if created || open.ID != id {
+		return m.kick(repo)
 	}
 	return nil
 }
@@ -209,11 +209,11 @@ func (m *Manager) Post(ctx context.Context, repo, kid string, p Posted) error {
 
 func checkKey(repo string) workflow.Key { return workflow.Key("check:" + repo) }
 
-func (m *Manager) kick(repo string) {
+func (m *Manager) kick(repo string) error {
 	m.mu.Lock()
 	ctx := m.ctx
 	m.mu.Unlock()
-	_ = m.driver.Signal(ctx, checkKey(repo))
+	return m.driver.Signal(ctx, checkKey(repo))
 }
 
 func (m *Manager) pending(ctx context.Context) ([]workflow.Key, error) {

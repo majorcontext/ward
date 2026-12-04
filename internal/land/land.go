@@ -185,8 +185,11 @@ func (s *Service) onResult(repo string) {
 		return
 	}
 	for _, k := range keys {
-		if k.Repo == repo {
-			s.kick(k)
+		if k.Repo != repo {
+			continue
+		}
+		if err := s.kick(k); err != nil {
+			s.log.Error("signal a land queue", "repo", repo, "ref", k.Ref, "error", err.Error())
 		}
 	}
 }
@@ -219,7 +222,10 @@ func (s *Service) Enqueue(ctx context.Context, req Request) (Land, error) {
 		}
 		id = hex.EncodeToString(b[:])
 	} else if l, ok, err := s.Repeat(ctx, req); ok || err != nil {
-		return l, err
+		if err != nil {
+			return l, err
+		}
+		return s.Resignal(l)
 	}
 	if err := s.refuse(ctx, req); err != nil {
 		return Land{}, err
@@ -233,12 +239,27 @@ func (s *Service) Enqueue(ctx context.Context, req Request) (Land, error) {
 		s.queued.Delete(l.ID)
 		if req.ID != "" {
 			if again, ok, rerr := s.Repeat(ctx, req); ok || rerr != nil {
-				return again, rerr
+				if rerr != nil {
+					return again, rerr
+				}
+				return s.Resignal(again)
 			}
 		}
 		return Land{}, err
 	}
-	s.kick(Key{req.Repo, req.Ref})
+	if err := s.kick(Key{req.Repo, req.Ref}); err != nil {
+		return Land{}, err
+	}
+	return l, nil
+}
+
+func (s *Service) Resignal(l Land) (Land, error) {
+	if l.State.Ended() {
+		return l, nil
+	}
+	if err := s.kick(Key{l.Repo, l.Ref}); err != nil {
+		return Land{}, err
+	}
 	return l, nil
 }
 
@@ -338,7 +359,7 @@ func parseKey(wk workflow.Key) Key {
 	return Key{rest[:i], rest[i+1:]}
 }
 
-func (s *Service) kick(k Key) { _ = s.driver.Signal(s.startCtx(), queueKey(k)) }
+func (s *Service) kick(k Key) error { return s.driver.Signal(s.startCtx(), queueKey(k)) }
 
 var errWait = errors.New("land: wait for a check result")
 

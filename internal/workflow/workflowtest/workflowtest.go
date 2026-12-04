@@ -282,3 +282,17 @@ func signalWaitsForPending(t *testing.T, impl Impl) {
 	h.Settle()
 	want(t, &runs, 0, "a run may not start before Start has read the pending keys")
 }
+
+type LostSignal struct {
+	workflow.Handle
+	Calls int
+}
+
+func (l *LostSignal) Factory(workflow.Bound) workflow.Handle { return l }
+
+func (l *LostSignal) Signal(context.Context, workflow.Key) error {
+	if l.Calls++; l.Calls == 1 {
+		return errors.New("the signal was lost")
+	}
+	return nil
+}

@@ -96,6 +96,11 @@ func (s *Server) land(w http.ResponseWriter, r *http.Request) {
 			s.landEnqueueError(w, err)
 			return
 		} else if ok {
+			l, err := s.d.Land.Resignal(l)
+			if err != nil {
+				s.landEnqueueError(w, err)
+				return
+			}
 			writeJSON(w, http.StatusAccepted, viewOf(l))
 			return
 		}

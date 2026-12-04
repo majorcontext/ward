@@ -10,6 +10,7 @@ import (
 	"github.com/majorcontext/ward/internal/land"
 	"github.com/majorcontext/ward/internal/state/memory"
 	"github.com/majorcontext/ward/internal/workflow/local"
+	"github.com/majorcontext/ward/internal/workflow/workflowtest"
 )
 
 type quietStore struct{ land.Store }
@@ -38,4 +39,17 @@ func TestGetSeesAStateThatAnotherProcessWrote(t *testing.T) {
 			t.Fatal("the read did not see a change that no signal announced")
 		}
 	})
+}
+
+func TestRepeatedEnqueueSignalsAgainAfterALostSignal(t *testing.T) {
+	t.Parallel()
+	d := &workflowtest.LostSignal{}
+	s := land.New(land.Config{}, memory.New(), nil, nil, nil, d.Factory)
+	req := land.Request{ID: "a", Repo: "r", Ref: "main", Branch: "b"}
+	if _, err := s.Enqueue(t.Context(), req); err == nil {
+		t.Fatal("enqueue hid the lost signal")
+	}
+	if _, err := s.Enqueue(t.Context(), req); err != nil || d.Calls != 2 {
+		t.Fatalf("repeat: err = %v after %d signals, want nil after 2", err, d.Calls)
+	}
 }
