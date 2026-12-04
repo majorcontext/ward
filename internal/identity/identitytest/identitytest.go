@@ -66,8 +66,8 @@ func Run(t *testing.T, newFixture func(t *testing.T) Fixture) {
 	})
 	t.Run("never gives the claims of another repository", func(t *testing.T) {
 		f := newFixture(t)
-		if c, err := f.Auth.Authenticate(f.Valid(RepoA), RepoB); err == nil && c.Repo == RepoB {
-			t.Errorf("claims = %+v for %s, want a refusal or the repository of the credential", c, RepoB)
+		if c, err := f.Auth.Authenticate(f.Valid(RepoA), RepoB); !errors.Is(err, token.ErrToken) {
+			t.Errorf("claims = %+v, err = %v for %s, want token.ErrToken", c, err, RepoB)
 		}
 	})
 }

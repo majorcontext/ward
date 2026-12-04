@@ -15,10 +15,17 @@ type Authenticator struct {
 	Now      func() time.Time
 }
 
-func (a Authenticator) Authenticate(r *http.Request, _ string) (token.Claims, error) {
+func (a Authenticator) Authenticate(r *http.Request, repo string) (token.Claims, error) {
 	tok, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
 	if !ok || a.Verifier == nil {
 		return token.Claims{}, token.ErrToken
 	}
-	return a.Verifier.Verify(tok, a.Now())
+	c, err := a.Verifier.Verify(tok, a.Now())
+	if err != nil {
+		return token.Claims{}, err
+	}
+	if repo != "" && repo != c.Repo {
+		return token.Claims{}, token.ErrToken
+	}
+	return c, nil
 }
