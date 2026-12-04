@@ -204,6 +204,7 @@ func (r *remote) allowAll() {
 
 type harness struct {
 	t        *testing.T
+	minted   sync.Map
 	motte    *testserver.Server
 	repo     string
 	repoPath string
@@ -267,7 +268,7 @@ func buildHarness(t *testing.T, motte *testserver.Server, rem *remote) *harness 
 	if err := os.WriteFile(filepath.Join(h.dataDir, "state.db"), stateTemplate, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	path, err := h.motte.Client(h.motte.OperatorGrant(t)).CreateRepo(t.Context(), "widgets", "o1")
+	path, err := h.operatorClient().CreateRepo(t.Context(), "widgets", "o1")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -372,18 +373,32 @@ func (h *harness) deleteRef(ref string) {
 	}
 }
 
-func (h *harness) readClient() *client.Client { return h.motte.Client(h.motte.ReadGrant(h.t, h.repo)) }
+func (h *harness) cached(key string, mint func() string) string {
+	if v, ok := h.minted.Load(key); ok {
+		return v.(string)
+	}
+	v, _ := h.minted.LoadOrStore(key, mint())
+	return v.(string)
+}
 
-func (h *harness) operatorClient() *client.Client { return h.motte.Client(h.motte.OperatorGrant(h.t)) }
+func (h *harness) readClient() *client.Client {
+	return h.motte.Client(h.cached("read", func() string { return h.motte.ReadGrant(h.t, h.repo) }))
+}
+
+func (h *harness) operatorClient() *client.Client {
+	return h.motte.Client(h.cached("operator", func() string { return h.motte.OperatorGrant(h.t) }))
+}
 
 func (h *harness) token(scope token.Scope, repo string) string { return h.tokenAs("c", scope, repo) }
 
 func (h *harness) tokenAs(kid string, scope token.Scope, repo string) string {
-	tok, err := token.Signer{Kid: kid, Key: h.callerSK}.Mint(token.Claims{Scope: scope, Repo: repo, Exp: time.Now().Add(time.Hour).Unix()})
-	if err != nil {
-		h.t.Fatal(err)
-	}
-	return tok
+	return h.cached("token/"+kid+"/"+string(scope)+"/"+repo, func() string {
+		tok, err := token.Signer{Kid: kid, Key: h.callerSK}.Mint(token.Claims{Scope: scope, Repo: repo, Exp: time.Now().Add(time.Hour).Unix()})
+		if err != nil {
+			h.t.Fatal(err)
+		}
+		return tok
+	})
 }
 
 // pollClock is the wall clock with a short bound for a long poll, so a test does not wait up to a bound to see a change.

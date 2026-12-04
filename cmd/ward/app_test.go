@@ -34,12 +34,17 @@ type fakeGitHub struct {
 	status  int
 }
 
-func newFakeGitHub(t *testing.T, r *remote, clk *fakeClock) *fakeGitHub {
-	t.Helper()
+var appKey = sync.OnceValue(func() *rsa.PrivateKey {
 	key, err := rsa.GenerateKey(rand.Reader, 2048)
 	if err != nil {
-		t.Fatal(err)
+		panic(err)
 	}
+	return key
+})
+
+func newFakeGitHub(t *testing.T, r *remote, clk *fakeClock) *fakeGitHub {
+	t.Helper()
+	key := appKey()
 	pemKey := pem.EncodeToMemory(&pem.Block{Type: "RSA PRIVATE KEY", Bytes: x509.MarshalPKCS1PrivateKey(key)})
 	g := &fakeGitHub{keyFile: filepath.Join(t.TempDir(), "app.pem")}
 	if err := os.WriteFile(g.keyFile, pemKey, 0o600); err != nil {
