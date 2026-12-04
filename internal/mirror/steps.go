@@ -301,17 +301,14 @@ func (e *Engine) seeded(ctx context.Context, en Entry, w Want, boot int64, at *t
 	return false
 }
 
-func (e *Engine) Run(ctx context.Context) error {
+func (e *Engine) Start(ctx context.Context) error {
 	if err := e.store.RequestWant(ctx, ServiceScope, WantInit, "", 0); err != nil {
 		return err
 	}
-	if err := e.driver.Start(ctx); err != nil {
-		return err
-	}
-	<-ctx.Done()
-	e.driver.Wait()
-	return nil
+	return e.driver.Start(ctx)
 }
+
+func (e *Engine) Wait() { e.driver.Wait() }
 
 func (e *Engine) RequestReset(ctx context.Context) error {
 	if err := e.store.RequestWant(ctx, ServiceScope, WantReset, "", 0); err != nil {

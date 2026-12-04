@@ -143,3 +143,17 @@ func TestAWholeCallErrorKeepsTheSourceFailures(t *testing.T) {
 		t.Fatalf("failed = %v, want the update motte and the delete remote_auth", st.failed)
 	}
 }
+
+type failingWant struct{ Store }
+
+func (failingWant) RequestWant(context.Context, string, string, string, int64) error {
+	return errors.New("database unavailable")
+}
+
+func TestStartReturnsAStoreFailure(t *testing.T) {
+	t.Parallel()
+	e := &Engine{store: failingWant{}}
+	if err := e.Start(context.Background()); err == nil {
+		t.Fatal("Start hid the store failure: a service would serve with mirroring stopped")
+	}
+}

@@ -161,6 +161,11 @@ func run(ctx context.Context, getenv func(string) string, ln net.Listener, opts 
 		opts = withGit(opts, cfg.Mirror, opts.Clock)
 		engine = mirror.New(cfg.Mirror, store, opts)
 		deps.Engine, deps.Registry = engine, engine.Registry()
+		if err := engine.Start(ctx); err != nil {
+			return err
+		}
+		defer engine.Wait()
+		defer cancelAll()
 	}
 	if ln == nil {
 		if ln, err = net.Listen("tcp", cfg.Listen); err != nil {
@@ -186,13 +191,6 @@ func run(ctx context.Context, getenv func(string) string, ln net.Listener, opts 
 	if err := pruner.Start(ctx); err != nil {
 		return err
 	}
-	engineDone := make(chan struct{})
-	go func() {
-		defer close(engineDone)
-		if engine != nil {
-			_ = engine.Run(ctx)
-		}
-	}()
 	select {
 	case err = <-errc:
 	case <-ctx.Done():
@@ -201,7 +199,9 @@ func run(ctx context.Context, getenv func(string) string, ln net.Listener, opts 
 	sctx, cancel := context.WithTimeout(context.Background(), shutdownGrace)
 	defer cancel()
 	_ = srv.Shutdown(sctx)
-	<-engineDone
+	if engine != nil {
+		engine.Wait()
+	}
 	pruner.Wait()
 	if err != nil && !errors.Is(err, http.ErrServerClosed) {
 		return err
