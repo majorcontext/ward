@@ -136,7 +136,7 @@ func Run(t *testing.T, newStore func(t *testing.T) check.Store) {
 		if _, _, err := s.OpenRequest(ctx, req("a", "t")); err != nil {
 			t.Fatal(err)
 		}
-		if ok, err := s.Supersede(ctx, "a", req("b", "t"), at); err != nil || !ok {
+		if ok, err := s.Supersede(ctx, "a", time.Time{}, req("b", "t"), at); err != nil || !ok {
 			t.Fatalf("supersede: %v, %v", ok, err)
 		}
 		if _, ok, err := s.Lease(ctx, []string{"r"}, "k", "l1", at, at.Add(time.Hour)); err != nil || !ok {
@@ -173,7 +173,7 @@ func Run(t *testing.T, newStore func(t *testing.T) check.Store) {
 		if _, err := s.AddResult(ctx, res("a", "t", check.StatusFail)); err != nil {
 			t.Fatal(err)
 		}
-		if ok, err := s.Supersede(ctx, "a", req("b", "t"), at); err != nil || ok {
+		if ok, err := s.Supersede(ctx, "a", time.Time{}, req("b", "t"), at); err != nil || ok {
 			t.Fatalf("supersede after a pass: %v, %v", ok, err)
 		}
 		want(t, openIDs(t, s))
@@ -187,11 +187,20 @@ func Run(t *testing.T, newStore func(t *testing.T) check.Store) {
 			t.Fatalf("lease: %v, %v", ok, err)
 		}
 		var le *check.LeasedError
-		if ok, err := s.Supersede(ctx, "a", req("b", "t"), at.Add(time.Second)); ok || !errors.As(err, &le) || !le.Until.Equal(at.Add(time.Minute)) {
+		if ok, err := s.Supersede(ctx, "a", at, req("b", "t"), at.Add(time.Second)); ok || !errors.As(err, &le) || !le.Until.Equal(at.Add(time.Minute)) {
 			t.Fatalf("supersede under a live lease: %v, %v", ok, err)
 		}
-		if ok, err := s.Supersede(ctx, "a", req("b", "t"), at.Add(time.Hour)); err != nil || !ok {
+		if ok, err := s.Supersede(ctx, "a", at, req("b", "t"), at.Add(time.Hour)); err != nil || !ok {
 			t.Fatalf("supersede after the lease ended: %v, %v", ok, err)
+		}
+	})
+	t.Run("supersede refuses a request that a lease accepted after the caller read it", func(t *testing.T) {
+		s := newStore(t)
+		_, _, _ = s.OpenRequest(ctx, req("a", "t"))
+		_, _, _ = s.Lease(ctx, []string{"r"}, "k", "l1", at, at.Add(time.Minute))
+		_, _, _ = s.Lease(ctx, []string{"r"}, "k", "l2", at.Add(time.Hour), at.Add(time.Hour))
+		if ok, err := s.Supersede(ctx, "a", at, req("b", "t"), at.Add(2*time.Hour)); err != nil || ok {
+			t.Fatalf("supersede on a stale acceptance: %v, %v", ok, err)
 		}
 	})
 	t.Run("a lease gives the oldest free request of the repositories and a dead lease frees it", func(t *testing.T) {

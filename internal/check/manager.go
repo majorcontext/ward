@@ -259,14 +259,14 @@ func (m *Manager) run(ctx context.Context, key workflow.Key) (workflow.Next, err
 			arm(due)
 			continue
 		}
-		replaced, err := m.resend(ctx, req)
+		err := m.resend(ctx, req)
 		var leased *LeasedError
 		switch {
 		case errors.As(err, &leased):
 			arm(later(leased.Until, m.clock.Now().Add(time.Second)))
 		case err != nil:
 			return workflow.Next{}, err
-		case replaced:
+		default:
 			arm(m.clock.Now().Add(guard))
 		}
 	}
@@ -280,14 +280,15 @@ func later(a, b time.Time) time.Time {
 	return b
 }
 
-func (m *Manager) resend(ctx context.Context, old Request) (bool, error) {
+func (m *Manager) resend(ctx context.Context, old Request) error {
 	id, err := newID()
 	if err != nil {
-		return false, err
+		return err
 	}
 	next := old
 	next.ID, next.AcceptedAt, next.Open = id, time.Time{}, true
-	return m.store.Supersede(ctx, old.ID, next, m.clock.Now())
+	_, err = m.store.Supersede(ctx, old.ID, old.AcceptedAt, next, m.clock.Now())
+	return err
 }
 
 func newID() (string, error) {

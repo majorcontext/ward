@@ -47,7 +47,7 @@ func Run(t *testing.T, newStore func(t *testing.T, now func() time.Time) Store) 
 	if _, _, err := s.OpenRequest(ctx, check.Request{ID: "sup", Repo: "r", Tree: "sup", Hash: "h", Env: "e", Open: true}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.Supersede(ctx, "sup", check.Request{ID: "next", Repo: "r", Tree: "sup", Hash: "h", Env: "e", Open: true}, time.Unix(100, 0)); err != nil {
+	if _, err := s.Supersede(ctx, "sup", time.Time{}, check.Request{ID: "next", Repo: "r", Tree: "sup", Hash: "h", Env: "e", Open: true}, time.Unix(100, 0)); err != nil {
 		t.Fatal(err)
 	}
 	now = time.Time{}

@@ -80,13 +80,13 @@ func (s *Store) OpenRequests(context.Context) ([]check.Request, error) {
 	return out, nil
 }
 
-func (s *Store) Supersede(_ context.Context, old string, next check.Request, now time.Time) (bool, error) {
+func (s *Store) Supersede(_ context.Context, old string, seen time.Time, next check.Request, now time.Time) (bool, error) {
 	defer s.lock()()
 	cur := s.findRequest(old)
 	if cur == nil {
 		return false, nil
 	}
-	if !cur.Open || s.keyHasPass(*cur) {
+	if !cur.Open || !cur.AcceptedAt.Equal(seen) || s.keyHasPass(*cur) {
 		return false, nil
 	}
 	var until time.Time

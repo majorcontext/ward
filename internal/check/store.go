@@ -61,9 +61,9 @@ type Store interface {
 	Request(ctx context.Context, id string) (Request, bool, error)
 	OpenRequests(ctx context.Context) ([]Request, error)
 	// Supersede closes the request old and stores next, an open request for the same key. It does nothing and returns false
-	// when old is no longer open or the key has a pass. It does nothing and returns a *LeasedError when a runner holds a
-	// lease on old that is live at now.
-	Supersede(ctx context.Context, old string, next Request, now time.Time) (bool, error)
+	// when old is no longer open, the key has a pass, or old has an AcceptedAt other than seen. It does nothing and returns
+	// a *LeasedError when a runner holds a lease on old that is live at now.
+	Supersede(ctx context.Context, old string, seen time.Time, next Request, now time.Time) (bool, error)
 	// AddResult stores a result and closes its request. A pass also closes every other open request for the key.
 	// It returns false and changes nothing when the request already has a result.
 	AddResult(ctx context.Context, r Result) (bool, error)

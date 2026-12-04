@@ -127,15 +127,16 @@ func (s *Store) OpenRequests(ctx context.Context) ([]check.Request, error) {
 	return out, rows.Err()
 }
 
-func (s *Store) Supersede(ctx context.Context, old string, next check.Request, now time.Time) (bool, error) {
+func (s *Store) Supersede(ctx context.Context, old string, seen time.Time, next check.Request, now time.Time) (bool, error) {
 	done := false
 	err := s.tx(ctx, func(tx stmtTx) error {
 		var open, passed int
-		if err := tx.QueryRowContext(ctx, `SELECT open, (SELECT COUNT(*) FROM check_results WHERE repo = r.repo AND tree = r.tree AND check_hash = r.check_hash AND env = r.env AND key_base = r.key_base AND status = 'pass')
-			FROM check_requests r WHERE id = ?`, old).Scan(&open, &passed); err != nil {
+		var accepted int64
+		if err := tx.QueryRowContext(ctx, `SELECT open, accepted_at, (SELECT COUNT(*) FROM check_results WHERE repo = r.repo AND tree = r.tree AND check_hash = r.check_hash AND env = r.env AND key_base = r.key_base AND status = 'pass')
+			FROM check_requests r WHERE id = ?`, old).Scan(&open, &accepted, &passed); err != nil {
 			return err
 		}
-		if open == 0 || passed > 0 {
+		if open == 0 || accepted != micro(seen) || passed > 0 {
 			return nil
 		}
 		var until int64
