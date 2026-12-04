@@ -47,6 +47,7 @@ func (d *Driver) Start(ctx context.Context) error {
 	}
 	for _, k := range keys {
 		if err := d.Signal(ctx, k); err != nil {
+			d.wg.Wait()
 			return err
 		}
 	}

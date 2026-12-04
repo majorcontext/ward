@@ -91,3 +91,19 @@ func TestRunnerRevokedByARestartCannotRenewOrPostForItsLease(t *testing.T) {
 		t.Fatalf("land = %+v", got)
 	}
 }
+
+func TestShutdownEndsAnOutstandingRunnerPollWithNoLeaseBeforeTheStoreCloses(t *testing.T) {
+	h := newLandHarness(t)
+	clk := newFakeClock(func() { h.note("timer", "") })
+	p := h.startWard(wardOpts{noMirror: true, pullKids: []string{"c"}, clock: clk})
+	codes := make(chan int, 1)
+	go func() {
+		code, _ := p.poll("c", runnerproto.IsolationGVisor)
+		codes <- code
+	}()
+	h.waitFor("the poll to wait", func() bool { return clk.pending() >= 1 })
+	p.stop()
+	if code := <-codes; code != http.StatusNoContent {
+		t.Fatalf("the poll ended with %d, want 204", code)
+	}
+}

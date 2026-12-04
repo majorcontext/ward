@@ -447,19 +447,16 @@ type wardOpts struct {
 	oidc *identitytest.Issuer
 	// oidcHeader is the header that carries the JWT. Empty means Authorization.
 	oidcHeader string
-	// observe sees each start and stop of a component of ward. parent replaces the context of the test as the parent of the
-	// context of ward. failing lets ward end with an error without failing the test.
-	observe hook
-	parent  context.Context
-	failing bool
+	observe    hook
+	parent     context.Context
+	failing    bool
 }
 
 type wardProc struct {
-	h    *harness
-	URL  string
-	stop func()
-	err  error
-	// ended closes when run returns.
+	h     *harness
+	URL   string
+	stop  func()
+	err   error
 	ended <-chan struct{}
 }
 

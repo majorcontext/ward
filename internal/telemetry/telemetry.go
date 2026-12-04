@@ -5,7 +5,6 @@ import (
 	"context"
 	"os"
 	"strings"
-	"time"
 
 	promclient "github.com/prometheus/client_golang/prometheus"
 	promebridge "go.opentelemetry.io/contrib/bridges/prometheus"
@@ -18,8 +17,6 @@ import (
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	semconv "go.opentelemetry.io/otel/semconv/v1.26.0"
 )
-
-const flushTimeout = 5 * time.Second
 
 // Setup starts the export of traces when enabled is true. The endpoint, the headers, the sampler and the service name
 // come from the OTEL_* environment, and the service name is ward when the environment sets none. The returned function

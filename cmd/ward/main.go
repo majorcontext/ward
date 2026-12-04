@@ -107,9 +107,6 @@ func run(ctx context.Context, getenv func(string) string, ln net.Listener, opts 
 }
 
 func runWith(ctx context.Context, getenv func(string) string, ln net.Listener, opts mirror.Options, adjust func(*config.Config), observe hook) (err error) {
-	parent := ctx
-	ctx, cancelAll := context.WithCancel(ctx)
-	defer cancelAll()
 	if ln != nil {
 		defer func() { _ = ln.Close() }()
 	}
@@ -144,7 +141,8 @@ func runWith(ctx context.Context, getenv func(string) string, ln net.Listener, o
 	)
 	errc := make(chan error, 1)
 	served := make(chan struct{})
-	life := &lifecycle{cancel: cancelAll, hook: observe}
+	active := newInflight()
+	life := &lifecycle{hook: observe}
 	steps := []component{
 		{name: "traces", start: func(ctx context.Context) (err error) {
 			shutdownTraces, err = telemetry.Setup(ctx, cfg.OTLP)
@@ -175,7 +173,7 @@ func runWith(ctx context.Context, getenv func(string) string, ln net.Listener, o
 			lands = land.New(cfg.Land, store, checks, clock, opts.Logger)
 			return lands.Start(ctx)
 		}, stop: func() { lands.Wait() }},
-		component{name: "http", start: func(context.Context) error {
+		component{name: "http", start: func(ctx context.Context) error {
 			deps := server.Deps{Store: store, Verifier: token.NewVerifier(cfg.TrustedKeys...), Logger: opts.Logger, Land: lands, Checks: checks, UserTokens: store, Now: time.Now}
 			var viaOIDC identity.Authenticator
 			if cfg.OIDC != nil {
@@ -206,7 +204,7 @@ func runWith(ctx context.Context, getenv func(string) string, ln net.Listener, o
 			if shutdownMetric, err = telemetry.SetupMetrics(ctx, cfg.OTLP, handler.Registry()); err != nil {
 				return err
 			}
-			srv = &http.Server{Handler: handler, ReadHeaderTimeout: 10 * time.Second}
+			srv = &http.Server{Handler: active.wrap(handler), ReadHeaderTimeout: 10 * time.Second, BaseContext: func(net.Listener) context.Context { return ctx }}
 			go func() {
 				defer close(served)
 				if cfg.TLSCert != "" {
@@ -219,14 +217,17 @@ func runWith(ctx context.Context, getenv func(string) string, ln net.Listener, o
 		}, stop: func() {
 			sctx, cancel := context.WithTimeout(context.Background(), shutdownGrace)
 			defer cancel()
-			_ = srv.Shutdown(sctx)
+			if srv.Shutdown(sctx) != nil {
+				_ = srv.Close()
+			}
+			active.drain()
 			_ = ln.Close()
 			<-served
 			_ = shutdownMetric(context.Background())
 		}},
 	)
 	if err := life.start(ctx, steps...); err != nil {
-		if parent.Err() != nil {
+		if ctx.Err() != nil {
 			return nil
 		}
 		return err

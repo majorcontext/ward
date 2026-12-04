@@ -49,6 +49,7 @@ func (s *Server) lease(w http.ResponseWriter, r *http.Request) {
 	case errors.Is(err, pull.ErrUnknownRunner), errors.Is(err, pull.ErrWeakIsolation):
 		writeError(w, codeForbidden, "forbidden")
 	case r.Context().Err() != nil:
+		w.WriteHeader(http.StatusNoContent)
 	case err != nil:
 		s.d.Logger.Error("lease", "error", err.Error())
 		writeError(w, codeInternal, "internal error")

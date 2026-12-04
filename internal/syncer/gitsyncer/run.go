@@ -12,8 +12,8 @@ import (
 	"strings"
 )
 
-// gitRunner runs the git binary for the work that stays inside the mirror: fetch, clone, local refs and maintenance. The
-// gitremote.Remote seam does the work that talks to a remote.
+// gitRunner runs the git binary for the work on the clone: fetch, clone, local refs and maintenance. The gitremote.Remote
+// seam does the work that talks to a remote.
 type gitRunner struct{ gitbin.Runner }
 
 type gitCreds = gitremote.Cred

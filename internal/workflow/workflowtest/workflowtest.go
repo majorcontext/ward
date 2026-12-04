@@ -52,6 +52,7 @@ func Run(t *testing.T, impl Impl) {
 		"RetryAfterError":    retryAfterError,
 		"StopOnCancel":       stopOnCancel,
 		"CancelReachesStep":  cancelReachesStep,
+		"StartErrorJoins":    startErrorJoins,
 	}
 	for name, f := range cases {
 		t.Run(name, func(t *testing.T) { synctest.Test(t, func(t *testing.T) { f(t, impl) }) })
@@ -217,5 +218,41 @@ func stopOnCancel(t *testing.T, impl Impl) {
 	want(t, &n, 1, "no run may start after the driver stopped")
 	if err := h.Driver.Signal(context.Background(), "a"); !errors.Is(err, workflow.ErrStopped) {
 		t.Fatalf("Signal after the stop returned %v, want ErrStopped", err)
+	}
+}
+
+type ends struct {
+	context.Context
+	mu    sync.Mutex
+	calls int
+}
+
+func (c *ends) Err() error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.calls++
+	if c.calls > 1 {
+		return context.Canceled
+	}
+	return nil
+}
+
+func startErrorJoins(t *testing.T, impl Impl) {
+	var running, runs atomic.Int32
+	step := func(context.Context, workflow.Key) (workflow.Next, error) {
+		running.Add(1)
+		defer running.Add(-1)
+		runs.Add(1)
+		time.Sleep(time.Second)
+		return workflow.Next{}, nil
+	}
+	pending := func(context.Context) ([]workflow.Key, error) { return []workflow.Key{"a", "b"}, nil }
+	h := impl.New(step, pending)
+	err := h.Driver.Start(&ends{Context: context.Background()})
+	if err == nil {
+		t.Skip("the driver started every key before the context ended")
+	}
+	if got := running.Load(); got != 0 {
+		t.Fatalf("Start returned %v while %d runs were active", err, got)
 	}
 }

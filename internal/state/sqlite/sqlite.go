@@ -51,11 +51,18 @@ func Open(ctx context.Context, path string, opts ...Option) (*Store, error) {
 }
 
 func (s *Store) Close() error {
+	s.q.drain()
 	s.q.close()
 	return s.db.Close()
 }
 
-func (s *Store) Ping(ctx context.Context) error { return s.db.PingContext(ctx) }
+func (s *Store) Ping(ctx context.Context) error {
+	if err := s.q.enter(); err != nil {
+		return err
+	}
+	defer s.q.leave()
+	return s.db.PingContext(ctx)
+}
 
 func micro(t time.Time) int64 {
 	if t.IsZero() {
@@ -72,6 +79,10 @@ func fromMicro(v int64) time.Time {
 }
 
 func (s *Store) tx(ctx context.Context, fn func(stmtTx) error) error {
+	if err := s.q.enter(); err != nil {
+		return err
+	}
+	defer s.q.leave()
 	raw, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("sqlite: %w", err)
@@ -217,7 +228,14 @@ func (s *Store) RecordPage(ctx context.Context, events []api.Event, cursor strin
 
 const refColumns = `mirror, ref, last_partition, last_seq, dirty, version, dirty_since, pushed, attempts, next_attempt, failure, message, failure_since, pushed_at`
 
-func scanRefs(rows *sql.Rows) ([]mirror.Ref, error) {
+type refRows interface {
+	Next() bool
+	Scan(...any) error
+	Err() error
+	Close() error
+}
+
+func scanRefs(rows refRows) ([]mirror.Ref, error) {
 	defer func() { _ = rows.Close() }()
 	var out []mirror.Ref
 	for rows.Next() {

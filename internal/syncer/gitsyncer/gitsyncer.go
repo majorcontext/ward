@@ -124,7 +124,7 @@ func (s *Syncer) Push(ctx context.Context, req syncer.PushRequest) (map[string]s
 func (s *Syncer) fetchSource(ctx context.Context, req syncer.PushRequest, clone string, need []string, final bool) (*syncer.SourceError, error) {
 	cred, err := req.Source.Cred(ctx)
 	if err != nil {
-		return &syncer.SourceError{Err: err, Transport: mirror.TransportFailure(err)}, nil
+		return &syncer.SourceError{Err: err}, nil
 	}
 	if err = s.git.fetch(ctx, clone, req.Source.URL, cred, need); err == nil {
 		return nil, nil

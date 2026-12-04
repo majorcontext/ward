@@ -1,7 +1,6 @@
 package main
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -501,35 +500,36 @@ func TestConfigRefusesWhatTheSpecificationRefuses(t *testing.T) {
 		return p
 	}
 	cred := write("cred", "x")
-	key := write("k", "AAAA")
-	base := map[string]string{"WARD_DATA_DIR": dir, "WARD_MOTTE_URL": "http://m", "WARD_MOTTE_KID": "k", "WARD_MOTTE_KEY_FILE": key}
-	base["WARD_LISTEN"] = "127.0.0.1:0"
-	seed := write("seed", "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=")
-	base["WARD_MOTTE_KEY_FILE"] = seed
+	sk := mustGenerate(t)
+	seed := write("seed", pemOf(t, sk))
+	short := write("k", "AAAA")
+	base := map[string]string{"WARD_DATA_DIR": dir, "WARD_MOTTE_URL": "http://m", "WARD_MOTTE_KID": "k", "WARD_MOTTE_KEY_FILE": seed, "WARD_LISTEN": "127.0.0.1:0"}
 	mirrors := `[{"name":"a","repo":"native:r","remote":"https://h/r","refs":["main"],"credential_file":"` + cred + `"}]`
-	for name, extra := range map[string]map[string]string{
-		"missing data dir":      {"WARD_DATA_DIR": ""},
-		"short key":             {"WARD_MOTTE_KEY_FILE": key},
-		"unknown trusted scope": {"WARD_TRUSTED_KEYS": `[{"kid":"c","key":"` + strings.Repeat("A", 43) + `=","scopes":["merge"]}]`},
-		"mirror without url":    {"WARD_MIRRORS": mirrors},
-		"short hook secret":     {"WARD_MIRRORS": mirrors, "WARD_PUBLIC_URL": "http://w", "WARD_HOOK_SECRET_FILE": write("s", "short")},
-		"bad budget":            {"WARD_CLONE_DISK_BUDGET": "-1"},
-		"bad ttl":               {"WARD_CLONE_IDLE_TTL": "soon"},
-		"oidc without issuer":   {"WARD_OIDC_AUDIENCE": "a"},
-		"oidc bad algorithm":    {"WARD_OIDC_ISSUER": "https://i", "WARD_OIDC_AUDIENCE": "a", "WARD_OIDC_ALGS": "HS256", "WARD_OIDC_RULES": `[{"principals":["a@b"],"repos":["native:r"]}]`},
-		"tls without key":       {"WARD_TLS_CERT": "c.pem"},
+	for name, c := range map[string]struct {
+		extra map[string]string
+		want  string
+	}{
+		"missing data dir":      {map[string]string{"WARD_DATA_DIR": ""}, "WARD_DATA_DIR"},
+		"short key":             {map[string]string{"WARD_MOTTE_KEY_FILE": short}, "WARD_MOTTE_KEY_FILE"},
+		"unknown trusted scope": {map[string]string{"WARD_TRUSTED_KEYS": `[{"kid":"c","key":"` + sk.Public().String() + `","scopes":["merge"]}]`}, "merge"},
+		"mirror without url":    {map[string]string{"WARD_MIRRORS": mirrors}, "WARD_PUBLIC_URL"},
+		"short hook secret":     {map[string]string{"WARD_MIRRORS": mirrors, "WARD_PUBLIC_URL": "http://w", "WARD_HOOK_SECRET_FILE": write("s", "short")}, "WARD_HOOK_SECRET_FILE"},
+		"bad budget":            {map[string]string{"WARD_CLONE_DISK_BUDGET": "-1"}, "WARD_CLONE_DISK_BUDGET"},
+		"bad ttl":               {map[string]string{"WARD_CLONE_IDLE_TTL": "soon"}, "WARD_CLONE_IDLE_TTL"},
+		"oidc without issuer":   {map[string]string{"WARD_OIDC_AUDIENCE": "a"}, "WARD_OIDC"},
+		"oidc bad algorithm":    {map[string]string{"WARD_OIDC_ISSUER": "https://i", "WARD_OIDC_AUDIENCE": "a", "WARD_OIDC_ALGS": "HS256", "WARD_OIDC_RULES": `[{"principals":["a@b"],"repos":["native:r"]}]`}, "HS256"},
+		"tls without key":       {map[string]string{"WARD_TLS_CERT": "c.pem"}, "WARD_TLS"},
 	} {
 		env := map[string]string{}
 		for k, v := range base {
 			env[k] = v
 		}
-		for k, v := range extra {
+		for k, v := range c.extra {
 			env[k] = v
 		}
-		ctx, cancel := context.WithCancel(t.Context())
-		cancel()
-		if err := run(ctx, func(k string) string { return env[k] }, nil, mirror.Options{}, nil); err == nil {
-			t.Errorf("%s: ward started", name)
+		err := run(t.Context(), func(k string) string { return env[k] }, nil, mirror.Options{}, nil)
+		if err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: err = %v, want a refusal that names %q", name, err, c.want)
 		}
 	}
 }
