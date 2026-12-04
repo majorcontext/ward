@@ -226,12 +226,12 @@ func Run(t *testing.T, newStore func(t *testing.T) mirror.Store) {
 			}
 			return ws[0]
 		}
-		s.RequestWant(ctx, "m", mirror.WantReconcile, "")
+		s.RequestWant(ctx, "m", mirror.WantReconcile, "", 7)
 		s.DeferWant(ctx, "m", mirror.WantReconcile, 1, 2, at)
-		if w := want(); w.Version != 1 || w.Attempts != 2 || !w.NextAt.Equal(at) {
+		if w := want(); w.Version != 1 || w.Attempts != 2 || w.Tag != 7 || !w.NextAt.Equal(at) {
 			t.Fatalf("after a retry = %+v", w)
 		}
-		s.RequestWant(ctx, "m", mirror.WantReconcile, "")
+		s.RequestWant(ctx, "m", mirror.WantReconcile, "", 0)
 		s.DeferWant(ctx, "m", mirror.WantReconcile, 1, 5, at)
 		s.ClearWant(ctx, "m", mirror.WantReconcile, 1)
 		if w := want(); w.Version != 2 || w.Attempts != 0 || !w.NextAt.IsZero() {
@@ -246,7 +246,7 @@ func Run(t *testing.T, newStore func(t *testing.T) mirror.Store) {
 	t.Run("a reset writes only the service record and a mirror stores the epoch that it reconciled at", func(t *testing.T) {
 		s := newStore(t)
 		s.RecordHook(ctx, hit(1, 5, "main", "m"), at)
-		s.RequestWant(ctx, mirror.ServiceScope, mirror.WantReset, "")
+		s.RequestWant(ctx, mirror.ServiceScope, mirror.WantReset, "", 0)
 		if err := s.FinishReset(ctx, "sub", "c", 1); err != nil {
 			t.Fatal(err)
 		}
@@ -282,6 +282,18 @@ func Run(t *testing.T, newStore func(t *testing.T) mirror.Store) {
 		}
 		if svc, err := s.Service(ctx); err != nil || svc.EventsCursor != "c9" {
 			t.Fatalf("service = %+v, %v", svc, err)
+		}
+	})
+	t.Run("a gap in a partition opens the catch-up want in the transaction of the hook", func(t *testing.T) {
+		s := newStore(t)
+		s.RecordHook(ctx, hit(1, 5, "main", "m"), at)
+		s.RecordHook(ctx, hit(1, 6, "main", "m"), at)
+		if ws, _ := s.Wants(ctx); len(ws) != 0 {
+			t.Fatalf("wants after in-order events = %+v", ws)
+		}
+		s.RecordHook(ctx, hit(1, 9, "main", "m"), at)
+		if ws, _ := s.Wants(ctx); len(ws) != 1 || ws[0].Kind != mirror.WantCatchUp || ws[0].Scope != mirror.ServiceScope {
+			t.Fatalf("wants after a gap = %+v", ws)
 		}
 	})
 }

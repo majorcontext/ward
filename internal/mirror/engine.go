@@ -4,17 +4,17 @@ package mirror
 import (
 	"context"
 	"errors"
-	"fmt"
 	"github.com/majorcontext/ward/internal/gitcred"
 	"github.com/majorcontext/ward/internal/gitremote"
 	"github.com/majorcontext/ward/internal/gitremote/gitbin"
 	"log/slog"
-	"sync"
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
 
 	"github.com/majorcontext/motte/client"
+
+	"github.com/majorcontext/ward/internal/workflow/local"
 )
 
 const (
@@ -51,7 +51,7 @@ type Options struct {
 	Logger *slog.Logger
 	// Remote talks to the git remotes of the mirrors. Nil means the git binary.
 	Remote gitremote.Remote
-	// Done is called after a unit of work ends: kind is batch, reconcile, catchup, reset, init, seed or seed_refused, and mirror is empty
+	// Done is called after a unit of work ends: kind is batch, reconcile, catchup, reset, init, cleanup, seed or seed_refused, and mirror is empty
 	// for work that belongs to no mirror. It must not block.
 	Done func(kind, mirror string)
 }
@@ -69,19 +69,8 @@ type Engine struct {
 	m       *metrics
 	entries map[string]Entry
 	creds   map[string]gitcred.Credential
-	repos   repoLocks
-
-	mu      sync.Mutex
-	want    wants
-	ctrl    chan struct{}
-	workers map[string]*worker
-	// pending holds the Reconcile requests that came before the worker of a mirror started.
-	pending map[string]bool
-	// seedStates holds StateSeeding or StateSeedRefused for each mirror that has one.
-	seedStates map[string]seedStatus
+	driver  *local.Driver
 }
-
-type wants struct{ init, catchup, reset bool }
 
 // New builds an engine over a state store.
 func New(cfg Config, store Store, opts Options) *Engine {
@@ -119,13 +108,8 @@ func New(cfg Config, store Store, opts Options) *Engine {
 		m:       newMetrics(store, opts.Clock),
 		entries: map[string]Entry{},
 		creds:   map[string]gitcred.Credential{},
-		repos:   repoLocks{m: map[string]*sync.Mutex{}},
-		ctrl:    make(chan struct{}, 1),
-		workers: map[string]*worker{},
-		pending: map[string]bool{},
-
-		seedStates: map[string]seedStatus{},
 	}
+	e.driver = local.New(local.Config{Step: e.step, Pending: e.pending, Clock: opts.Clock, Log: opts.Logger})
 	for _, en := range cfg.Mirrors {
 		e.entries[en.Name] = en
 		e.creds[en.Name] = credentialOf(en, cfg.GitHubAPI, cfg.DataDir, opts.Clock)
@@ -148,154 +132,6 @@ func (e *Engine) Mirrors() []Entry { return e.cfg.Mirrors }
 func (e *Engine) notify(kind, mirror string) {
 	if e.done != nil {
 		e.done(kind, mirror)
-	}
-}
-
-func (e *Engine) request(w func(*wants)) {
-	e.mu.Lock()
-	w(&e.want)
-	e.mu.Unlock()
-	select {
-	case e.ctrl <- struct{}{}:
-	default:
-	}
-}
-
-// RequestReset asks for a Reset. It returns at once.
-func (e *Engine) RequestReset() { e.request(func(w *wants) { w.reset = true }) }
-
-// RequestReconcile asks the worker of a mirror for a Reconcile. It returns at once.
-func (e *Engine) RequestReconcile(name string) bool {
-	if _, ok := e.entries[name]; !ok {
-		return false
-	}
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	if w := e.workers[name]; w != nil {
-		w.requestReconcile()
-	} else {
-		e.pending[name] = true
-	}
-	return true
-}
-
-// Run drives the engine until ctx ends. A failed step of the control work retries with the backoff of a failed action.
-func (e *Engine) Run(ctx context.Context) error {
-	var wg sync.WaitGroup
-	defer wg.Wait()
-	e.request(func(w *wants) { w.init = true })
-	attempts := 0
-	for {
-		if err := e.control(ctx, &wg); err != nil {
-			if ctx.Err() != nil {
-				return nil
-			}
-			attempts++
-			e.log.Warn("control step failed", "attempt", attempts, "error", sanitize(err))
-			select {
-			case <-ctx.Done():
-				return nil
-			case <-e.clock.After(backoff(attempts)):
-			}
-			continue
-		}
-		attempts = 0
-		select {
-		case <-ctx.Done():
-			return nil
-		case <-e.ctrl:
-		}
-	}
-}
-
-func (e *Engine) take(pick func(*wants) *bool) bool {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	p := pick(&e.want)
-	was := *p
-	*p = false
-	return was
-}
-
-func (e *Engine) control(ctx context.Context, wg *sync.WaitGroup) error {
-	for ctx.Err() == nil {
-		switch {
-		case e.take(func(w *wants) *bool { return &w.init }):
-			if err := e.initialize(ctx, wg); err != nil {
-				e.request(func(w *wants) { w.init = true })
-				return err
-			}
-		case e.take(func(w *wants) *bool { return &w.reset }):
-			if err := e.reset(ctx); err != nil {
-				e.request(func(w *wants) { w.reset = true })
-				return err
-			}
-		case e.take(func(w *wants) *bool { return &w.catchup }):
-			if err := e.catchUp(ctx); err != nil {
-				e.request(func(w *wants) { w.catchup = true })
-				return err
-			}
-		default:
-			return nil
-		}
-	}
-	return nil
-}
-
-func (e *Engine) initialize(ctx context.Context, wg *sync.WaitGroup) error {
-	if err := e.ensureSubscription(ctx); err != nil {
-		return fmt.Errorf("subscription: %w", err)
-	}
-	first := map[string]func(*worker){}
-	for _, en := range e.cfg.Mirrors {
-		if err := e.cleanSeed(ctx, en); err != nil {
-			return fmt.Errorf("seed cleanup of %s: %w", en.Name, err)
-		}
-		known, err := e.store.HasMirror(ctx, en.Name)
-		if err != nil {
-			return err
-		}
-		seedState := ""
-		if en.Seed {
-			if seedState, err = e.store.Seed(ctx, en.Name); err != nil {
-				return err
-			}
-		}
-		switch {
-		case en.Seed && seedState != seedDone && (seedState == seedStarted || !known):
-			first[en.Name] = (*worker).requestSeed
-		case !known:
-			first[en.Name] = (*worker).requestReconcile
-		}
-	}
-	e.startWorkers(ctx, wg, first)
-	e.request(func(w *wants) { w.catchup = true })
-	e.notify("init", "")
-	return nil
-}
-
-// startWorkers starts the worker of each mirror that has none. first holds the request that a worker gets before it
-// runs, so that no worker acts on the remote before its seed is wanted.
-func (e *Engine) startWorkers(ctx context.Context, wg *sync.WaitGroup, first map[string]func(*worker)) {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	for _, en := range e.cfg.Mirrors {
-		w := e.workers[en.Name]
-		fresh := w == nil
-		if fresh {
-			w = newWorker(e, en)
-			e.workers[en.Name] = w
-		}
-		if req := first[en.Name]; req != nil {
-			req(w)
-		}
-		if fresh {
-			if e.pending[en.Name] {
-				delete(e.pending, en.Name)
-				w.requestReconcile()
-			}
-			wg.Go(func() { w.run(ctx) })
-		}
 	}
 }
 
@@ -351,8 +187,7 @@ func (e *Engine) ensureSubscription(ctx context.Context) error {
 	return e.store.SetSubscription(ctx, id, cursor, false)
 }
 
-// reset replaces the subscription, clears last_seq, and asks every mirror for a Reconcile.
-func (e *Engine) reset(ctx context.Context) error {
+func (e *Engine) reset(ctx context.Context, version int64) error {
 	if err := e.dropSubscriptions(ctx); err != nil {
 		return err
 	}
@@ -360,42 +195,13 @@ func (e *Engine) reset(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if err := e.store.SetSubscription(ctx, id, cursor, true); err != nil {
+	if err := e.store.FinishReset(ctx, id, cursor, version); err != nil {
 		return err
 	}
-	e.mu.Lock()
-	for _, w := range e.workers {
-		w.requestReconcile()
-	}
-	e.mu.Unlock()
+	e.signalAll()
 	e.log.Info("reset done")
 	e.notify("reset", "")
 	return nil
-}
-
-func (e *Engine) wakeMirrors(names []string) {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	for _, n := range names {
-		if w := e.workers[n]; w != nil {
-			w.wake()
-		}
-	}
-}
-
-// repoLocks holds one mutex for each repository text. A clone belongs to one repository.
-type repoLocks struct {
-	mu sync.Mutex
-	m  map[string]*sync.Mutex
-}
-
-func (r *repoLocks) get(repo string) *sync.Mutex {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	if r.m[repo] == nil {
-		r.m[repo] = &sync.Mutex{}
-	}
-	return r.m[repo]
 }
 
 // Stats returns the summary of every mirror that has state.

@@ -68,6 +68,9 @@ func (s *Store) RecordHook(_ context.Context, hit mirror.Hit, now time.Time) (mi
 	if res == mirror.HookRepeat {
 		return res, nil
 	}
+	if res == mirror.HookGap {
+		s.requestWant(mirror.ServiceScope, mirror.WantCatchUp, "", 0)
+	}
 	for _, m := range hit.Mirrors {
 		s.trigger(m, hit.Event.Ref, hit.Event.Partition, hit.Event.Seq, now)
 	}

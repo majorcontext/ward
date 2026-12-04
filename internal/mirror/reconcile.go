@@ -3,7 +3,7 @@ package mirror
 import "context"
 
 // reconcile triggers every ref of the mirror that may differ from the remote, and sets what ward believes the remote holds.
-func (e *Engine) reconcile(ctx context.Context, en Entry) error {
+func (e *Engine) reconcile(ctx context.Context, en Entry, version, epoch int64) error {
 	refs, err := e.motte.reader(en.Repo).Refs(ctx)
 	if err != nil {
 		return err
@@ -47,10 +47,9 @@ func (e *Engine) reconcile(ctx context.Context, en Entry) error {
 			}
 		}
 	}
-	if err := e.store.Reconciled(ctx, en.Name, targets, e.clock.Now(), 0, 0); err != nil {
+	if err := e.store.Reconciled(ctx, en.Name, targets, e.clock.Now(), version, epoch); err != nil {
 		return err
 	}
-	e.wakeMirrors([]string{en.Name})
 	e.notify("reconcile", en.Name)
 	return nil
 }

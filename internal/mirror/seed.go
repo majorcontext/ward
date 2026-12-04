@@ -35,27 +35,6 @@ const (
 
 var errSeedRefused = errors.New("seed refused")
 
-func (e *Engine) setSeedState(name, state, message string) {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	if state == "" {
-		delete(e.seedStates, name)
-		return
-	}
-	e.seedStates[name] = seedStatus{state, message}
-}
-
-type seedStatus struct{ state, message string }
-
-// SeedState returns StateSeeding or StateSeedRefused while a seed of the mirror runs or was refused, else empty, and the
-// reason of a refusal.
-func (e *Engine) SeedState(name string) (state, message string) {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	st := e.seedStates[name]
-	return st.state, st.message
-}
-
 func refusal(format string, args ...any) error {
 	return fmt.Errorf("%w: %s", errSeedRefused, fmt.Sprintf(format, args...))
 }
@@ -98,17 +77,6 @@ func unseeded(ctx context.Context, r *client.Client, refs []api.Ref) (bool, erro
 
 // seed copies the matching refs of the remote into the motte repository, once.
 func (e *Engine) seed(ctx context.Context, en Entry) (err error) {
-	e.setSeedState(en.Name, StateSeeding, "")
-	defer func() {
-		switch {
-		case err == nil:
-			e.setSeedState(en.Name, "", "")
-		case errors.Is(err, errSeedRefused):
-			e.m.seeds.WithLabelValues(en.Name, "refused").Inc()
-			e.setSeedState(en.Name, StateSeedRefused, err.Error())
-			e.notify("seed_refused", en.Name)
-		}
-	}()
 	reader := e.motte.reader(en.Repo)
 	refs, err := reader.Refs(ctx)
 	if err != nil {
@@ -147,7 +115,7 @@ func (e *Engine) seed(ctx context.Context, en Entry) (err error) {
 		e.m.seeds.WithLabelValues(en.Name, "failed").Inc()
 		return err
 	}
-	if err := e.store.SetSeed(ctx, en.Name, seedDone); err != nil {
+	if err := e.store.FinishSeed(ctx, en.Name); err != nil {
 		return err
 	}
 	e.m.seeds.WithLabelValues(en.Name, "seeded").Inc()
@@ -155,12 +123,9 @@ func (e *Engine) seed(ctx context.Context, en Entry) (err error) {
 	return nil
 }
 
-// copyRemote runs the copy under the lock of the clone. A git failure that is neither the network nor motte nor the
+// copyRemote runs the copy. A git failure that is neither the network nor motte nor the
 // remote deletes the clone and runs the copy once more, as a batch does.
 func (e *Engine) copyRemote(ctx context.Context, en Entry, motteRefs []api.Ref) error {
-	lock := e.repos.get(en.Repo)
-	lock.Lock()
-	defer lock.Unlock()
 	err := e.copyOnce(ctx, en, motteRefs)
 	if err != nil && localGitFailure(err) {
 		e.wipeClone(en.Repo)
@@ -349,7 +314,11 @@ func (e *Engine) cleanSeed(ctx context.Context, en Entry) error {
 			return err
 		}
 	}
-	return e.store.FinishSeedCleanup(ctx, en.Name, stale)
+	if err := e.store.FinishSeedCleanup(ctx, en.Name, stale); err != nil {
+		return err
+	}
+	e.notify("cleanup", en.Name)
+	return nil
 }
 
 func (e *Engine) deleteSeeded(ctx context.Context, en Entry, stale []string, expect map[string]SeedRef) error {
@@ -378,9 +347,6 @@ func (e *Engine) deleteSeeded(ctx context.Context, en Entry, stale []string, exp
 	if len(specs) == 0 {
 		return nil
 	}
-	lock := e.repos.get(en.Repo)
-	lock.Lock()
-	defer lock.Unlock()
 	clone, err := e.ensureClone(ctx, en.Repo)
 	if err != nil {
 		return err

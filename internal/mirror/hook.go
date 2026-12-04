@@ -63,10 +63,10 @@ func (e *Engine) Deliver(ctx context.Context, body []byte, signature string) err
 	}
 	e.m.hooks.WithLabelValues([]string{"baseline", "in_order", "repeat", "gap"}[res]).Inc()
 	if res == HookGap {
-		e.request(func(w *wants) { w.catchup = true })
+		e.signal(ctx, serviceKey)
 	}
 	if res != HookRepeat {
-		e.wakeMirrors(h.Mirrors)
+		e.signalMirrors(h.Mirrors)
 	}
 	return nil
 }

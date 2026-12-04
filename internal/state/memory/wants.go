@@ -21,9 +21,9 @@ func (s *Store) Wants(context.Context) ([]mirror.Want, error) {
 	return out, nil
 }
 
-func (s *Store) requestWant(scope, kind, message string) {
+func (s *Store) requestWant(scope, kind, message string, tag int64) {
 	s.wantVersion[scope]++
-	s.wants[[2]string{scope, kind}] = mirror.Want{Scope: scope, Kind: kind, Version: s.wantVersion[scope], Message: message}
+	s.wants[[2]string{scope, kind}] = mirror.Want{Scope: scope, Kind: kind, Version: s.wantVersion[scope], Message: message, Tag: tag}
 }
 
 func (s *Store) clearWant(scope, kind string, version int64) {
@@ -33,9 +33,9 @@ func (s *Store) clearWant(scope, kind string, version int64) {
 	}
 }
 
-func (s *Store) RequestWant(_ context.Context, scope, kind, message string) error {
+func (s *Store) RequestWant(_ context.Context, scope, kind, message string, tag int64) error {
 	defer s.lock()()
-	s.requestWant(scope, kind, message)
+	s.requestWant(scope, kind, message, tag)
 	return nil
 }
 
@@ -43,7 +43,7 @@ func (s *Store) DeferWant(_ context.Context, scope, kind string, version int64, 
 	defer s.lock()()
 	k := [2]string{scope, kind}
 	if w, ok := s.wants[k]; ok && w.Version == version || !ok && version == 0 {
-		s.wants[k] = mirror.Want{Scope: scope, Kind: kind, Version: version, Attempts: attempts, NextAt: next, Message: w.Message}
+		s.wants[k] = mirror.Want{Scope: scope, Kind: kind, Version: version, Attempts: attempts, NextAt: next, Message: w.Message, Tag: w.Tag}
 	}
 	return nil
 }
@@ -72,6 +72,6 @@ func (s *Store) FinishSeed(_ context.Context, name string) error {
 	defer s.lock()()
 	s.seeds[name] = "done"
 	delete(s.wants, [2]string{name, mirror.WantSeed})
-	s.requestWant(name, mirror.WantReconcile, "")
+	s.requestWant(name, mirror.WantReconcile, "", 0)
 	return nil
 }

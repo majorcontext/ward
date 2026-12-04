@@ -145,6 +145,9 @@ func advance(ctx context.Context, tx *sql.Tx, e api.Event) (mirror.HookResult, e
 	_, err = tx.ExecContext(ctx, `
 		INSERT INTO partitions (partition, last_seq) VALUES (?, ?)
 		ON CONFLICT (partition) DO UPDATE SET last_seq = excluded.last_seq`, e.Partition, e.Seq)
+	if err == nil && res == mirror.HookGap {
+		err = requestWant(ctx, tx, mirror.ServiceScope, mirror.WantCatchUp, "", 0)
+	}
 	return res, err
 }
 

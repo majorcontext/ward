@@ -64,6 +64,7 @@ DROP INDEX check_results_key;`,
 CREATE TABLE want_versions (scope TEXT PRIMARY KEY, last INTEGER NOT NULL);
 ALTER TABLE service ADD COLUMN reset_epoch INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE mirrors ADD COLUMN reset_epoch INTEGER NOT NULL DEFAULT 0;`,
+	`ALTER TABLE wants ADD COLUMN tag INTEGER NOT NULL DEFAULT 0;`,
 }
 
 func migrate(ctx context.Context, db *sql.DB, now time.Time) error {

@@ -220,7 +220,10 @@ func (s *Server) reset(w http.ResponseWriter, r *http.Request) {
 		writeError(w, codeNotFound, "not found")
 		return
 	}
-	s.d.Engine.RequestReset()
+	if err := s.d.Engine.RequestReset(r.Context()); err != nil {
+		writeError(w, codeInternal, "internal error")
+		return
+	}
 	w.WriteHeader(http.StatusAccepted)
 }
 
@@ -228,7 +231,15 @@ func (s *Server) reconcile(w http.ResponseWriter, r *http.Request) {
 	if !s.operator(w, r) {
 		return
 	}
-	if s.d.Engine == nil || !s.d.Engine.RequestReconcile(r.PathValue("name")) {
+	if s.d.Engine == nil {
+		writeError(w, codeNotFound, "not found")
+		return
+	}
+	switch known, err := s.d.Engine.RequestReconcile(r.Context(), r.PathValue("name")); {
+	case err != nil:
+		writeError(w, codeInternal, "internal error")
+		return
+	case !known:
 		writeError(w, codeNotFound, "not found")
 		return
 	}

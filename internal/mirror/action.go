@@ -25,16 +25,13 @@ func (e *Engine) span(ctx context.Context, name string) (context.Context, func()
 
 // batch acts on the due refs of one mirror with one clone. A failure that is neither network nor remote deletes the clone and acts once more.
 func (e *Engine) batch(ctx context.Context, en Entry, due []Ref) {
-	lock := e.repos.get(en.Repo)
-	lock.Lock()
 	for try := 0; try < 2; try++ {
 		if !e.attempt(ctx, en, due, try == 1) {
 			break
 		}
 		e.wipeClone(en.Repo)
 	}
-	lock.Unlock()
-	e.afterBatch(ctx)
+	e.afterBatch(ctx, en.Repo)
 	e.notify("batch", en.Name)
 }
 

@@ -301,7 +301,7 @@ func TestStartDeletesOnlyTheNonMirrorableRefsThatAnEarlierSeedWrote(t *testing.T
 		}
 	}
 	p := h.startWard(wardOpts{refs: []string{"*"}, noWait: true, proxied: true})
-	h.waitFor("ward to start", func() bool { return h.count("init") > 0 })
+	h.waitFor("the cleanup", func() bool { return h.count("cleanup") > 0 })
 	h.wantPushGrants("refs/pull/1/head")
 	refs := h.motteRefs()
 	if _, ok := refs["refs/pull/1/head"]; ok {

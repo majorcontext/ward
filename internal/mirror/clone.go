@@ -57,8 +57,8 @@ type cloneInfo struct {
 }
 
 // afterBatch checks disk use. It deletes idle clones past the idle time, then idle clones, least recently used first,
-// until the cache fits its budget. A clone with a dirty ref or in use stays.
-func (e *Engine) afterBatch(ctx context.Context) {
+// until the cache fits its budget. A clone with a dirty ref stays.
+func (e *Engine) afterBatch(ctx context.Context, own string) {
 	stats, err := e.store.Stats(ctx)
 	if err != nil {
 		return
@@ -93,19 +93,22 @@ func (e *Engine) afterBatch(ctx context.Context) {
 	}
 	now := e.clock.Now()
 	sort.Slice(clones, func(i, j int) bool { return clones[i].used.Before(clones[j].used) })
-	remove := func(c cloneInfo) bool {
-		lock := e.repos.get(c.repo)
-		if !lock.TryLock() {
-			return false
-		}
-		defer lock.Unlock()
-		_ = os.RemoveAll(c.path)
+	remove := func(c cloneInfo) {
 		total -= c.size
-		return true
+		if c.repo == own {
+			_ = os.RemoveAll(c.path)
+			return
+		}
+		if err := e.store.RequestWant(ctx, e.firstMirror(c.repo), WantPrune, "", 0); err != nil {
+			e.log.Error("request a prune", "error", sanitize(err))
+			return
+		}
+		e.signal(ctx, repoKey(c.repo))
 	}
 	var kept []cloneInfo
 	for _, c := range clones {
-		if !dirty[c.repo] && now.Sub(c.used) > e.cfg.IdleTTL && remove(c) {
+		if !dirty[c.repo] && now.Sub(c.used) > e.cfg.IdleTTL {
+			remove(c)
 			continue
 		}
 		kept = append(kept, c)
@@ -125,4 +128,13 @@ func (e *Engine) afterBatch(ctx context.Context) {
 	} else {
 		e.m.overBudget.Set(0)
 	}
+}
+
+func (e *Engine) firstMirror(repo string) string {
+	for _, en := range e.cfg.Mirrors {
+		if en.Repo == repo {
+			return en.Name
+		}
+	}
+	return ""
 }

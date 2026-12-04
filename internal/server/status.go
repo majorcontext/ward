@@ -71,7 +71,11 @@ func (s *Server) summary(ctx context.Context, en mirror.Entry) (mirrorStatus, er
 			st.State = mirrorState(x)
 		}
 	}
-	if seed, msg := s.d.Engine.SeedState(en.Name); seed != "" {
+	seed, msg, err := s.d.Engine.SeedState(ctx, en.Name)
+	if err != nil {
+		return st, err
+	}
+	if seed != "" {
 		st.State, st.Message = seed, msg
 	}
 	return st, nil

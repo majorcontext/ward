@@ -79,6 +79,9 @@ const (
 	WantInit        = "init"
 	WantCatchUp     = "catchup"
 	WantReset       = "reset"
+	WantBoot        = "boot"
+	WantCleanup     = "cleanup"
+	WantPrune       = "prune"
 	WantReconcile   = "reconcile"
 	WantSeed        = "seed"
 	WantSeedRefused = "seed_refused"
@@ -90,6 +93,7 @@ type Want struct {
 	Attempts    int
 	NextAt      time.Time
 	Message     string
+	Tag         int64
 }
 
 // Store is the transactional state store. Each method that writes is one transaction.
@@ -112,7 +116,7 @@ type Store interface {
 	// Reconciled triggers each ref of targets, sets its pushed value, and records the mirror.
 	Reconciled(ctx context.Context, mirror string, targets map[string]string, now time.Time, version, epoch int64) error
 	Wants(ctx context.Context) ([]Want, error)
-	RequestWant(ctx context.Context, scope, kind, message string) error
+	RequestWant(ctx context.Context, scope, kind, message string, tag int64) error
 	DeferWant(ctx context.Context, scope, kind string, version int64, attempts int, next time.Time) error
 	ClearWant(ctx context.Context, scope, kind string, version int64) error
 	FinishReset(ctx context.Context, id, cursor string, version int64) error

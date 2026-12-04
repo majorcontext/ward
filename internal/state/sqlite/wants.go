@@ -10,7 +10,7 @@ import (
 )
 
 func (s *Store) Wants(ctx context.Context) ([]mirror.Want, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT scope, kind, version, attempts, next_at, message FROM wants ORDER BY scope, kind`)
+	rows, err := s.db.QueryContext(ctx, `SELECT scope, kind, version, attempts, next_at, message, tag FROM wants ORDER BY scope, kind`)
 	if err != nil {
 		return nil, err
 	}
@@ -19,7 +19,7 @@ func (s *Store) Wants(ctx context.Context) ([]mirror.Want, error) {
 	for rows.Next() {
 		var w mirror.Want
 		var next int64
-		if err := rows.Scan(&w.Scope, &w.Kind, &w.Version, &w.Attempts, &next, &w.Message); err != nil {
+		if err := rows.Scan(&w.Scope, &w.Kind, &w.Version, &w.Attempts, &next, &w.Message, &w.Tag); err != nil {
 			return nil, err
 		}
 		w.NextAt = fromMicro(next)
@@ -28,13 +28,13 @@ func (s *Store) Wants(ctx context.Context) ([]mirror.Want, error) {
 	return out, rows.Err()
 }
 
-func requestWant(ctx context.Context, tx *sql.Tx, scope, kind, message string) error {
+func requestWant(ctx context.Context, tx *sql.Tx, scope, kind, message string, tag int64) error {
 	var version int64
 	if err := tx.QueryRowContext(ctx, `INSERT INTO want_versions (scope, last) VALUES (?, 1) ON CONFLICT (scope) DO UPDATE SET last = last + 1 RETURNING last`, scope).Scan(&version); err != nil {
 		return err
 	}
-	_, err := tx.ExecContext(ctx, `INSERT INTO wants (scope, kind, version, message) VALUES (?, ?, ?, ?)
-		ON CONFLICT (scope, kind) DO UPDATE SET version = excluded.version, attempts = 0, next_at = 0, message = excluded.message`, scope, kind, version, message)
+	_, err := tx.ExecContext(ctx, `INSERT INTO wants (scope, kind, version, message, tag) VALUES (?, ?, ?, ?, ?)
+		ON CONFLICT (scope, kind) DO UPDATE SET version = excluded.version, attempts = 0, next_at = 0, message = excluded.message, tag = excluded.tag`, scope, kind, version, message, tag)
 	return err
 }
 
@@ -43,8 +43,8 @@ func clearWant(ctx context.Context, tx *sql.Tx, scope, kind string, version int6
 	return err
 }
 
-func (s *Store) RequestWant(ctx context.Context, scope, kind, message string) error {
-	return s.tx(ctx, func(tx *sql.Tx) error { return requestWant(ctx, tx, scope, kind, message) })
+func (s *Store) RequestWant(ctx context.Context, scope, kind, message string, tag int64) error {
+	return s.tx(ctx, func(tx *sql.Tx) error { return requestWant(ctx, tx, scope, kind, message, tag) })
 }
 
 func (s *Store) DeferWant(ctx context.Context, scope, kind string, version int64, attempts int, next time.Time) error {
@@ -85,6 +85,6 @@ func (s *Store) FinishSeed(ctx context.Context, name string) error {
 		if _, err := tx.ExecContext(ctx, `DELETE FROM wants WHERE scope = ? AND kind = ?`, name, mirror.WantSeed); err != nil {
 			return err
 		}
-		return requestWant(ctx, tx, name, mirror.WantReconcile, "")
+		return requestWant(ctx, tx, name, mirror.WantReconcile, "", 0)
 	})
 }
