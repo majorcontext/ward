@@ -15,6 +15,7 @@ import (
 
 	"github.com/majorcontext/ward/internal/check"
 	statesqlite "github.com/majorcontext/ward/internal/state/sqlite"
+	"github.com/majorcontext/ward/runnerproto"
 )
 
 func TestLandWaitsForAPassAndThenLandsTheCheckedTree(t *testing.T) {
@@ -343,13 +344,21 @@ func TestRequestIsLeasableAgainWhenItsLeaseEnds(t *testing.T) {
 	h.branchFrom(base, "feature/x", "c.txt", "c\n")
 	l := h.postLand(p, "main", "feature/x", nil)
 	first := run.next()
-	if again := run.extra(); len(again) != 0 {
+	waitTimer(time.Minute)
+	armed := clk.polls.Load()
+	polled := make(chan *runnerproto.Lease, 1)
+	go func() {
+		lease, _ := run.poll(t.Context())
+		polled <- lease
+	}()
+	clk.waitPolls(t, armed+1)
+	clk.advance(runnerproto.LeaseWait + time.Second)
+	if again := <-polled; again != nil {
 		t.Fatalf("a request with a live lease was leased again: %+v", again)
 	}
 
 	late := 60*time.Second + 10*time.Minute
-	waitTimer(time.Minute)
-	clk.advance(late)
+	clk.advance(late - runnerproto.LeaseWait - time.Second)
 	second := run.next()
 	if second.Tree != first.Tree {
 		t.Fatalf("the request after the lease ended = %+v, first = %+v", second, first)

@@ -79,6 +79,9 @@ func (q *Queue) Lease(ctx context.Context, kid string, iso runnerproto.Isolation
 	}
 	end := q.clock.Now().Add(wait)
 	for {
+		if err := ctx.Err(); err != nil {
+			return runnerproto.Lease{}, false, err
+		}
 		id, err := newID()
 		if err != nil {
 			return runnerproto.Lease{}, false, err
