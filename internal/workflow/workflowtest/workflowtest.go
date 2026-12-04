@@ -44,15 +44,16 @@ func none(context.Context) ([]workflow.Key, error) { return nil, nil }
 
 func Run(t *testing.T, impl Impl) {
 	cases := map[string]func(*testing.T, Impl){
-		"ExclusivePerKey":    exclusive,
-		"WakeAtTime":         wakeAt,
-		"WakeOnSignal":       wakeOnSignal,
-		"ResumeAfterRestart": resume,
-		"NoLostSignal":       noLostSignal,
-		"RetryAfterError":    retryAfterError,
-		"StopOnCancel":       stopOnCancel,
-		"CancelReachesStep":  cancelReachesStep,
-		"StartErrorJoins":    startErrorJoins,
+		"ExclusivePerKey":       exclusive,
+		"WakeAtTime":            wakeAt,
+		"WakeOnSignal":          wakeOnSignal,
+		"ResumeAfterRestart":    resume,
+		"NoLostSignal":          noLostSignal,
+		"RetryAfterError":       retryAfterError,
+		"StopOnCancel":          stopOnCancel,
+		"CancelReachesStep":     cancelReachesStep,
+		"StartErrorJoins":       startErrorJoins,
+		"SignalWaitsForPending": signalWaitsForPending,
 	}
 	for name, f := range cases {
 		t.Run(name, func(t *testing.T) { synctest.Test(t, func(t *testing.T) { f(t, impl) }) })
@@ -254,4 +255,31 @@ func startErrorJoins(t *testing.T, impl Impl) {
 	if got := running.Load(); got != 0 {
 		t.Fatalf("Start returned %v while %d runs were active", err, got)
 	}
+}
+
+func signalWaitsForPending(t *testing.T, impl Impl) {
+	var runs atomic.Int32
+	step := func(context.Context, workflow.Key) (workflow.Next, error) {
+		runs.Add(1)
+		return workflow.Next{}, nil
+	}
+	reading, fail := make(chan struct{}), make(chan struct{})
+	pending := func(context.Context) ([]workflow.Key, error) {
+		close(reading)
+		<-fail
+		return nil, errors.New("the store is down")
+	}
+	h := impl.New(step, pending)
+	started := make(chan error, 1)
+	go func() { started <- h.Driver.Start(context.Background()) }()
+	<-reading
+	if err := h.Driver.Signal(context.Background(), "a"); !errors.Is(err, workflow.ErrNotStarted) {
+		t.Fatalf("Signal while Start reads the pending keys returned %v, want ErrNotStarted", err)
+	}
+	close(fail)
+	if err := <-started; err == nil {
+		t.Fatal("Start did not return the error of Pending")
+	}
+	h.Settle()
+	want(t, &runs, 0, "a run may not start before Start has read the pending keys")
 }

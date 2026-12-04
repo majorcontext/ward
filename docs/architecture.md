@@ -515,7 +515,7 @@ Properties that every driver keeps:
 - A run that starts after `Signal` returned sees the state that the signaller wrote before it. A `Signal` during a run of the key makes at least one more run after that run ends. A driver may run a key more often than it is signalled, never at the same time as another run of it, and never loses a signal. So a step is idempotent over the durable state.
 - A key with a `Next.At` runs again at that time, or earlier on a signal.
 - A step that returns an error is run again after a backoff wait. A signal ends that wait.
-- When `ctx` of `Start` ends, no run starts, and the `ctx` of a running step ends. `Signal` after that returns `ErrStopped`, and before `Start` it returns `ErrNotStarted`.
+- When `ctx` of `Start` ends, no run starts, and the `ctx` of a running step ends. `Signal` after that returns `ErrStopped`, and before `Start` has read the pending keys it returns `ErrNotStarted`, so no run exists until `Pending` has succeeded.
 
 The implementations are `local` (goroutines; its `Wait` returns when every run has stopped) and `manual` (a step runs only inside `Settle` and `Advance`, on a clock that the test owns). The suite `workflowtest.Run` checks one driver. It gets the cases for several drivers over shared state with the first driver that shares state.
 

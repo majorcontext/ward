@@ -38,13 +38,13 @@ func New(cfg Config) *Driver {
 }
 
 func (d *Driver) Start(ctx context.Context) error {
-	d.mu.Lock()
-	d.ctx = ctx
-	d.mu.Unlock()
 	keys, err := d.cfg.Pending(ctx)
 	if err != nil {
 		return err
 	}
+	d.mu.Lock()
+	d.ctx = ctx
+	d.mu.Unlock()
 	for _, k := range keys {
 		if err := d.Signal(ctx, k); err != nil {
 			d.wg.Wait()

@@ -46,7 +46,7 @@ func (s *Service) runTrain(ctx context.Context, k Key, ls []Land) error {
 	}
 	switch {
 	case missing != "":
-		return s.conclude(ctx, &ls[0], outcome{kind: failed, err: &Error{Code: CodeRequired, Message: fmt.Sprintf("the check file of the ref has no check %q", missing), Details: map[string]any{"check": missing}}})
+		return s.conclude(ctx, &ls[0], requiredMissing(missing))
 	case errors.As(err, &fileErr):
 		return s.conclude(ctx, &ls[0], outcome{kind: failed, err: &Error{Code: CodeInvalid, Message: fileErr.Error()}})
 	case err != nil:
@@ -79,15 +79,30 @@ func (s *Service) resume(ctx context.Context, k Key, ls []Land) error {
 		t := ls[i].Trial
 		ms[i] = &member{l: &ls[i], head: t.Head, base: t.Base, gen: t.Generation, item: api.TrialItem{Tree: t.Tree, Tip: t.Tip}, from: t.From, fromTree: t.FromTree, checks: t.Checks}
 	}
+	var after []*Land
+	for i, m := range ms {
+		if name := s.missingCheck(k, m.checks); name != "" {
+			if i == 0 {
+				return s.conclude(ctx, ms[0].l, requiredMissing(name), lands(ms[1:])...)
+			}
+			ms, after = ms[:i], lands(ms[i:])
+			break
+		}
+	}
+	merger := s.client(grant.ScopeMerge, k.Repo, k.Ref)
 	if _, ok := s.checks.Runner(k.Repo); !ok {
 		switch i := slices.IndexFunc(ms, func(m *member) bool { return len(m.checks) > 0 }); {
 		case i == 0:
-			return s.conclude(ctx, ms[0].l, s.refusal(ctx, check.ErrNoRunner), lands(ms[1:])...)
+			return s.conclude(ctx, ms[0].l, s.refusal(ctx, check.ErrNoRunner), append(lands(ms[1:]), after...)...)
 		case i > 0:
-			return s.judgeAndLand(ctx, s.client(grant.ScopeMerge, k.Repo, k.Ref), ms[:i], lands(ms[i:])...)
+			return s.judgeAndLand(ctx, merger, ms[:i], append(lands(ms[i:]), after...)...)
 		}
 	}
-	return s.judgeAndLand(ctx, s.client(grant.ScopeMerge, k.Repo, k.Ref), ms)
+	return s.judgeAndLand(ctx, merger, ms, after...)
+}
+
+func requiredMissing(name string) outcome {
+	return outcome{kind: failed, err: &Error{Code: CodeRequired, Message: fmt.Sprintf("the check file of the ref has no check %q", name), Details: map[string]any{"check": name}}}
 }
 
 func (s *Service) judgeAndLand(ctx context.Context, merger *client.Client, ms []*member, after ...*Land) error {

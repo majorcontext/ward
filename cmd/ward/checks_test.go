@@ -781,3 +781,29 @@ func TestLandRunsNormallyWhenTheRequiredCheckIsInTheFileOrTheListIsEmpty(t *test
 		})
 	}
 }
+
+func TestLandResumedAfterARestartIsJudgedByTheRequiredChecksOfTheNewConfiguration(t *testing.T) {
+	h, run := newLandHarness(t), newRunner(t)
+	p := h.startWard(wardOpts{noMirror: true, runner: run})
+	base := h.seedChecked(unitChecks)
+	h.branchFrom(base, "feature/x", "c.txt", "c\n")
+	l := h.postLand(p, "main", "feature/x", nil)
+	req := run.next()
+	h.awaitLand(p, l.ID, "checking")
+	p.stop()
+	st, err := statesqlite.Open(t.Context(), filepath.Join(h.dataDir, "state.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = st.AddResult(t.Context(), check.Result{RequestID: req.RequestID, Repo: req.Repo, Tree: req.Tree, Hash: req.CheckHash, Env: req.Env, Status: check.StatusPass, Summary: "ok"})
+	_ = st.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	p = h.startWard(wardOpts{noMirror: true, runner: run, required: requireReview})
+	failed := h.awaitLand(p, l.ID, "failed")
+	if failed.Error.Code != "required_check_missing" || h.mainTip() != base {
+		t.Fatalf("land = %+v, main %s, base %s: a land that passed the saved checks must still lack the check that the new configuration requires", failed, h.mainTip(), base)
+	}
+}
