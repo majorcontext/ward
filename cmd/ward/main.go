@@ -127,6 +127,10 @@ func run(ctx context.Context, getenv func(string) string, ln net.Listener, opts 
 	if opts.Clock != nil {
 		clock = opts.Clock
 	}
+	if opts.Drive == nil {
+		opts.Drive = local.Factory
+	}
+	drive := opts.Drive
 	var (
 		store          *statesqlite.Store
 		engine         *mirror.Engine
@@ -154,22 +158,21 @@ func run(ctx context.Context, getenv func(string) string, ln net.Listener, opts 
 	if len(cfg.Mirror.Mirrors) > 0 {
 		steps = append(steps, component{name: "engine", start: func(ctx context.Context) error {
 			opts = withGit(opts, cfg.Mirror, opts.Clock)
-			opts.Drive = local.Factory
 			engine = mirror.New(cfg.Mirror, store, opts)
 			return engine.Start(ctx)
 		}, stop: func() { engine.Wait() }})
 	}
 	steps = append(steps,
 		component{name: "prune", start: func(ctx context.Context) error {
-			pruner = prune.NewService(prune.Config{Store: store, Log: opts.Logger}, local.Factory)
+			pruner = prune.NewService(prune.Config{Store: store, Log: opts.Logger}, drive)
 			return pruner.Start(ctx)
 		}, stop: func() { pruner.Wait() }},
 		component{name: "checks", start: func(ctx context.Context) error {
-			checks = check.New(store, cfg.Runners, clock, opts.Logger, local.Factory)
+			checks = check.New(store, cfg.Runners, clock, opts.Logger, drive)
 			return checks.Start(ctx)
 		}, stop: func() { checks.Wait() }},
 		component{name: "lands", start: func(ctx context.Context) error {
-			lands = land.New(cfg.Land, store, checks, clock, opts.Logger, local.Factory)
+			lands = land.New(cfg.Land, store, checks, clock, opts.Logger, drive)
 			return lands.Start(ctx)
 		}, stop: func() { lands.Wait() }},
 		component{name: "http", start: func(ctx context.Context) error {

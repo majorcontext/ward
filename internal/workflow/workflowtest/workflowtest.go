@@ -54,6 +54,7 @@ func Run(t *testing.T, impl Impl) {
 		"CancelReachesStep":     cancelReachesStep,
 		"StartErrorJoins":       startErrorJoins,
 		"SignalWaitsForPending": signalWaitsForPending,
+		"JoinWaitsForSteps":     joinWaitsForSteps,
 	}
 	for name, f := range cases {
 		t.Run(name, func(t *testing.T) { synctest.Test(t, func(t *testing.T) { f(t, impl) }) })
@@ -245,6 +246,30 @@ func stopOnCancel(t *testing.T, impl Impl) {
 	if err := h.Driver.Signal(context.Background(), "a"); !errors.Is(err, workflow.ErrStopped) {
 		t.Fatalf("Signal after the stop returned %v, want ErrStopped", err)
 	}
+}
+
+func joinWaitsForSteps(t *testing.T, impl Impl) {
+	entered, release := make(chan struct{}), make(chan struct{})
+	h := impl.New(func(context.Context, workflow.Key) (workflow.Next, error) {
+		close(entered)
+		<-release
+		return workflow.Next{}, nil
+	}, none)
+	cancel := start(t, h)
+	_ = h.Driver.Signal(context.Background(), "a")
+	go h.Settle()
+	<-entered
+	cancel()
+	joined := make(chan struct{})
+	go func() { h.Driver.Wait(); close(joined) }()
+	time.Sleep(time.Second)
+	select {
+	case <-joined:
+		t.Fatal("Wait returned while a step was running")
+	default:
+	}
+	close(release)
+	<-joined
 }
 
 type ends struct {

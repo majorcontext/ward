@@ -10,8 +10,10 @@ import (
 	"time"
 
 	"github.com/majorcontext/ward/internal/check"
+	"github.com/majorcontext/ward/internal/state/memory"
 	"github.com/majorcontext/ward/internal/state/sqlite"
 	"github.com/majorcontext/ward/internal/workflow/local"
+	"github.com/majorcontext/ward/internal/workflow/workflowtest"
 )
 
 // stepClock is a clock that a test moves.
@@ -84,6 +86,16 @@ func (f *readFailer) OpenRequests(ctx context.Context) ([]check.Request, error) 
 		return nil, errors.New("the store is busy")
 	}
 	return f.Store.OpenRequests(ctx)
+}
+
+type racer struct {
+	check.Store
+	once sync.Once
+}
+
+func (r *racer) Supersede(ctx context.Context, old string, seen time.Time, next check.Request, now time.Time) (bool, error) {
+	r.once.Do(func() { _, _, _ = r.Store.Lease(ctx, []string{"r"}, "k", "l2", now, now) })
+	return r.Store.Supersede(ctx, old, seen, next, now)
 }
 
 var unit = check.Check{Name: "unit", Run: []string{"x"}, TimeoutSeconds: 60}
@@ -174,6 +186,17 @@ func TestPullRequestIsNotReplacedWhileQueuedOrLeased(t *testing.T) {
 	}
 }
 
+func TestRejectedSupersedeIsRetried(t *testing.T) {
+	t.Parallel()
+	st, clk, ctx, _ := started(t, func(s check.Store) check.Store { return &racer{Store: s} })
+	clk.waitTimer(t, time.Minute)
+	old, _, _ := st.Lease(ctx, []string{"r"}, "k", "l1", clk.Now(), clk.Now().Add(time.Second))
+	clk.advance(late)
+	clk.waitTimer(t, time.Minute)
+	clk.advance(late)
+	replacedWithin(t, st, clk, old.ID)
+}
+
 func TestStartReplacesALateRequestOfAnEarlierProcess(t *testing.T) {
 	t.Parallel()
 	st, clk, ctx, stop := started(t, nil)
@@ -194,4 +217,16 @@ func TestLiveLeaseEndingSoonIsLookedAtNoSoonerThanASecond(t *testing.T) {
 	_, _, _ = st.Lease(ctx, []string{"r"}, "k", "l1", clk.Now(), clk.Now().Add(late+100*time.Millisecond))
 	clk.advance(late)
 	clk.waitTimer(t, time.Second)
+}
+
+func TestRepeatedEnsureSignalsAgainAfterALostSignal(t *testing.T) {
+	t.Parallel()
+	d := &workflowtest.LostSignal{}
+	m := check.New(memory.New(), []check.Runner{{Repo: "r", Env: "e"}}, nil, nil, d.Factory)
+	if err := m.EnsureAfter(t.Context(), 0, "r", "tree", "commit", "", "", unit); err == nil {
+		t.Fatal("ensure hid the lost signal")
+	}
+	if err := m.EnsureAfter(t.Context(), 0, "r", "tree", "commit", "", "", unit); err != nil || d.Calls != 2 {
+		t.Fatalf("repeat: err = %v after %d signals, want nil after 2", err, d.Calls)
+	}
 }

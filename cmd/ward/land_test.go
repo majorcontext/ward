@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -9,6 +10,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -17,6 +19,8 @@ import (
 	"github.com/majorcontext/ward/internal/identity/identitytest"
 	"github.com/majorcontext/ward/internal/keytest"
 	"github.com/majorcontext/ward/internal/token"
+	"github.com/majorcontext/ward/internal/workflow"
+	"github.com/majorcontext/ward/internal/workflow/local"
 )
 
 // branchFrom commits file on top of base and pushes it as ref.
@@ -623,4 +627,34 @@ func TestLandsRunWhileTheMirrorCannotReachMotteAtStart(t *testing.T) {
 	base := h.seedMain()
 	h.branchFrom(base, "feature/x", "c.txt", "c\n")
 	h.awaitLand(p, h.postLand(p, "main", "feature/x", nil).ID, "landed")
+}
+
+type lostLandSignal struct {
+	workflow.Handle
+	lost atomic.Bool
+}
+
+func (l *lostLandSignal) Signal(ctx context.Context, k workflow.Key) error {
+	if strings.HasPrefix(string(k), "land:") && !l.lost.Swap(true) {
+		return errors.New("the signal was lost")
+	}
+	return l.Handle.Signal(ctx, k)
+}
+
+func TestRepeatedLandIDSignalsAgainAfterALostSignal(t *testing.T) {
+	traceInMemory()
+	h := newLandHarness(t)
+	p := h.startWard(wardOpts{noMirror: true, drive: func(b workflow.Bound) workflow.Handle {
+		return &lostLandSignal{Handle: local.Factory(b)}
+	}})
+	base := h.seedMain()
+	h.branchFrom(base, "feature/x", "c.txt", "from the branch\n")
+	body := h.landBody("feature/x", map[string]any{"id": "land-retry-1"})
+	if code, out := p.do("POST", "/v1/lands", h.landToken(h.repo), body, nil); code != http.StatusInternalServerError {
+		t.Fatalf("post with a lost signal = %d %s, want 500", code, out)
+	}
+	if code, out := p.do("POST", "/v1/lands", h.landToken(h.repo), body, nil); code != http.StatusAccepted {
+		t.Fatalf("repeat of the post = %d %s, want 202", code, out)
+	}
+	h.awaitLand(p, "land-retry-1", "landed")
 }

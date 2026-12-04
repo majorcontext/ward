@@ -39,6 +39,7 @@ import (
 	"github.com/majorcontext/ward/internal/identity/identitytest"
 	"github.com/majorcontext/ward/internal/mirror"
 	"github.com/majorcontext/ward/internal/token"
+	"github.com/majorcontext/ward/internal/workflow"
 )
 
 const (
@@ -422,6 +423,7 @@ type wardOpts struct {
 	budget   string
 	ttl      string
 	clock    mirror.Clock
+	drive    workflow.Factory
 	// relative gives ward a data directory and a credential file under the working directory of the test, as relative paths.
 	relative bool
 	// proxied sends ward to motte through a proxy that holdMotte can hold.
@@ -554,7 +556,7 @@ func (h *harness) startWard(o wardOpts) *wardProc {
 	ended := make(chan struct{})
 	go func() {
 		defer close(ended)
-		done <- run(ctx, func(k string) string { return env[k] }, ln, mirror.Options{Clock: cmp.Or[mirror.Clock](o.clock, pollClock{}), Done: h.note, Logger: slog.New(slog.NewTextHandler(testLog{h.t, &h.logHook}, nil))}, adjust, o.observe)
+		done <- run(ctx, func(k string) string { return env[k] }, ln, mirror.Options{Drive: o.drive, Clock: cmp.Or[mirror.Clock](o.clock, pollClock{}), Done: h.note, Logger: slog.New(slog.NewTextHandler(testLog{h.t, &h.logHook}, nil))}, adjust, o.observe)
 	}()
 	p := &wardProc{h: h, URL: "http://" + h.addr, ended: ended}
 	var once sync.Once
