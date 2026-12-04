@@ -1,9 +1,8 @@
-package mirror
+package gitsyncer
 
 import (
 	"bytes"
 	"context"
-	"errors"
 	"fmt"
 	"github.com/majorcontext/ward/internal/gitremote"
 	"github.com/majorcontext/ward/internal/gitremote/gitbin"
@@ -11,10 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
-	"time"
 )
-
-const gitTimeout = 10 * time.Minute
 
 // gitRunner runs the git binary for the work that stays inside the mirror: fetch, clone, local refs and maintenance. The
 // gitremote.Remote seam does the work that talks to a remote.
@@ -109,58 +105,4 @@ func (g *gitRunner) gc(ctx context.Context, clone string, prune bool) error {
 	}
 	_, err := g.run(ctx, clone, gitCreds{KeepGC: true}, args...)
 	return err
-}
-
-func classifyRemote(err error) Class {
-	var ge *gitError
-	if !errors.As(err, &ge) {
-		return ClassLocal
-	}
-	s := strings.ToLower(ge.Stderr)
-	has := func(subs ...string) bool {
-		for _, sub := range subs {
-			if strings.Contains(s, sub) {
-				return true
-			}
-		}
-		return false
-	}
-	switch {
-	case ge.TimedOut:
-		return ClassRemoteUnreachable
-	case has("authentication failed", "could not read username", "could not read password", "returned error: 401", "returned error: 403"):
-		return ClassRemoteAuth
-	case has("could not resolve host", "failed to connect", "connection refused", "timed out", "unable to access", "couldn't connect", "connection reset", "empty reply", "ssl"):
-		return ClassRemoteUnreachable
-	case has("[remote rejected]", "remote rejected"):
-		return ClassRemoteRejected
-	}
-	return ClassLocal
-}
-
-// transportFailure reports whether a fetch from motte failed in the network or in motte, not in the clone.
-func transportFailure(err error) bool {
-	var ge *gitError
-	if !errors.As(err, &ge) {
-		return false
-	}
-	if ge.TimedOut {
-		return true
-	}
-	s := strings.ToLower(ge.Stderr)
-	for _, sub := range []string{"unable to access", "could not resolve host", "failed to connect", "connection", "returned error", "remote error",
-		"not our ref", "rpc failed", "early eof", "authentication failed", "could not read", "timed out", "unexpected disconnect", "the remote end hung up"} {
-		if strings.Contains(s, sub) {
-			return true
-		}
-	}
-	return false
-}
-
-var failureText = map[Class]string{
-	ClassMotte:             "the read or fetch from the source store failed",
-	ClassRemoteUnreachable: "the remote did not answer",
-	ClassRemoteAuth:        "the remote refused the credential",
-	ClassRemoteRejected:    "the remote refused the ref update",
-	ClassLocal:             "git or the local clone failed",
 }

@@ -92,7 +92,7 @@ func wantsOf(ws []Want, scope string) map[string]Want {
 func (e *Engine) defer_(ctx context.Context, w Want) time.Time {
 	at := e.clock.Now().Add(backoff(w.Attempts + 1))
 	if err := e.store.DeferWant(ctx, w.Scope, w.Kind, w.Version, w.Attempts+1, at); err != nil && ctx.Err() == nil {
-		e.log.Error("store a retry", "scope", w.Scope, "kind", w.Kind, "error", sanitize(err))
+		e.log.Error("store a retry", "scope", w.Scope, "kind", w.Kind, "error", Sanitize(err))
 	}
 	return at
 }
@@ -117,7 +117,7 @@ func (e *Engine) serviceStep(ctx context.Context) (workflow.Next, error) {
 			if ctx.Err() != nil {
 				return workflow.Next{}, nil
 			}
-			e.log.Warn("control step failed", "kind", kind, "attempt", w.Attempts+1, "error", sanitize(err))
+			e.log.Warn("control step failed", "kind", kind, "attempt", w.Attempts+1, "error", Sanitize(err))
 			at = earliest(at, e.defer_(ctx, w))
 		} else {
 			did = true
@@ -195,12 +195,6 @@ func (e *Engine) repoStep(ctx context.Context, repo string) (workflow.Next, erro
 		did = did || worked
 		at = earliest(at, wait)
 	}
-	if pw, ok := wantsOf(ws, e.firstMirror(repo))[WantPrune]; ok && !did && at.IsZero() {
-		e.wipeClone(repo)
-		if err := e.store.ClearWant(ctx, pw.Scope, WantPrune, pw.Version); err != nil {
-			return workflow.Next{}, err
-		}
-	}
 	return next(did, now, at), nil
 }
 
@@ -216,7 +210,7 @@ func (e *Engine) mirrorStep(ctx context.Context, en Entry, mine map[string]Want,
 		if ctx.Err() != nil {
 			return false, at, nil
 		}
-		e.log.Warn("seed cleanup failed", "mirror", en.Name, "error", sanitize(err))
+		e.log.Warn("seed cleanup failed", "mirror", en.Name, "error", Sanitize(err))
 		w := mine[WantCleanup]
 		w.Scope, w.Kind = en.Name, WantCleanup
 		return false, e.defer_(ctx, w), nil
@@ -268,7 +262,7 @@ func (e *Engine) mirrorStep(ctx context.Context, en Entry, mine map[string]Want,
 				if ctx.Err() != nil {
 					return worked, at, nil
 				}
-				e.log.Warn("reconcile failed", "mirror", en.Name, "error", sanitize(err))
+				e.log.Warn("reconcile failed", "mirror", en.Name, "error", Sanitize(err))
 				at = earliest(at, e.defer_(ctx, rw))
 			} else {
 				worked = true
@@ -295,12 +289,12 @@ func (e *Engine) seeded(ctx context.Context, en Entry, w Want, boot int64, at *t
 	case errors.Is(err, errSeedRefused):
 		e.log.Warn("seed refused", "mirror", en.Name, "error", err.Error())
 		if err := e.store.RequestWant(ctx, en.Name, WantSeedRefused, err.Error(), boot); err != nil && ctx.Err() == nil {
-			e.log.Error("store a refused seed", "mirror", en.Name, "error", sanitize(err))
+			e.log.Error("store a refused seed", "mirror", en.Name, "error", Sanitize(err))
 		}
 		e.m.seeds.WithLabelValues(en.Name, "refused").Inc()
 		e.notify("seed_refused", en.Name)
 	case ctx.Err() == nil:
-		e.log.Warn("seed failed", "mirror", en.Name, "attempt", w.Attempts+1, "error", sanitize(err))
+		e.log.Warn("seed failed", "mirror", en.Name, "attempt", w.Attempts+1, "error", Sanitize(err))
 		w.Scope, w.Kind = en.Name, WantSeed
 		*at = earliest(*at, e.defer_(ctx, w))
 	}

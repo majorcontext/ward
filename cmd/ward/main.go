@@ -16,6 +16,7 @@ import (
 	"github.com/majorcontext/ward/internal/check"
 	"github.com/majorcontext/ward/internal/config"
 	"github.com/majorcontext/ward/internal/dispatch/pull"
+	"github.com/majorcontext/ward/internal/gitremote/gitbin"
 	"github.com/majorcontext/ward/internal/identity"
 	"github.com/majorcontext/ward/internal/identity/oidc"
 	"github.com/majorcontext/ward/internal/identity/usertoken"
@@ -23,6 +24,7 @@ import (
 	"github.com/majorcontext/ward/internal/mirror"
 	"github.com/majorcontext/ward/internal/server"
 	statesqlite "github.com/majorcontext/ward/internal/state/sqlite"
+	"github.com/majorcontext/ward/internal/syncer/gitsyncer"
 	"github.com/majorcontext/ward/internal/telemetry"
 	"github.com/majorcontext/ward/internal/token"
 )
@@ -155,6 +157,7 @@ func run(ctx context.Context, getenv func(string) string, ln net.Listener, opts 
 	}
 	var engine *mirror.Engine
 	if len(cfg.Mirror.Mirrors) > 0 {
+		opts = withGit(opts, cfg.Mirror, opts.Clock)
 		engine = mirror.New(cfg.Mirror, store, opts)
 		deps.Engine, deps.Registry = engine, engine.Registry()
 	}
@@ -229,4 +232,19 @@ func pruneLoop(ctx context.Context, store *statesqlite.Store, now func() time.Ti
 		case <-tick.C:
 		}
 	}
+}
+
+func withGit(opts mirror.Options, cfg mirror.Config, clock mirror.Clock) mirror.Options {
+	var repos []string
+	for _, en := range cfg.Mirrors {
+		repos = append(repos, en.Repo)
+	}
+	runner := gitbin.Runner{Home: cfg.DataDir, Askpass: cfg.Askpass, Timeout: gitsyncer.DefaultTimeout}
+	if opts.Remote == nil {
+		opts.Remote = runner
+	}
+	if opts.Syncer == nil {
+		opts.Syncer = gitsyncer.New(gitsyncer.Config{DataDir: cfg.DataDir, Askpass: cfg.Askpass, DiskBudget: cfg.DiskBudget, IdleTTL: cfg.IdleTTL, Repos: repos, Clock: clock, Log: opts.Logger})
+	}
+	return opts
 }

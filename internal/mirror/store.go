@@ -87,7 +87,6 @@ const (
 	WantReset       = "reset"
 	WantBoot        = "boot"
 	WantCleanup     = "cleanup"
-	WantPrune       = "prune"
 	WantReconcile   = "reconcile"
 	WantSeed        = "seed"
 	WantSeedRefused = "seed_refused"

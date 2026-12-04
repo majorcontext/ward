@@ -6,7 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/majorcontext/ward/internal/gitremote"
-	"slices"
+	"github.com/majorcontext/ward/internal/syncer"
 	"sort"
 
 	"github.com/majorcontext/motte/api"
@@ -28,9 +28,7 @@ const (
 	// DefaultSeedMaxInflated bounds the whole size of the objects of one seed push, as motte bounds its inflated data.
 	DefaultSeedMaxInflated = 32 << 20
 
-	emptyTree     = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
-	fetchBatch    = 200
-	seedFetchSpec = "+%s:%s"
+	emptyTree = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
 )
 
 var errSeedRefused = errors.New("seed refused")
@@ -123,170 +121,54 @@ func (e *Engine) seed(ctx context.Context, en Entry) (err error) {
 	return nil
 }
 
-// copyRemote runs the copy. A git failure that is neither the network nor motte nor the
-// remote deletes the clone and runs the copy once more, as a batch does.
 func (e *Engine) copyRemote(ctx context.Context, en Entry, motteRefs []api.Ref) error {
-	err := e.copyOnce(ctx, en, motteRefs)
-	if err != nil && localGitFailure(err) {
-		e.wipeClone(en.Repo)
-		err = e.copyOnce(ctx, en, motteRefs)
-	}
-	return err
-}
-
-func localGitFailure(err error) bool {
-	var ge *gitError
-	return errors.As(err, &ge) && !transportFailure(err) && classifyRemote(err) == ClassLocal
-}
-
-func (e *Engine) copyOnce(ctx context.Context, en Entry, motteRefs []api.Ref) error {
-	clone, err := e.ensureClone(ctx, en.Repo)
+	creds, release, err := e.remoteCreds(ctx, en)
 	if err != nil {
 		return err
 	}
-	tips, err := e.fetchRemoteRefs(ctx, en, clone)
-	if err != nil {
-		return err
-	}
-	sort.Slice(tips, func(i, j int) bool {
-		if tips[i].Time != tips[j].Time {
-			return tips[i].Time < tips[j].Time
-		}
-		return tips[i].Git < tips[j].Git
-	})
-	var held, motteCommits []string
 	current := map[string]string{}
 	for _, r := range motteRefs {
 		current[r.Name] = r.Commit
-		motteCommits = append(motteCommits, r.Commit)
 	}
-	reader, err := e.git.openReader(ctx, clone)
+	remote := syncer.Endpoint{URL: en.Remote, Cred: creds}
+	plan, err := e.syncer.SeedPlan(ctx, syncer.SeedPlanRequest{Repo: en.Repo, Remote: remote, Patterns: en.Refs, TargetRefs: current,
+		Limits: syncer.SeedLimits{Objects: e.cfg.SeedMaxObjects, Packed: e.cfg.SeedMaxBytes, Inflated: e.cfg.SeedMaxInflated}})
+	release()
 	if err != nil {
 		return err
 	}
-	defer reader.close()
-	for i, have := range reader.commitsOf(motteCommits) {
-		if have != "" {
-			held = append(held, motteCommits[i])
-		}
-	}
-	tipNames := make([]string, len(tips))
-	for i, t := range tips {
-		tipNames[i] = t.Tip
-	}
-	peeled := reader.commitsOf(tipNames)
-	for i, t := range tips {
-		stored, _ := StoredRef(t.Git)
-		if current[stored] == t.Tip {
-			continue
-		}
-		if err := e.pushSeedRef(ctx, en, clone, reader, t, peeled[i], stored, current[stored], &held); err != nil {
+	for _, p := range plan {
+		if err := e.pushSeed(ctx, en, p); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-// fetchRemoteRefs fetches every ref of the remote that a pattern matches and returns their tips.
-func (e *Engine) fetchRemoteRefs(ctx context.Context, en Entry, clone string) ([]seedTip, error) {
-	creds, release, err := e.remoteCreds(ctx, en)
+func (e *Engine) pushSeed(ctx context.Context, en Entry, p syncer.SeedPush) error {
+	target, err := e.motte.mergeCreds(en.Repo, p.Stored)
 	if err != nil {
-		return nil, err
+		return err
 	}
-	onRemote, err := e.remote.List(ctx, en.Remote, creds)
-	release()
+	if err := e.store.SetSeedRef(ctx, en.Name, p.Stored, SeedRef{Commit: p.Lease, Next: p.Commit}); err != nil {
+		return err
+	}
+	origin, release, err := e.remoteCreds(ctx, en)
 	if err != nil {
-		return nil, err
+		return err
 	}
-	var specs []string
-	for git := range onRemote {
-		if stored, ok := StoredRef(git); ok && en.Matches(stored) {
-			specs = append(specs, fmt.Sprintf(seedFetchSpec, git, localRef(git)))
-		}
-	}
-	sort.Strings(specs)
-	for batch := range slices.Chunk(specs, fetchBatch) {
-		creds, release, err := e.remoteCreds(ctx, en)
-		if err != nil {
-			return nil, err
-		}
-		err = e.git.fetch(ctx, clone, en.Remote, creds, batch)
-		release()
-		if err != nil {
-			return nil, err
-		}
-	}
-	all, err := e.git.seedTips(ctx, clone)
+	defer release()
+	pctx, end := e.span(ctx, "ward.mirror.seed.push")
+	res, err := e.syncer.PushSource(pctx, syncer.PushSourceRequest{Repo: en.Repo, Target: syncer.Endpoint{URL: e.motte.gitURL(en.Repo), Cred: target}, Origin: syncer.Endpoint{URL: en.Remote, Cred: origin},
+		Specs: []gitremote.PushSpec{{Ref: p.Git, Commit: p.Commit, Lease: p.Lease, LeaseSet: true}}})
+	end()
 	if err != nil {
-		return nil, err
+		return err
 	}
-	var tips []seedTip
-	for _, t := range all {
-		if _, ok := onRemote[t.Git]; ok {
-			if stored, ok := StoredRef(t.Git); ok && en.Matches(stored) {
-				tips = append(tips, t)
-			}
-		}
+	if res[p.Git] != gitremote.OK || !hasResult(res, p.Git) {
+		return fmt.Errorf("motte refused the push of %s", p.Git)
 	}
-	return tips, nil
-}
-
-// pushSeedRef moves one ref of motte from lease to the tip in chunks. held lists the commits that motte holds.
-func (e *Engine) pushSeedRef(ctx context.Context, en Entry, clone string, sizer *objReader, t seedTip, commit, stored, lease string, held *[]string) error {
-	var chain []string
-	if commit != "" {
-		var err error
-		if chain, err = e.git.firstParents(ctx, clone, commit, *held); err != nil {
-			return err
-		}
-	}
-	var probeErr error
-	fits := func(from, to int) bool {
-		not := slices.Clone(*held)
-		if from >= 0 {
-			not = append(not, chain[from])
-		}
-		ok, err := e.git.fitsPush(ctx, sizer, clone, chain[to], not, e.cfg.SeedMaxObjects, e.cfg.SeedMaxBytes, e.cfg.SeedMaxInflated)
-		if err != nil {
-			probeErr = err
-			return true
-		}
-		return ok
-	}
-	var steps []string
-	for _, i := range planChunks(len(chain), fits) {
-		steps = append(steps, chain[i])
-	}
-	if probeErr != nil {
-		return probeErr
-	}
-	if len(steps) == 0 || steps[len(steps)-1] != t.Tip {
-		steps = append(steps, t.Tip)
-	}
-	for _, step := range steps {
-		creds, err := e.motte.mergeCreds(en.Repo, stored)
-		if err != nil {
-			return err
-		}
-		if err := e.store.SetSeedRef(ctx, en.Name, stored, SeedRef{Commit: lease, Next: step}); err != nil {
-			return err
-		}
-		pctx, end := e.span(ctx, "ward.mirror.seed.push")
-		res, err := e.remote.Push(pctx, clone, e.motte.gitURL(en.Repo), creds, []gitremote.PushSpec{{Ref: t.Git, Commit: step, Lease: lease, LeaseSet: true}})
-		end()
-		if err != nil {
-			return err
-		}
-		if res[t.Git] != gitremote.OK || !hasResult(res, t.Git) {
-			return fmt.Errorf("motte refused the push of %s", t.Git)
-		}
-		if err := e.store.SetSeedRef(ctx, en.Name, stored, SeedRef{Commit: step}); err != nil {
-			return err
-		}
-		lease = step
-		*held = append(*held, step)
-	}
-	return nil
+	return e.store.SetSeedRef(ctx, en.Name, p.Stored, SeedRef{Commit: p.Commit})
 }
 
 // cleanSeed deletes from motte the refs that an earlier seed wrote and that are not mirrorable, once. It deletes a ref
@@ -347,17 +229,13 @@ func (e *Engine) deleteSeeded(ctx context.Context, en Entry, stale []string, exp
 	if len(specs) == 0 {
 		return nil
 	}
-	clone, err := e.ensureClone(ctx, en.Repo)
-	if err != nil {
-		return err
-	}
 	for from := 0; from < len(specs); from += grant.MaxRefs {
 		to := min(from+grant.MaxRefs, len(specs))
 		creds, err := e.motte.mergeCreds(en.Repo, named[from:to]...)
 		if err != nil {
 			return err
 		}
-		res, err := e.remote.Push(ctx, clone, e.motte.gitURL(en.Repo), creds, specs[from:to])
+		res, err := e.syncer.PushSource(ctx, syncer.PushSourceRequest{Repo: en.Repo, Target: syncer.Endpoint{URL: e.motte.gitURL(en.Repo), Cred: creds}, Specs: specs[from:to]})
 		if err != nil {
 			return err
 		}

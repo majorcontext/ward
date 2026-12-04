@@ -6,7 +6,7 @@ import (
 	"errors"
 	"github.com/majorcontext/ward/internal/gitcred"
 	"github.com/majorcontext/ward/internal/gitremote"
-	"github.com/majorcontext/ward/internal/gitremote/gitbin"
+	"github.com/majorcontext/ward/internal/syncer"
 	"log/slog"
 	"time"
 
@@ -19,10 +19,6 @@ import (
 
 const (
 	hookPath = "/v1/hooks/motte"
-	// DefaultDiskBudget is the default size of the clone cache.
-	DefaultDiskBudget = 20 << 30
-	// DefaultIdleTTL is the default idle time of a clone.
-	DefaultIdleTTL = 168 * time.Hour
 )
 
 // Config is the configuration of the engine.
@@ -49,8 +45,10 @@ type Config struct {
 type Options struct {
 	Clock  Clock
 	Logger *slog.Logger
-	// Remote talks to the git remotes of the mirrors. Nil means the git binary.
+	// Remote lists the refs of the git remotes of the mirrors.
 	Remote gitremote.Remote
+	// Syncer does the work that needs git and a disk.
+	Syncer syncer.Syncer
 	// Done is called after a unit of work ends: kind is batch, reconcile, catchup, reset, init, cleanup, seed or seed_refused, and mirror is empty
 	// for work that belongs to no mirror. It must not block.
 	Done func(kind, mirror string)
@@ -61,7 +59,7 @@ type Engine struct {
 	cfg     Config
 	store   Store
 	motte   motteSigner
-	git     *gitRunner
+	syncer  syncer.Syncer
 	remote  gitremote.Remote
 	clock   Clock
 	log     *slog.Logger
@@ -80,9 +78,6 @@ func New(cfg Config, store Store, opts Options) *Engine {
 	if opts.Logger == nil {
 		opts.Logger = slog.New(slog.DiscardHandler)
 	}
-	if cfg.DiskBudget == 0 {
-		cfg.DiskBudget = DefaultDiskBudget
-	}
 	if cfg.SeedMaxObjects == 0 {
 		cfg.SeedMaxObjects = DefaultSeedMaxObjects
 	}
@@ -92,19 +87,13 @@ func New(cfg Config, store Store, opts Options) *Engine {
 	if cfg.SeedMaxBytes == 0 {
 		cfg.SeedMaxBytes = DefaultSeedMaxBytes
 	}
-	if cfg.IdleTTL == 0 {
-		cfg.IdleTTL = DefaultIdleTTL
-	}
-	git := gitbin.Runner{Home: cfg.DataDir, Askpass: cfg.Askpass, Timeout: gitTimeout}
-	var rem gitremote.Remote = git
-	if opts.Remote != nil {
-		rem = opts.Remote
+	if opts.Remote == nil || opts.Syncer == nil {
+		panic("mirror: Options.Remote and Options.Syncer are required")
 	}
 	e := &Engine{
-		remote: rem,
-		cfg:    cfg, store: store, clock: opts.Clock, log: opts.Logger, done: opts.Done,
+		remote: opts.Remote, syncer: opts.Syncer,
+		cfg: cfg, store: store, clock: opts.Clock, log: opts.Logger, done: opts.Done,
 		motte:   motteSigner{cfg: cfg.Motte, clock: opts.Clock},
-		git:     &gitRunner{git},
 		m:       newMetrics(store, opts.Clock),
 		entries: map[string]Entry{},
 		creds:   map[string]gitcred.Credential{},

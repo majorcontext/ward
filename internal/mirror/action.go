@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"github.com/majorcontext/ward/internal/gitremote"
+	"github.com/majorcontext/ward/internal/syncer"
 
 	"go.opentelemetry.io/otel"
 
@@ -15,7 +16,6 @@ type target struct {
 	ref    Ref
 	git    string
 	commit string
-	failed bool
 }
 
 func (e *Engine) span(ctx context.Context, name string) (context.Context, func()) {
@@ -23,16 +23,24 @@ func (e *Engine) span(ctx context.Context, name string) (context.Context, func()
 	return ctx, func() { s.End() }
 }
 
-// batch acts on the due refs of one mirror with one clone. A failure that is neither network nor remote deletes the clone and acts once more.
 func (e *Engine) batch(ctx context.Context, en Entry, due []Ref) {
-	for try := 0; try < 2; try++ {
-		if !e.attempt(ctx, en, due, try == 1) {
-			break
-		}
-		e.wipeClone(en.Repo)
-	}
-	e.afterBatch(ctx, en.Repo)
+	e.attempt(ctx, en, due)
+	e.afterBatch(ctx)
 	e.notify("batch", en.Name)
+}
+
+func (e *Engine) afterBatch(ctx context.Context) {
+	state, err := e.syncer.Trim(ctx)
+	if err != nil {
+		return
+	}
+	e.m.cloneBytes.Set(float64(state.Bytes))
+	if state.OverBudget {
+		e.m.overBudget.Set(1)
+		e.log.Warn("clone cache is over its disk budget", "bytes", state.Bytes)
+	} else {
+		e.m.overBudget.Set(0)
+	}
 }
 
 func (e *Engine) fail(ctx context.Context, en Entry, r Ref, class Class) {
@@ -42,7 +50,7 @@ func (e *Engine) fail(ctx context.Context, en Entry, r Ref, class Class) {
 	now := e.clock.Now()
 	err := e.store.RecordFailure(ctx, en.Name, r.Name, r.Version, class, failureText[class], now.Add(backoff(r.Attempts+1)), now)
 	if err != nil {
-		e.log.Error("record failure", "mirror", en.Name, "ref", r.Name, "error", sanitize(err))
+		e.log.Error("record failure", "mirror", en.Name, "ref", r.Name, "error", Sanitize(err))
 	}
 	e.m.pushes.WithLabelValues(en.Name, string(class)).Inc()
 	e.log.Warn("ref action failed", "mirror", en.Name, "ref", r.Name, "class", class, "attempts", r.Attempts+1)
@@ -53,7 +61,7 @@ func (e *Engine) succeed(ctx context.Context, en Entry, t *target) {
 		return
 	}
 	if err := e.store.RecordPush(ctx, en.Name, t.ref.Name, t.ref.Version, t.commit, e.clock.Now()); err != nil {
-		e.log.Error("record push", "mirror", en.Name, "ref", t.ref.Name, "error", sanitize(err))
+		e.log.Error("record push", "mirror", en.Name, "ref", t.ref.Name, "error", Sanitize(err))
 		return
 	}
 	result := "pushed"
@@ -88,129 +96,70 @@ func (e *Engine) readTargets(ctx context.Context, en Entry, due []Ref) []*target
 	return out
 }
 
-// fetchTargets makes the clone hold every commit that the targets name and points the local refs at them.
-// It returns true when the clone must be deleted and the batch repeated.
-func (e *Engine) fetchTargets(ctx context.Context, en Entry, clone string, targets []*target, final bool) (retry bool) {
-	var need, wanted []string
-	local := map[string]string{}
+func (e *Engine) failAll(ctx context.Context, en Entry, targets []*target, class Class) {
 	for _, t := range targets {
-		if t.commit == "" {
-			continue
-		}
-		local[t.git] = t.commit
-		wanted = append(wanted, t.commit)
+		e.fail(ctx, en, t.ref, class)
 	}
-	if len(wanted) > 0 {
-		r, err := e.git.openReader(ctx, clone)
-		var have []string
-		if err == nil {
-			have = r.commitsOf(wanted)
-			r.close()
-		}
-		for i, sha := range wanted {
-			if have == nil || have[i] == "" {
-				need = append(need, sha)
-			}
-		}
-	}
-	if len(need) > 0 {
-		creds, err := e.motte.gitCreds(en.Repo)
-		if err == nil {
-			fctx, end := e.span(ctx, "ward.mirror.fetch")
-			err = e.git.fetch(fctx, clone, e.motte.gitURL(en.Repo), creds, need)
-			end()
-		}
-		if err != nil {
-			return e.failAll(ctx, en, targets, func(t *target) bool { return t.commit != "" }, ClassMotte, transportFailure(err), final)
-		}
-	}
-	if len(local) > 0 {
-		if err := e.git.setLocalRefs(ctx, clone, local); err != nil {
-			return e.failAll(ctx, en, targets, func(*target) bool { return true }, ClassLocal, false, final)
-		}
-	}
-	return false
-}
-
-// failAll fails the targets that pick selects with class. A failure that is not a transport failure and is not final asks for a retry.
-func (e *Engine) failAll(ctx context.Context, en Entry, targets []*target, pick func(*target) bool, class Class, transport, final bool) bool {
-	if !transport && class == ClassMotte {
-		class = ClassLocal
-	}
-	if class == ClassLocal && !final {
-		return true
-	}
-	for _, t := range targets {
-		if !t.failed && pick(t) {
-			t.failed = true
-			e.fail(ctx, en, t.ref, class)
-		}
-	}
-	return false
 }
 
 func specsOf(targets []*target) []gitremote.PushSpec {
 	var specs []gitremote.PushSpec
 	for _, t := range targets {
-		if !t.failed {
-			specs = append(specs, gitremote.PushSpec{Ref: t.git, Commit: t.commit, Lease: t.ref.Pushed, LeaseSet: t.ref.PushedSet})
-		}
+		specs = append(specs, gitremote.PushSpec{Ref: t.git, Commit: t.commit, Lease: t.ref.Pushed, LeaseSet: t.ref.PushedSet})
 	}
 	return specs
 }
 
-// attempt does one pass over the due refs. It returns true when the clone must be deleted and the pass repeated.
-func (e *Engine) attempt(ctx context.Context, en Entry, due []Ref, final bool) (retry bool) {
-	targets := e.readTargets(ctx, en, due)
-	if len(targets) == 0 {
-		return false
+// attempt does one pass over the due refs.
+func (e *Engine) attempt(ctx context.Context, en Entry, due []Ref) {
+	if targets := e.readTargets(ctx, en, due); len(targets) > 0 {
+		e.run(ctx, en, targets, false)
 	}
-	clone, err := e.ensureClone(ctx, en.Repo)
-	if err != nil {
-		return e.failAll(ctx, en, targets, func(*target) bool { return true }, ClassLocal, false, final)
-	}
-	if e.fetchTargets(ctx, en, clone, targets, final) {
-		return true
-	}
-	creds, release, err := e.remoteCreds(ctx, en)
-	if err != nil {
-		return e.failAll(ctx, en, targets, func(*target) bool { return true }, credClass(err), true, final)
-	}
-	pctx, end := e.span(ctx, "ward.mirror.push")
-	results, err := e.remote.Push(pctx, clone, en.Remote, creds, specsOf(targets))
-	end()
-	release()
-	if err != nil {
-		return e.failAll(ctx, en, targets, func(*target) bool { return true }, classifyRemote(err), true, final)
-	}
-	stale := e.settle(ctx, en, targets, results)
-	if len(stale) > 0 {
-		e.reconcileStale(ctx, en, clone, stale)
-	}
-	e.cleanup(ctx, en, clone, targets)
-	return false
 }
 
-// settle records the result of each target and returns the targets that the lease refused.
-func (e *Engine) settle(ctx context.Context, en Entry, targets []*target, results map[string]gitremote.Outcome) []*target {
+// run pushes the targets. A target whose commit could not be fetched fails by the class of the failure, and the others go.
+func (e *Engine) run(ctx context.Context, en Entry, targets []*target, final bool) {
+	results, class := e.push(ctx, en, specsOf(targets))
+	if class != "" {
+		e.failAll(ctx, en, targets, class)
+		return
+	}
+	if stale := e.settle(ctx, en, targets, results, final); len(stale) > 0 {
+		e.reconcileStale(ctx, en, stale)
+	}
+}
+
+func (e *Engine) push(ctx context.Context, en Entry, specs []gitremote.PushSpec) (map[string]syncer.Result, Class) {
+	creds, release, err := e.remoteCreds(ctx, en)
+	if err != nil {
+		return nil, credClass(err)
+	}
+	defer release()
+	pctx, end := e.span(ctx, "ward.mirror.push")
+	defer end()
+	source := syncer.Source{URL: e.motte.gitURL(en.Repo), Cred: func(context.Context) (gitCreds, error) { return e.motte.gitCreds(en.Repo) }}
+	res, err := e.syncer.Push(pctx, syncer.PushRequest{Repo: en.Repo, Source: source, Remote: syncer.Endpoint{URL: en.Remote, Cred: creds}, Specs: specs})
+	if err != nil {
+		return nil, ErrorClass(err)
+	}
+	return res, ""
+}
+
+func (e *Engine) settle(ctx context.Context, en Entry, targets []*target, results map[string]syncer.Result, final bool) []*target {
 	var stale []*target
 	for _, t := range targets {
-		if t.failed {
-			continue
-		}
-		res, ok := results[t.git]
+		r, ok := results[t.git]
 		switch {
-		case ok && res == gitremote.OK:
-			t.failed = false
+		case ok && r.Err != nil:
+			e.fail(ctx, en, t.ref, ErrorClass(r.Err))
+		case ok && r.Outcome == gitremote.OK:
 			e.succeed(ctx, en, t)
-		case ok && res == gitremote.Stale:
+		case ok && r.Outcome == gitremote.Stale && !final:
 			e.m.pushes.WithLabelValues(en.Name, "stale").Inc()
 			stale = append(stale, t)
-		case ok:
-			t.failed = true
+		case ok || final:
 			e.fail(ctx, en, t.ref, ClassRemoteRejected)
 		default:
-			t.failed = true
 			e.fail(ctx, en, t.ref, ClassLocal)
 		}
 	}
@@ -218,67 +167,30 @@ func (e *Engine) settle(ctx context.Context, en Entry, targets []*target, result
 }
 
 // reconcileStale reads the remote value of each refused ref, records it as pushed, and pushes again at once.
-func (e *Engine) reconcileStale(ctx context.Context, en Entry, clone string, stale []*target) {
+func (e *Engine) reconcileStale(ctx context.Context, en Entry, stale []*target) {
 	creds, release, err := e.remoteCreds(ctx, en)
 	if err != nil {
-		e.failStale(ctx, en, stale, credClass(err))
+		e.failAll(ctx, en, stale, credClass(err))
 		return
 	}
-	defer release()
 	tips, err := e.remote.List(ctx, en.Remote, creds)
+	release()
 	if err != nil {
-		e.failStale(ctx, en, stale, classifyRemote(err))
+		e.failAll(ctx, en, stale, classifyRemote(err))
 		return
 	}
 	for _, t := range stale {
 		t.ref.Pushed, t.ref.PushedSet = tips[t.git], true
 		if err := e.store.SetPushed(ctx, en.Name, t.ref.Name, t.ref.Pushed); err != nil {
-			e.log.Error("record remote value", "mirror", en.Name, "ref", t.ref.Name, "error", sanitize(err))
+			e.log.Error("record remote value", "mirror", en.Name, "ref", t.ref.Name, "error", Sanitize(err))
 		}
 	}
-	results, err := e.remote.Push(ctx, clone, en.Remote, creds, specsOf(stale))
-	for _, t := range stale {
-		switch {
-		case err != nil:
-			t.failed = true
-			e.fail(ctx, en, t.ref, classifyRemote(err))
-		case results[t.git] == gitremote.OK && hasResult(results, t.git):
-			e.succeed(ctx, en, t)
-		default:
-			t.failed = true
-			e.fail(ctx, en, t.ref, ClassRemoteRejected)
-		}
-	}
-}
-
-func (e *Engine) failStale(ctx context.Context, en Entry, stale []*target, class Class) {
-	for _, t := range stale {
-		t.failed = true
-		e.fail(ctx, en, t.ref, class)
-	}
+	e.run(ctx, en, stale, true)
 }
 
 func hasResult(results map[string]gitremote.Outcome, ref string) bool {
 	_, ok := results[ref]
 	return ok
-}
-
-// cleanup drops the local refs of deleted refs and collects garbage: a prune after a delete, else gc --auto.
-func (e *Engine) cleanup(ctx context.Context, en Entry, clone string, targets []*target) {
-	gone := map[string]string{}
-	for _, t := range targets {
-		if t.commit == "" && !t.failed {
-			gone[t.git] = ""
-		}
-	}
-	if len(gone) > 0 {
-		if err := e.git.setLocalRefs(ctx, clone, gone); err != nil {
-			e.log.Warn("drop local refs", "mirror", en.Name, "error", sanitize(err))
-		}
-	}
-	if err := e.git.gc(ctx, clone, len(gone) > 0); err != nil && ctx.Err() == nil {
-		e.log.Warn("git gc failed", "mirror", en.Name, "error", sanitize(err))
-	}
 }
 
 // dropExcluded clears the work of refs that no current pattern matches and returns the rest. An excluded ref is never touched on the remote.
@@ -290,7 +202,7 @@ func (e *Engine) dropExcluded(ctx context.Context, en Entry, due []Ref) []Ref {
 			continue
 		}
 		if err := e.store.RecordPush(ctx, en.Name, r.Name, r.Version, r.Pushed, e.clock.Now()); err != nil {
-			e.log.Error("clear excluded ref", "mirror", en.Name, "error", sanitize(err))
+			e.log.Error("clear excluded ref", "mirror", en.Name, "error", Sanitize(err))
 		}
 	}
 	return keep

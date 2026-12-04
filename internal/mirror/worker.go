@@ -7,8 +7,8 @@ import (
 
 var urlRE = regexp.MustCompile(`[a-zA-Z][a-zA-Z0-9+.-]*://\S+`)
 
-// sanitize returns the text of err without a URL, which could hold user information or a token.
-func sanitize(err error) string {
+// Sanitize returns the text of err without a URL, which could hold user information or a token.
+func Sanitize(err error) string {
 	if err == nil {
 		return ""
 	}
