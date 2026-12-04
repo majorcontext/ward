@@ -197,7 +197,8 @@ func (s *Store) RecordPage(ctx context.Context, hits []mirror.Hit, cursor string
 				}
 			}
 		}
-		_, err := tx.ExecContext(ctx, `UPDATE service SET events_cursor = ?`, cursor)
+		_, err := tx.ExecContext(ctx, `INSERT INTO service (id, subscription_id, events_cursor) VALUES (1, '', ?)
+			ON CONFLICT (id) DO UPDATE SET events_cursor = excluded.events_cursor`, cursor)
 		return err
 	})
 }

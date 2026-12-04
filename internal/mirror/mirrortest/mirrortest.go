@@ -275,4 +275,13 @@ func Run(t *testing.T, newStore func(t *testing.T) mirror.Store) {
 			t.Fatalf("seed = %q, wants = %+v", state, ws)
 		}
 	})
+	t.Run("a catch-up page stores its cursor before any subscription", func(t *testing.T) {
+		s := newStore(t)
+		if err := s.RecordPage(ctx, nil, "c9", at); err != nil {
+			t.Fatal(err)
+		}
+		if svc, err := s.Service(ctx); err != nil || svc.EventsCursor != "c9" {
+			t.Fatalf("service = %+v, %v", svc, err)
+		}
+	})
 }
