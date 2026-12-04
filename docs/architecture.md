@@ -520,6 +520,20 @@ A step writes only the records of its own key. It submits work to another key th
 
 The ingress operations are `Triggers` and `OpenRequest`. A write that does not meet these properties is not an ingress, and a step does not make it.
 
+Each record has one owner, the key whose step writes it. A land belongs to `land:<repo>:<ref>`. A check request, its results and its leases belong to `check:<repo>`. A ref record and a Want of a mirror belong to `mirror:<repo>`, and the service record belongs to the service key. A few store operations are called from outside the step of the owner, or touch the records of many keys. In the one state store of ward, each of them works as follows:
+
+- `OpenRequests`, `UnfinishedKeys` and the `Pending` lists read many keys and write nothing. `Pending` finds the keys that have work at the start of a driver. During a run, a step may read a stale list, and the write that follows compares what the step read in its own transaction: `Manager.run` reads `OpenRequests`, and `Supersede` compares the state and `AcceptedAt` of the request.
+- `MaxResultID` gives the mark of a land. The land step reads it in its own run and stores it on the land in the same `SaveLands`, so that an older mark does not count a failure that came before the land started checking.
+- The result route calls `AddResult`. It stores the result under the key of its request, closes the request, and, for a pass, closes the other open requests of the same result key (repository, tree, check hash, environment and base tree). It writes no lease.
+- `Lease` writes the lease and `AcceptedAt` of the oldest free request of the repositories of a runner, and `RenewLease` writes only the end of a lease. The pull route sends no signal, so the owner finds the lease at its next run.
+- `Prune` belongs to the key `prune:state`. It deletes a land that ended, a request that closed and a lease that belongs to no open request, each before a given time. The mirror steps delete their own records as owners (`ClearWant` and the seed cleanup). `Manager.Post` reads the request and checks the lease before it calls `AddResult`, and `AddResult` does not require that the request still exists. A prune between the two calls leaves a result with no request, and the route answers success.
+
+A store that gives each key its own owner is Planned. It needs three things that the state store does not give, and a change that moves it into the contract states them:
+
+- One owner for the order of `Result.ID` and for the mark that `MaxResultID` reads, or a mark for each repository.
+- An `AddResult` that checks that the request exists in the transaction of the insert.
+- A `Pending` that lists every key that has work when an owner takes over, and a `Prune` that runs in the serialization of the owner of each record and checks the state and the age again.
+
 Properties that every driver keeps:
 
 - At most one run of a key at a time. Runs of different keys may overlap. A driver that shares keys across instances must end a run that lost its right to run before another instance starts one, and the store writes of that run must not apply after that.
