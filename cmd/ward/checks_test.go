@@ -414,36 +414,36 @@ func TestLandReadEndsAtOnceForAnOldStateAtAChangeOrWhenTheWaitEnds(t *testing.T)
 		return out
 	}
 
+	armed := clk.polls.Load()
 	ended := read("7")
-	for range 3 {
-		<-clk.ticks
+	clk.waitPolls(t, armed+2)
+	if len(ended) != 0 {
+		t.Fatalf("a wait ended before its time: %+v", <-ended)
 	}
+	clk.advance(7 * time.Second)
 	select {
 	case got := <-ended:
-		t.Fatalf("a wait ended before its time: %+v", got)
-	default:
-	}
-	for got := (landState{}); got.ID == ""; {
-		select {
-		case got = <-ended:
-			if got.State != "checking" {
-				t.Fatalf("a wait that ended with no change answered %+v", got)
-			}
-		case <-clk.ticks:
-			clk.advance(7 * time.Second)
+		if got.State != "checking" {
+			t.Fatalf("a wait that ended with no change answered %+v", got)
 		}
+	case <-time.After(20 * time.Second): //lint:allow wallclock a wait on a goroutine that no bubble holds
+		t.Fatal("a wait did not end when its time passed")
 	}
 
 	if _, got := p.landGet(h.landToken(h.repo), l.ID, "?wait=30&state=queued"); got.State != "checking" {
 		t.Fatalf("a wait that named an old state answered %+v", got)
 	}
+	armed = clk.polls.Load()
 	changed := read("31&state=checking")
-	for range 3 {
-		<-clk.ticks
-	}
+	clk.waitPolls(t, armed+1)
 	p.answer(req, "pass", "ok")
-	if got := <-changed; got.State != "landing" && got.State != "landed" {
-		t.Fatalf("a wait answered %+v after the state changed", got)
+	select {
+	case got := <-changed:
+		if got.State != "landing" && got.State != "landed" {
+			t.Fatalf("a wait answered %+v after the state changed", got)
+		}
+	case <-time.After(20 * time.Second): //lint:allow wallclock a wait on a goroutine that no bubble holds
+		t.Fatal("a wait did not see the state change")
 	}
 }
 

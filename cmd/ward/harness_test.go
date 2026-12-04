@@ -724,6 +724,7 @@ type fakeClock struct {
 	timers []fakeTimer
 	onAdd  func()
 	ticks  chan struct{}
+	polls  atomic.Int64
 }
 
 type fakeTimer struct {
@@ -749,6 +750,9 @@ func (c *fakeClock) After(d time.Duration) <-chan time.Time {
 	}
 	c.mu.Lock()
 	poll := d <= check.PollEvery
+	if poll {
+		c.polls.Add(1)
+	}
 	c.timers = append(c.timers, fakeTimer{at: c.now.Add(d), ch: ch, d: d, poll: poll})
 	c.mu.Unlock()
 	c.onAdd()
@@ -761,10 +765,25 @@ func (c *fakeClock) After(d time.Duration) <-chan time.Time {
 func (c *fakeClock) fire(ch chan time.Time) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	n := len(c.timers)
 	c.timers = slices.DeleteFunc(c.timers, func(t fakeTimer) bool { return t.ch == ch })
+	if len(c.timers) == n {
+		return
+	}
 	select {
 	case ch <- c.now:
 	default:
+	}
+}
+
+func (c *fakeClock) waitPolls(t *testing.T, n int64) {
+	t.Helper()
+	for c.polls.Load() < n {
+		select {
+		case <-c.ticks:
+		case <-time.After(20 * time.Second): //lint:allow wallclock a wait on a goroutine that no bubble holds
+			t.Fatal("the long poll did not arm its timer")
+		}
 	}
 }
 
@@ -888,7 +907,7 @@ func (c *fakeClock) hasTimer(d time.Duration) bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	for _, t := range c.timers {
-		if t.at.Equal(c.now.Add(d)) {
+		if t.at.Equal(c.now.Add(d)) && !t.poll {
 			return true
 		}
 	}
