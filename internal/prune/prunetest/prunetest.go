@@ -1,0 +1,72 @@
+package prunetest
+
+import (
+	"testing"
+	"time"
+
+	"github.com/majorcontext/ward/internal/check"
+	"github.com/majorcontext/ward/internal/land"
+	"github.com/majorcontext/ward/internal/prune"
+)
+
+type Store interface {
+	prune.Store
+	check.Store
+	land.Store
+}
+
+// Run checks that Prune drops what ended before the cutoff and keeps what is open or ended later: dropping an open request
+// loses work. newStore gets the clock that stamps the end of a land and the close of a request.
+func Run(t *testing.T, newStore func(t *testing.T, now func() time.Time) Store) {
+	t.Helper()
+	ctx := t.Context()
+	now := time.Unix(1000, 0)
+	s := newStore(t, func() time.Time { return now })
+	for _, id := range []string{"old", "open", "late", "zero"} {
+		if _, _, err := s.OpenRequest(ctx, check.Request{ID: id, Repo: "r", Tree: id, Hash: "h", Env: "e", Open: true}); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.InsertLand(ctx, land.Land{ID: id, Repo: "r", Ref: "main", State: land.Queued}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	end := func(id string, at time.Time) {
+		now = at
+		if _, err := s.AddResult(ctx, check.Result{RequestID: id, Repo: "r", Tree: id, Hash: "h", Env: "e", Status: check.StatusFail}); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.SaveLands(ctx, land.Land{ID: id, Repo: "r", Ref: "main", State: land.Failed}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	end("old", time.Unix(10, 0))
+	end("late", time.Unix(2000, 0))
+	if _, _, err := s.Lease(ctx, []string{"r"}, "k", "lease", time.Unix(5, 0), time.Unix(6, 0)); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := s.OpenRequest(ctx, check.Request{ID: "sup", Repo: "r", Tree: "sup", Hash: "h", Env: "e", Open: true}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Supersede(ctx, "sup", check.Request{ID: "next", Repo: "r", Tree: "sup", Hash: "h", Env: "e", Open: true}, time.Unix(100, 0)); err != nil {
+		t.Fatal(err)
+	}
+	now = time.Time{}
+	end("zero", now)
+	if _, err := s.Prune(ctx, now.Add(time.Microsecond)); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok, _ := s.Request(ctx, "zero"); !ok {
+		t.Error("a request closed at the zero time was pruned before its own time")
+	}
+	if _, err := s.Prune(ctx, time.Unix(1500, 0)); err != nil {
+		t.Fatal(err)
+	}
+	for id, want := range map[string]bool{"old": false, "open": true, "late": true, "sup": false, "next": true, "zero": false} {
+		if _, ok, err := s.Request(ctx, id); err != nil || ok != want {
+			t.Errorf("request %s present = %v (%v), want %v", id, ok, err, want)
+		}
+		if _, ok, err := s.Land(ctx, id); id != "sup" && id != "next" && (err != nil || ok != want) {
+			t.Errorf("land %s present = %v (%v), want %v", id, ok, err, want)
+		}
+	}
+}

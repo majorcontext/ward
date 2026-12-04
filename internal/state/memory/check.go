@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/majorcontext/ward/internal/check"
+	"github.com/majorcontext/ward/internal/land"
 )
 
 func (s *Store) keyHasPass(r check.Request) bool {
@@ -24,6 +25,11 @@ func (s *Store) keyHasFailAfter(r check.Request, id int64) bool {
 		}
 	}
 	return false
+}
+
+func (s *Store) close(r *check.Request, at time.Time) {
+	r.Open = false
+	s.closedAt[r.ID] = at
 }
 
 func (s *Store) findRequest(id string) *check.Request {
@@ -92,7 +98,7 @@ func (s *Store) Supersede(_ context.Context, old string, next check.Request, now
 	if !until.IsZero() {
 		return false, &check.LeasedError{Until: until}
 	}
-	cur.Open = false
+	s.close(cur, now)
 	s.insertRequest(next)
 	return true, nil
 }
@@ -107,12 +113,12 @@ func (s *Store) AddResult(_ context.Context, r check.Result) (bool, error) {
 	r.ID = int64(len(s.results) + 1)
 	s.results = append(s.results, r)
 	if cur := s.findRequest(r.RequestID); cur != nil {
-		cur.Open = false
+		s.close(cur, s.now())
 	}
 	if r.Status == check.StatusPass {
 		for _, cur := range s.requests {
-			if cur.Repo == r.Repo && cur.Tree == r.Tree && cur.Hash == r.Hash && cur.Env == r.Env && cur.KeyBase == r.KeyBase {
-				cur.Open = false
+			if cur.Repo == r.Repo && cur.Tree == r.Tree && cur.Hash == r.Hash && cur.Env == r.Env && cur.KeyBase == r.KeyBase && cur.Open {
+				s.close(cur, s.now())
 			}
 		}
 	}
@@ -186,4 +192,41 @@ func (s *Store) Leased(_ context.Context, requestID, kid string) (bool, error) {
 		}
 	}
 	return false, nil
+}
+
+func micro(t time.Time) int64 {
+	if t.IsZero() {
+		return 0
+	}
+	return t.UnixMicro()
+}
+
+func (s *Store) Prune(_ context.Context, before time.Time) (int64, error) {
+	defer s.lock()()
+	var n int64
+	s.requests = slices.DeleteFunc(s.requests, func(r *check.Request) bool {
+		gone := !r.Open && micro(s.closedAt[r.ID]) < micro(before)
+		if gone {
+			delete(s.closedAt, r.ID)
+			n++
+		}
+		return gone
+	})
+	s.leases = slices.DeleteFunc(s.leases, func(l lease) bool {
+		r := s.findRequest(l.request)
+		gone := micro(l.until) < micro(before) && (r == nil || !r.Open)
+		if gone {
+			n++
+		}
+		return gone
+	})
+	s.lands = slices.DeleteFunc(s.lands, func(l *land.Land) bool {
+		gone := l.State.Ended() && micro(s.endedAt[l.ID]) < micro(before)
+		if gone {
+			delete(s.endedAt, l.ID)
+			n++
+		}
+		return gone
+	})
+	return n, nil
 }

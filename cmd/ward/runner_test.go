@@ -204,7 +204,13 @@ func (w *signalWriter) String() string {
 // newTickClock returns a fake clock and a function that waits until a timer of d is set on it.
 func newTickClock(t *testing.T) (*fakeClock, func(time.Duration)) {
 	ticks := make(chan struct{}, 64)
-	clk := newFakeClock(func() { ticks <- struct{}{} })
+	clk := newFakeClock(func() {
+		select {
+		case ticks <- struct{}{}:
+		default:
+		}
+	})
+	clk.ticks = ticks
 	return clk, func(d time.Duration) {
 		t.Helper()
 		for !clk.hasTimer(d) {

@@ -120,9 +120,8 @@ type Service struct {
 
 	driver *local.Driver
 
-	mu      sync.Mutex
-	ctx     context.Context
-	changed chan struct{}
+	mu  sync.Mutex
+	ctx context.Context
 	// queued holds the time that each land of this process was accepted, for the span of its run.
 	queued sync.Map
 }
@@ -149,7 +148,7 @@ func New(cfg Config, store Store, checks *check.Manager, clock check.Clock, log 
 	if log == nil {
 		log = slog.New(slog.DiscardHandler)
 	}
-	s := &Service{cfg: cfg, store: store, checks: checks, clock: clock, log: log, changed: make(chan struct{})}
+	s := &Service{cfg: cfg, store: store, checks: checks, clock: clock, log: log}
 	s.driver = local.New(local.Config{Step: s.run, Pending: s.pending, Clock: clock})
 	if checks != nil {
 		checks.OnResult(s.onResult)
@@ -283,9 +282,9 @@ func (s *Service) Repeat(ctx context.Context, req Request) (Land, bool, error) {
 }
 
 // Get returns a land. The baseline state is known, or the state of the land now when known is empty. With a positive wait,
-// Get returns when the state differs from the baseline, or when the wait ends.
+// Get returns when the state differs from the baseline, or when the wait ends. It reads the store again every
+// check.PollEvery on the injected clock, so the answer does not depend on which process made the change.
 func (s *Service) Get(ctx context.Context, id string, wait time.Duration, known State) (Land, bool, error) {
-	changed := s.signal()
 	first, ok, err := s.store.Land(ctx, id)
 	if err != nil || !ok {
 		return first, ok, err
@@ -296,13 +295,14 @@ func (s *Service) Get(ctx context.Context, id string, wait time.Duration, known 
 	if wait <= 0 || first.State != known || first.State.Ended() {
 		return first, true, nil
 	}
-	timeout := s.clock.After(min(wait, MaxWait))
+	end := s.clock.Now().Add(min(wait, MaxWait))
 	for {
-		select {
-		case <-changed:
-			changed = s.signal()
-		case <-timeout:
+		remaining := end.Sub(s.clock.Now())
+		if remaining <= 0 {
 			return s.reread(ctx, id)
+		}
+		select {
+		case <-s.clock.After(min(check.PollEvery, remaining)):
 		case <-s.done():
 			return s.reread(ctx, id)
 		case <-ctx.Done():
@@ -329,19 +329,6 @@ func (s *Service) startCtx() context.Context {
 
 func (s *Service) reread(ctx context.Context, id string) (Land, bool, error) {
 	return s.store.Land(ctx, id)
-}
-
-func (s *Service) signal() <-chan struct{} {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.changed
-}
-
-func (s *Service) notify() {
-	s.mu.Lock()
-	close(s.changed)
-	s.changed = make(chan struct{})
-	s.mu.Unlock()
 }
 
 func queueKey(k Key) workflow.Key { return workflow.Key("land:" + k.Repo + ":" + k.Ref) }

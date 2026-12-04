@@ -97,3 +97,22 @@ func TestLeaseRefusesAnUnknownRunnerAndAWeakSandbox(t *testing.T) {
 		t.Errorf("weak runner on the repository that allows it: %+v %v %v", l, ok, err)
 	}
 }
+
+func TestLeaseSeesARequestThatAnotherProcessOpened(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		q, store := newQueue(t)
+		got := make(chan bool, 1)
+		go func() {
+			_, ok, _ := q.Lease(t.Context(), "strong", runnerproto.IsolationGVisor, 30*time.Second)
+			got <- ok
+		}()
+		time.Sleep(10 * time.Second)
+		open(t, store, "r")
+		time.Sleep(check.PollEvery)
+		synctest.Wait()
+		if len(got) != 1 || !<-got {
+			t.Fatal("the poll did not read the store again within its bound")
+		}
+	})
+}

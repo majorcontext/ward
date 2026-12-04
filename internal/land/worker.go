@@ -199,25 +199,17 @@ func queued(ls []*Land) []change {
 	return cs
 }
 
-// saveAll writes the records of one decision in one store transaction. It wakes the readers of the lands when a state changed.
+// saveAll writes the records of one decision in one store transaction.
 func (s *Service) saveAll(ctx context.Context, cs ...change) error {
 	ls := make([]Land, len(cs))
-	changed := false
 	for i, c := range cs {
-		changed = changed || c.l.State != c.st
 		c.l.State = c.st
 		if c.st == Queued {
 			c.l.Trial = nil
 		}
 		ls[i] = *c.l
 	}
-	if err := s.store.SaveLands(ctx, ls...); err != nil {
-		return err
-	}
-	if changed {
-		s.notify()
-	}
-	return nil
+	return s.store.SaveLands(ctx, ls...)
 }
 
 func (s *Service) save(ctx context.Context, l *Land, st State) error {

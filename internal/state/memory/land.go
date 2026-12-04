@@ -45,6 +45,9 @@ func (s *Store) SaveLands(_ context.Context, ls ...land.Land) error {
 	for _, l := range ls {
 		for _, have := range s.lands {
 			if have.ID == l.ID {
+				if l.State.Ended() && !have.State.Ended() {
+					s.endedAt[l.ID] = s.now()
+				}
 				*have = clone(l)
 			}
 		}

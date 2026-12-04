@@ -45,11 +45,20 @@ type Store struct {
 	leases   []lease
 
 	lands []*land.Land
+
+	now      func() time.Time
+	closedAt map[string]time.Time
+	endedAt  map[string]time.Time
 }
 
+type Option func(*Store)
+
+// WithClock sets the clock that stamps the end of a land and the close of a check request. The default is the wall clock.
+func WithClock(now func() time.Time) Option { return func(s *Store) { s.now = now } }
+
 // New returns an empty store.
-func New() *Store {
-	return &Store{
+func New(opts ...Option) *Store {
+	s := &Store{
 		service:     mirror.Service{LastSeq: map[int]int64{}},
 		mirrors:     map[string]bool{},
 		mirrorEpoch: map[string]int64{},
@@ -59,7 +68,14 @@ func New() *Store {
 		refs:        map[refKey]*mirror.Ref{},
 		wants:       map[[2]string]mirror.Want{},
 		wantVersion: map[string]int64{},
+		now:         time.Now,
+		closedAt:    map[string]time.Time{},
+		endedAt:     map[string]time.Time{},
 	}
+	for _, o := range opts {
+		o(s)
+	}
+	return s
 }
 
 func (s *Store) Close() error { return nil }

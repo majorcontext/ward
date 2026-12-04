@@ -8,7 +8,6 @@ import (
 	"encoding/hex"
 	"errors"
 	"slices"
-	"sync"
 	"time"
 
 	"github.com/majorcontext/ward/internal/check"
@@ -18,8 +17,6 @@ import (
 const (
 	// LeaseTTL is how long a lease lasts without a renewal.
 	LeaseTTL = 60 * time.Second
-	// recheck is how often a waiting poll looks for a lease that ended.
-	recheck = 5 * time.Second
 )
 
 var (
@@ -36,9 +33,6 @@ type Queue struct {
 	store   check.Store
 	clock   check.Clock
 	runners map[string]check.Runner
-
-	mu   sync.Mutex
-	wake chan struct{}
 }
 
 // New returns a queue for the pull runners in runners. A nil clock means the wall clock.
@@ -46,25 +40,11 @@ func New(store check.Store, runners []check.Runner, clock check.Clock) *Queue {
 	if clock == nil {
 		clock = check.RealClock()
 	}
-	q := &Queue{store: store, clock: clock, runners: map[string]check.Runner{}, wake: make(chan struct{})}
+	q := &Queue{store: store, clock: clock, runners: map[string]check.Runner{}}
 	for _, r := range runners {
 		q.runners[r.Repo] = r
 	}
 	return q
-}
-
-// Wake tells the waiting polls that a request is open. The store holds the request already.
-func (q *Queue) Wake() {
-	q.mu.Lock()
-	close(q.wake)
-	q.wake = make(chan struct{})
-	q.mu.Unlock()
-}
-
-func (q *Queue) woken() <-chan struct{} {
-	q.mu.Lock()
-	defer q.mu.Unlock()
-	return q.wake
 }
 
 // repos returns the repositories that kid may serve with a sandbox of level iso.
@@ -91,15 +71,14 @@ func (q *Queue) repos(kid string, iso runnerproto.Isolation) ([]string, error) {
 	return out, nil
 }
 
-// Lease waits up to wait for a request of a repository that kid serves, and leases it. It returns false when none came.
+// Lease waits up to wait for a request of a repository that kid serves, and leases it. It reads the store again every check.PollEvery on the injected clock, so the answer does not depend on which process opened the request. It returns false when none came.
 func (q *Queue) Lease(ctx context.Context, kid string, iso runnerproto.Isolation, wait time.Duration) (runnerproto.Lease, bool, error) {
 	repos, err := q.repos(kid, iso)
 	if err != nil {
 		return runnerproto.Lease{}, false, err
 	}
-	deadline := q.clock.After(wait)
+	end := q.clock.Now().Add(wait)
 	for {
-		wake := q.woken()
 		id, err := newID()
 		if err != nil {
 			return runnerproto.Lease{}, false, err
@@ -113,11 +92,12 @@ func (q *Queue) Lease(ctx context.Context, kid string, iso runnerproto.Isolation
 			return runnerproto.Lease{LeaseID: id, TTLSeconds: int(LeaseTTL / time.Second), Request: runnerproto.Request{
 				RequestID: req.ID, Repo: req.Repo, Tree: req.Tree, Commit: req.Commit, Check: req.Check, CheckHash: req.Hash, Env: req.Env, Base: req.Base, BaseTree: req.BaseTree}}, true, nil
 		}
-		select {
-		case <-wake:
-		case <-q.clock.After(recheck):
-		case <-deadline:
+		remaining := end.Sub(q.clock.Now())
+		if remaining <= 0 {
 			return runnerproto.Lease{}, false, nil
+		}
+		select {
+		case <-q.clock.After(min(check.PollEvery, remaining)):
 		case <-ctx.Done():
 			return runnerproto.Lease{}, false, ctx.Err()
 		}

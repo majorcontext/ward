@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/hmac"
 	"crypto/sha256"
@@ -19,6 +20,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -384,6 +386,18 @@ func (h *harness) tokenAs(kid string, scope token.Scope, repo string) string {
 	return tok
 }
 
+// pollClock is the wall clock with a short bound for a long poll, so a test does not wait up to a bound to see a change.
+type pollClock struct{}
+
+func (pollClock) Now() time.Time { return time.Now() }
+
+func (pollClock) After(d time.Duration) <-chan time.Time {
+	if d <= check.PollEvery {
+		d = 50 * time.Millisecond
+	}
+	return time.After(d) //lint:allow wallclock the clock of a test that has no fake clock
+}
+
 type wardOpts struct {
 	// required is the WARD_REQUIRED_CHECKS text with %s for the repository, or empty.
 	required string
@@ -517,7 +531,7 @@ func (h *harness) startWard(o wardOpts) *wardProc {
 	first := !h.started
 	h.started = true
 	go func() {
-		done <- run(ctx, func(k string) string { return env[k] }, ln, mirror.Options{Clock: o.clock, Done: h.note, Logger: slog.New(slog.NewTextHandler(testLog{h.t, &h.logHook}, nil))}, adjust)
+		done <- run(ctx, func(k string) string { return env[k] }, ln, mirror.Options{Clock: cmp.Or[mirror.Clock](o.clock, pollClock{}), Done: h.note, Logger: slog.New(slog.NewTextHandler(testLog{h.t, &h.logHook}, nil))}, adjust)
 	}()
 	p := &wardProc{h: h, URL: "http://" + h.addr}
 	var once sync.Once
@@ -709,12 +723,14 @@ type fakeClock struct {
 	now    time.Time
 	timers []fakeTimer
 	onAdd  func()
+	ticks  chan struct{}
 }
 
 type fakeTimer struct {
-	at time.Time
-	ch chan time.Time
-	d  time.Duration
+	at   time.Time
+	ch   chan time.Time
+	d    time.Duration
+	poll bool
 }
 
 func newFakeClock(onAdd func()) *fakeClock { return &fakeClock{now: time.Now(), onAdd: onAdd} }
@@ -732,10 +748,24 @@ func (c *fakeClock) After(d time.Duration) <-chan time.Time {
 		return ch
 	}
 	c.mu.Lock()
-	c.timers = append(c.timers, fakeTimer{at: c.now.Add(d), ch: ch, d: d})
+	poll := d <= check.PollEvery
+	c.timers = append(c.timers, fakeTimer{at: c.now.Add(d), ch: ch, d: d, poll: poll})
 	c.mu.Unlock()
 	c.onAdd()
+	if poll {
+		time.AfterFunc(25*time.Millisecond, func() { c.fire(ch) }) //lint:allow wallclock the bound of a long poll also ticks in real time, so a poll needs no advance of the fake clock
+	}
 	return ch
+}
+
+func (c *fakeClock) fire(ch chan time.Time) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.timers = slices.DeleteFunc(c.timers, func(t fakeTimer) bool { return t.ch == ch })
+	select {
+	case ch <- c.now:
+	default:
+	}
 }
 
 func (c *fakeClock) pending() int {
@@ -759,7 +789,10 @@ func (c *fakeClock) advance(d time.Duration) {
 		if c.now.Before(t.at) {
 			rest = append(rest, t)
 		} else {
-			t.ch <- c.now
+			select {
+			case t.ch <- c.now:
+			default:
+			}
 		}
 	}
 	c.timers = rest

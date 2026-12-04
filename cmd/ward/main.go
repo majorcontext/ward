@@ -136,7 +136,7 @@ func run(ctx context.Context, getenv func(string) string, ln net.Listener, opts 
 		clock = opts.Clock
 	}
 	queue := pull.New(store, cfg.Runners, clock)
-	checks := check.New(store, cfg.Runners, queue.Wake, clock, opts.Logger)
+	checks := check.New(store, cfg.Runners, clock, opts.Logger)
 	lands := land.New(cfg.Land, store, checks, clock, opts.Logger)
 	if err := checks.Start(ctx); err != nil {
 		return err

@@ -85,64 +85,68 @@ func (f *readFailer) OpenRequests(ctx context.Context) ([]check.Request, error) 
 	return f.Store.OpenRequests(ctx)
 }
 
-func TestLateRequestIsSentAgainAfterAStoreReadFails(t *testing.T) {
-	t.Parallel()
+var unit = check.Check{Name: "unit", Run: []string{"x"}, TimeoutSeconds: 60}
+
+// started returns a store, a clock and a started manager over the store that wrap makes of it. It opens one request.
+func started(t *testing.T, wrap func(check.Store) check.Store) (*sqlite.Store, *stepClock, context.Context, func()) {
+	t.Helper()
 	st, err := sqlite.Open(t.Context(), filepath.Join(t.TempDir(), "state.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer func() { _ = st.Close() }()
-	store := &readFailer{Store: st}
+	t.Cleanup(func() { _ = st.Close() })
+	var store check.Store = st
+	if wrap != nil {
+		store = wrap(st)
+	}
 	clk := &stepClock{now: time.Unix(1_000_000, 0), added: make(chan struct{}, 64)}
-	runners := []check.Runner{{Repo: "r", Kids: []string{"k"}, Env: "e"}}
-	m := check.New(store, runners, nil, clk, nil)
+	m := check.New(store, []check.Runner{{Repo: "r", Kids: []string{"k"}, Env: "e"}}, clk, nil)
 	ctx, cancel := context.WithCancel(t.Context())
 	if err := m.Start(ctx); err != nil {
 		t.Fatal(err)
 	}
-	defer func() { cancel(); m.Wait() }()
-	if err := m.Ensure(ctx, "r", "tree", "commit", "", "", check.Check{Name: "unit", Run: []string{"x"}, TimeoutSeconds: 60}); err != nil {
+	stop := func() { cancel(); m.Wait() }
+	t.Cleanup(stop)
+	if err := m.Ensure(ctx, "r", "tree", "commit", "", "", unit); err != nil {
 		t.Fatal(err)
 	}
-	late := 60*time.Second + 10*time.Minute
-	clk.waitTimer(t, time.Minute)
-	first, ok, err := st.Lease(ctx, []string{"r"}, "k", "l1", clk.Now(), clk.Now().Add(time.Second))
-	if err != nil || !ok {
-		t.Fatalf("lease = %v %v", ok, err)
-	}
-	clk.advance(time.Minute)
-	clk.waitTimer(t, late-time.Minute)
-	store.fail.Store(1)
-	clk.advance(late - time.Minute)
-	clk.waitTimer(t, time.Second)
-	clk.advance(time.Second)
+	return st, clk, ctx, stop
+}
+
+func replacedWithin(t *testing.T, st *sqlite.Store, clk *stepClock, old string) {
+	t.Helper()
 	for {
-		reqs, _ := st.OpenRequests(ctx)
-		if len(reqs) == 1 && reqs[0].ID != first.ID {
+		if reqs, _ := st.OpenRequests(t.Context()); len(reqs) == 1 && reqs[0].ID != old {
 			return
 		}
 		select {
 		case <-clk.added:
 		case <-time.After(20 * time.Second): //lint:allow wallclock a wait on a goroutine that no bubble holds
-			t.Fatal("the late request was not replaced after the read failed")
+			t.Fatal("the late request was not replaced")
 		}
 	}
 }
 
+const late = 60*time.Second + 10*time.Minute
+
+func TestLateRequestIsSentAgainAfterAStoreReadFails(t *testing.T) {
+	t.Parallel()
+	var failer *readFailer
+	st, clk, ctx, _ := started(t, func(s check.Store) check.Store { failer = &readFailer{Store: s}; return failer })
+	clk.waitTimer(t, time.Minute)
+	first, _, _ := st.Lease(ctx, []string{"r"}, "k", "l1", clk.Now(), clk.Now().Add(time.Second))
+	clk.advance(time.Minute)
+	clk.waitTimer(t, late-time.Minute)
+	failer.fail.Store(1)
+	clk.advance(late - time.Minute)
+	clk.waitTimer(t, time.Second)
+	clk.advance(time.Second)
+	replacedWithin(t, st, clk, first.ID)
+}
+
 func TestPullRequestIsNotReplacedWhileQueuedOrLeased(t *testing.T) {
 	t.Parallel()
-	st, err := sqlite.Open(t.Context(), filepath.Join(t.TempDir(), "state.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = st.Close() }()
-	clk := &stepClock{now: time.Unix(1_000_000, 0), added: make(chan struct{}, 64)}
-	runners := []check.Runner{{Repo: "r", Kids: []string{"k"}, Env: "e"}}
-	m := check.New(st, runners, nil, clk, nil)
-	ctx, cancel := context.WithCancel(t.Context())
-	_ = m.Start(ctx)
-	defer func() { cancel(); m.Wait() }()
-	_ = m.Ensure(ctx, "r", "tree", "commit", "", "", check.Check{Name: "unit", Run: []string{"x"}, TimeoutSeconds: 60})
+	st, clk, ctx, _ := started(t, nil)
 	open := func() string {
 		reqs, _ := st.OpenRequests(ctx)
 		if len(reqs) != 1 {
@@ -150,7 +154,7 @@ func TestPullRequestIsNotReplacedWhileQueuedOrLeased(t *testing.T) {
 		}
 		return reqs[0].ID
 	}
-	first, limit := open(), 60*time.Second+10*time.Minute
+	first, limit := open(), late
 	clk.waitTimer(t, time.Minute)
 	clk.advance(limit)
 	clk.waitTimer(t, time.Minute)
@@ -172,33 +176,22 @@ func TestPullRequestIsNotReplacedWhileQueuedOrLeased(t *testing.T) {
 
 func TestStartReplacesALateRequestOfAnEarlierProcess(t *testing.T) {
 	t.Parallel()
-	st, err := sqlite.Open(t.Context(), filepath.Join(t.TempDir(), "state.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = st.Close() }()
-	clk := &stepClock{now: time.Unix(1_000_000, 0), added: make(chan struct{}, 64)}
-	runners := []check.Runner{{Repo: "r", Kids: []string{"k"}, Env: "e"}}
-	first := check.New(st, runners, nil, clk, nil)
-	ctx, cancel := context.WithCancel(t.Context())
-	_ = first.Start(ctx)
-	_ = first.Ensure(ctx, "r", "tree", "commit", "", "", check.Check{Name: "unit", Run: []string{"x"}, TimeoutSeconds: 60})
+	st, clk, ctx, stop := started(t, nil)
 	old, _, _ := st.Lease(ctx, []string{"r"}, "k", "l1", clk.Now(), clk.Now().Add(time.Second))
-	cancel()
-	first.Wait()
+	stop()
 	clk.advance(time.Hour)
-	second := check.New(st, runners, nil, clk, nil)
-	ctx2, cancel2 := context.WithCancel(t.Context())
-	defer func() { cancel2(); second.Wait() }()
+	second := check.New(st, []check.Runner{{Repo: "r", Kids: []string{"k"}, Env: "e"}}, clk, nil)
+	ctx2, cancel := context.WithCancel(t.Context())
+	t.Cleanup(func() { cancel(); second.Wait() })
 	_ = second.Start(ctx2)
-	for {
-		if reqs, _ := st.OpenRequests(ctx2); len(reqs) == 1 && reqs[0].ID != old.ID {
-			return
-		}
-		select {
-		case <-clk.added:
-		case <-time.After(20 * time.Second): //lint:allow wallclock a wait on a goroutine that no bubble holds
-			t.Fatal("a late request of an earlier process was not replaced after the start")
-		}
-	}
+	replacedWithin(t, st, clk, old.ID)
+}
+
+func TestLiveLeaseEndingSoonIsLookedAtNoSoonerThanASecond(t *testing.T) {
+	t.Parallel()
+	st, clk, ctx, _ := started(t, nil)
+	clk.waitTimer(t, time.Minute)
+	_, _, _ = st.Lease(ctx, []string{"r"}, "k", "l1", clk.Now(), clk.Now().Add(late+100*time.Millisecond))
+	clk.advance(late)
+	clk.waitTimer(t, time.Second)
 }

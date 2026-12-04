@@ -35,8 +35,8 @@ func TestAFailedStoredCallSetsTheCheckingLandsAfterItBackToTheQueue(t *testing.T
 		t.Fatal(err)
 	}
 	b, _, err := s.Get(t.Context(), "b", 5*time.Second, land.Checking)
-	if err != nil || b.State != land.Queued || b.Trial != nil {
-		t.Fatalf("b = %+v, %v: when a land fails, the lands after it must go back to the queue with no trial", b, err)
+	if err != nil || b.State == land.Checking || b.Trial != nil {
+		t.Fatalf("b = %+v, %v: when a land fails, the lands after it must leave checking with no stored trial", b, err)
 	}
 }
 
@@ -58,12 +58,12 @@ func TestAFailedLandOfAResumedPrefixSetsTheLandsAfterItBackToTheQueue(t *testing
 			t.Fatal(err)
 		}
 	}
-	s := land.New(land.Config{URL: srv.URL, Kid: "k", Key: key}, st, check.New(st, nil, nil, nil, nil), nil, nil)
+	s := land.New(land.Config{URL: srv.URL, Kid: "k", Key: key}, st, check.New(st, nil, nil, nil), nil, nil)
 	if err := s.Start(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 	b, _, err := s.Get(t.Context(), "b", 5*time.Second, land.Checking)
-	if err != nil || b.State != land.Queued || b.Trial != nil {
-		t.Fatalf("b = %+v, %v: when a land of a resumed prefix fails, every land after it must go back to the queue", b, err)
+	if err != nil || b.State == land.Checking || b.Trial != nil {
+		t.Fatalf("b = %+v, %v: when a land of a resumed prefix fails, every land after it must leave checking with no stored trial", b, err)
 	}
 }

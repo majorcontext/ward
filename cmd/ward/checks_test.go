@@ -401,7 +401,7 @@ func TestLandCommandWaitsForChecksAndReportsAFailedCheck(t *testing.T) {
 
 func TestLandReadEndsAtOnceForAnOldStateAtAChangeOrWhenTheWaitEnds(t *testing.T) {
 	h, run := newLandHarness(t), newRunner(t)
-	clk, waitTimer := newTickClock(t)
+	clk, _ := newTickClock(t)
 	p := h.startWard(wardOpts{noMirror: true, runner: run, clock: clk})
 	base := h.seedChecked(unitChecks)
 	h.branchFrom(base, "feature/x", "c.txt", "c\n")
@@ -415,17 +415,32 @@ func TestLandReadEndsAtOnceForAnOldStateAtAChangeOrWhenTheWaitEnds(t *testing.T)
 	}
 
 	ended := read("7")
-	waitTimer(7 * time.Second)
-	clk.advance(7 * time.Second)
-	if got := <-ended; got.State != "checking" {
-		t.Fatalf("a wait that ended with no change answered %+v", got)
+	for range 3 {
+		<-clk.ticks
+	}
+	select {
+	case got := <-ended:
+		t.Fatalf("a wait ended before its time: %+v", got)
+	default:
+	}
+	for got := (landState{}); got.ID == ""; {
+		select {
+		case got = <-ended:
+			if got.State != "checking" {
+				t.Fatalf("a wait that ended with no change answered %+v", got)
+			}
+		case <-clk.ticks:
+			clk.advance(7 * time.Second)
+		}
 	}
 
 	if _, got := p.landGet(h.landToken(h.repo), l.ID, "?wait=30&state=queued"); got.State != "checking" {
 		t.Fatalf("a wait that named an old state answered %+v", got)
 	}
 	changed := read("31&state=checking")
-	waitTimer(31 * time.Second)
+	for range 3 {
+		<-clk.ticks
+	}
 	p.answer(req, "pass", "ok")
 	if got := <-changed; got.State != "landing" && got.State != "landed" {
 		t.Fatalf("a wait answered %+v after the state changed", got)

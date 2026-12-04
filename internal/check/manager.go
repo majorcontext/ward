@@ -56,9 +56,7 @@ type Posted = runnerproto.Result
 type Manager struct {
 	store   Store
 	runners map[string]Runner
-	wake    func()
 	clock   Clock
-	log     *slog.Logger
 
 	driver *local.Driver
 
@@ -67,15 +65,15 @@ type Manager struct {
 	ctx      context.Context
 }
 
-// New returns a manager. wake tells the polling runners that a request is open; it may be nil. A nil clock means the wall clock.
-func New(store Store, runners []Runner, wake func(), clock Clock, log *slog.Logger) *Manager {
+// New returns a manager. A nil clock means the wall clock.
+func New(store Store, runners []Runner, clock Clock, log *slog.Logger) *Manager {
 	if clock == nil {
 		clock = RealClock()
 	}
 	if log == nil {
 		log = slog.New(slog.DiscardHandler)
 	}
-	m := &Manager{store: store, runners: map[string]Runner{}, wake: wake, clock: clock, log: log}
+	m := &Manager{store: store, runners: map[string]Runner{}, clock: clock}
 	for _, r := range runners {
 		m.runners[r.Repo] = r
 	}
@@ -177,9 +175,6 @@ func (m *Manager) ensure(ctx context.Context, repo, tree, commit, base, baseTree
 	}
 	if created {
 		m.kick(repo)
-		if m.wake != nil {
-			m.wake()
-		}
 	}
 	return nil
 }
@@ -268,35 +263,35 @@ func (m *Manager) run(ctx context.Context, key workflow.Key) (workflow.Next, err
 			arm(due)
 			continue
 		}
-		_, replaced, err := m.resend(ctx, req)
+		replaced, err := m.resend(ctx, req)
 		var leased *LeasedError
 		switch {
 		case errors.As(err, &leased):
-			arm(leased.Until)
-			if !leased.Until.After(m.clock.Now()) {
-				arm(m.clock.Now().Add(time.Second))
-			}
+			arm(later(leased.Until, m.clock.Now().Add(time.Second)))
 		case err != nil:
 			return workflow.Next{}, err
 		case replaced:
-			if m.wake != nil {
-				m.wake()
-			}
 			arm(m.clock.Now().Add(guard))
 		}
 	}
 	return workflow.Next{At: at}, nil
 }
 
-func (m *Manager) resend(ctx context.Context, old Request) (Request, bool, error) {
+func later(a, b time.Time) time.Time {
+	if a.After(b) {
+		return a
+	}
+	return b
+}
+
+func (m *Manager) resend(ctx context.Context, old Request) (bool, error) {
 	id, err := newID()
 	if err != nil {
-		return Request{}, false, err
+		return false, err
 	}
 	next := old
 	next.ID, next.AcceptedAt, next.Open = id, time.Time{}, true
-	ok, err := m.store.Supersede(ctx, old.ID, next, m.clock.Now())
-	return next, ok, err
+	return m.store.Supersede(ctx, old.ID, next, m.clock.Now())
 }
 
 func newID() (string, error) {
