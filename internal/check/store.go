@@ -2,6 +2,7 @@ package check
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/majorcontext/ward/runnerproto"
@@ -48,6 +49,14 @@ type Result struct {
 	LogURL    string
 }
 
+type Key struct{ Repo, Tree, Hash, Env, KeyBase string }
+
+func (r Request) Key() Key { return Key{r.Repo, r.Tree, r.Hash, r.Env, r.KeyBase} }
+
+func (r Result) Key() Key { return Key{r.Repo, r.Tree, r.Hash, r.Env, r.KeyBase} }
+
+var ErrKeyMismatch = errors.New("check: the key differs from the key of the request")
+
 // LeasedError means that a runner holds a live lease on the request, so the request is not replaced. Until is the end of
 // the lease.
 type LeasedError struct{ Until time.Time }
@@ -60,11 +69,13 @@ type Store interface {
 	OpenRequest(ctx context.Context, r Request) (Request, bool, error)
 	Request(ctx context.Context, id string) (Request, bool, error)
 	OpenRequests(ctx context.Context) ([]Request, error)
-	// Supersede closes the request old and stores next, an open request for the same key. It does nothing and returns false
+	// Supersede closes the request old and stores next, an open request for the same key. It changes nothing and returns
+	// ErrKeyMismatch when old exists and next has another key. It does nothing and returns false
 	// when old is no longer open, the key has a pass, or old has an AcceptedAt other than seen. It does nothing and returns
 	// a *LeasedError when a runner holds a lease on old that is live at now.
 	Supersede(ctx context.Context, old string, seen time.Time, next Request, now time.Time) (bool, error)
-	// AddResult stores a result and closes its request. A pass also closes every other open request for the key.
+	// AddResult stores a result and closes its request. It stores nothing and returns ErrKeyMismatch when the request exists
+	// and the result has another key. A pass also closes every other open request for the key.
 	// It returns false and changes nothing when the request already has a result.
 	AddResult(ctx context.Context, r Result) (bool, error)
 	// Results returns the results of one key, oldest first.

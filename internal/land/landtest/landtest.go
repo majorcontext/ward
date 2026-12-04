@@ -139,6 +139,23 @@ func Run(t *testing.T, newStore func(t *testing.T) land.Store) {
 			t.Fatal("a land changed although the batch was refused")
 		}
 	})
+	t.Run("save lands refuses a land that changes its queue key and changes none", func(t *testing.T) {
+		s := newStore(t)
+		_ = s.InsertLand(ctx, mk("a", "r", "dev"))
+		_ = s.InsertLand(ctx, mk("b", "r", "main"))
+		a, _, _ := s.Land(ctx, "a")
+		b, _, _ := s.Land(ctx, "b")
+		a.State, b.Ref = land.Failed, "dev"
+		if err := s.SaveLands(ctx, a, b); !errors.Is(err, land.ErrKeyChanged) {
+			t.Fatalf("save under another ref: err = %v, want ErrKeyChanged", err)
+		}
+		if got, _, _ := s.Land(ctx, "a"); got.State == land.Failed {
+			t.Fatal("the land with its own key changed although the batch was refused")
+		}
+		if next, _ := s.NextLands(ctx, land.Key{Repo: "r", Ref: "main"}, 10); len(next) != 1 || next[0].Ref != "main" {
+			t.Fatalf("queue of main = %v, want the land of main", ids(next))
+		}
+	})
 	t.Run("unfinished keys list each key with a land that has not ended", func(t *testing.T) {
 		s := newStore(t)
 		for _, l := range []land.Land{mk("a", "r", "main"), mk("b", "r", "main"), mk("c", "r", "dev")} {

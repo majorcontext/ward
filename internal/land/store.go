@@ -89,6 +89,8 @@ type Key struct{ Repo, Ref string }
 
 var ErrBatchKeys = errors.New("land: a batch of lands names more than one queue key")
 
+var ErrKeyChanged = errors.New("land: a save changes the queue key of a land")
+
 func CheckBatch(ls []Land) error {
 	for _, l := range ls {
 		if l.Repo != ls[0].Repo || l.Ref != ls[0].Ref {
@@ -106,7 +108,7 @@ type Store interface {
 	// NextLands returns up to n of the oldest lands of the key that have not ended, oldest first.
 	NextLands(ctx context.Context, key Key, n int) ([]Land, error)
 	// SaveLands writes the lands of one queue key in one transaction: all of them change, or none. It changes none and returns
-	// ErrBatchKeys when the lands name more than one key.
+	// ErrBatchKeys when the lands name more than one key, and ErrKeyChanged when a land names another key than the stored land.
 	SaveLands(ctx context.Context, ls ...Land) error
 	// UnfinishedKeys returns the key of every land that has not ended.
 	UnfinishedKeys(ctx context.Context) ([]Key, error)

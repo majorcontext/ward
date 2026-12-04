@@ -71,6 +71,14 @@ func (s *Store) SaveLands(ctx context.Context, ls ...land.Land) error {
 	}
 	return s.tx(ctx, func(tx stmtTx) error {
 		for _, l := range ls {
+			var key land.Key
+			err := tx.QueryRowContext(ctx, `SELECT repo, ref FROM lands WHERE id = ?`, l.ID).Scan(&key.Repo, &key.Ref)
+			if err == nil && key != (land.Key{Repo: l.Repo, Ref: l.Ref}) {
+				return land.ErrKeyChanged
+			}
+			if err != nil && !errors.Is(err, sql.ErrNoRows) {
+				return err
+			}
 			raw, err := json.Marshal(l)
 			if err != nil {
 				return err

@@ -47,6 +47,11 @@ func (s *Store) SaveLands(_ context.Context, ls ...land.Land) error {
 	}
 	cs := make([]land.Land, len(ls))
 	for i, l := range ls {
+		for _, have := range s.lands {
+			if have.ID == l.ID && (have.Repo != l.Repo || have.Ref != l.Ref) {
+				return land.ErrKeyChanged
+			}
+		}
 		c, err := tryClone(l)
 		if err != nil {
 			return err

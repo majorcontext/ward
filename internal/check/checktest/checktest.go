@@ -208,6 +208,25 @@ func Run(t *testing.T, newStore func(t *testing.T) check.Store) {
 			t.Fatalf("supersede of an unknown request: %v, %v", ok, err)
 		}
 	})
+	t.Run("a result keeps the key of its request", func(t *testing.T) {
+		s := newStore(t)
+		_, _, _ = s.OpenRequest(ctx, req("a", "t"))
+		if ok, err := s.AddResult(ctx, res("a", "other", check.StatusPass)); ok || !errors.Is(err, check.ErrKeyMismatch) {
+			t.Fatalf("result under another key: %v, %v, want ErrKeyMismatch", ok, err)
+		}
+		want(t, openIDs(t, s), "a")
+		if got, _ := s.Results(ctx, "r", "other", "h", "e", ""); len(got) != 0 {
+			t.Fatalf("results of the other key = %v", got)
+		}
+	})
+	t.Run("a replacement keeps the key of its request", func(t *testing.T) {
+		s := newStore(t)
+		_, _, _ = s.OpenRequest(ctx, req("a", "t"))
+		if ok, err := s.Supersede(ctx, "a", time.Time{}, req("b", "other"), at); ok || !errors.Is(err, check.ErrKeyMismatch) {
+			t.Fatalf("replacement under another key: %v, %v, want ErrKeyMismatch", ok, err)
+		}
+		want(t, openIDs(t, s), "a")
+	})
 	t.Run("a lease gives the oldest free request of the repositories and a dead lease frees it", func(t *testing.T) {
 		s := newStore(t)
 		other := req("x", "x")

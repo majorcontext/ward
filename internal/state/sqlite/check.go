@@ -132,13 +132,17 @@ func (s *Store) Supersede(ctx context.Context, old string, seen time.Time, next 
 	err := s.tx(ctx, func(tx stmtTx) error {
 		var open, passed int
 		var accepted int64
-		err := tx.QueryRowContext(ctx, `SELECT open, accepted_at, (SELECT COUNT(*) FROM check_results WHERE repo = r.repo AND tree = r.tree AND check_hash = r.check_hash AND env = r.env AND key_base = r.key_base AND status = 'pass')
-			FROM check_requests r WHERE id = ?`, old).Scan(&open, &accepted, &passed)
+		var key check.Key
+		err := tx.QueryRowContext(ctx, `SELECT open, accepted_at, repo, tree, check_hash, env, key_base, (SELECT COUNT(*) FROM check_results WHERE repo = r.repo AND tree = r.tree AND check_hash = r.check_hash AND env = r.env AND key_base = r.key_base AND status = 'pass')
+			FROM check_requests r WHERE id = ?`, old).Scan(&open, &accepted, &key.Repo, &key.Tree, &key.Hash, &key.Env, &key.KeyBase, &passed)
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil
 		}
 		if err != nil {
 			return err
+		}
+		if key != next.Key() {
+			return check.ErrKeyMismatch
 		}
 		if open == 0 || accepted != micro(seen) || passed > 0 {
 			return nil
@@ -162,6 +166,14 @@ func (s *Store) Supersede(ctx context.Context, old string, seen time.Time, next 
 func (s *Store) AddResult(ctx context.Context, r check.Result) (bool, error) {
 	added := false
 	err := s.tx(ctx, func(tx stmtTx) error {
+		var key check.Key
+		err := tx.QueryRowContext(ctx, `SELECT repo, tree, check_hash, env, key_base FROM check_requests WHERE id = ?`, r.RequestID).Scan(&key.Repo, &key.Tree, &key.Hash, &key.Env, &key.KeyBase)
+		if err == nil && key != r.Key() {
+			return check.ErrKeyMismatch
+		}
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
 		res, err := tx.ExecContext(ctx, `INSERT INTO check_results (request_id, repo, tree, check_hash, env, key_base, status, summary, log_url)
 			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (request_id) DO NOTHING`,
 			r.RequestID, r.Repo, r.Tree, r.Hash, r.Env, r.KeyBase, string(r.Status), r.Summary, r.LogURL)

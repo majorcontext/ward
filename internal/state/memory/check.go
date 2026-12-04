@@ -86,6 +86,9 @@ func (s *Store) Supersede(_ context.Context, old string, seen time.Time, next ch
 	if cur == nil {
 		return false, nil
 	}
+	if cur.Key() != next.Key() {
+		return false, check.ErrKeyMismatch
+	}
 	if !cur.Open || !cur.AcceptedAt.Equal(seen) || s.keyHasPass(*cur) {
 		return false, nil
 	}
@@ -105,6 +108,9 @@ func (s *Store) Supersede(_ context.Context, old string, seen time.Time, next ch
 
 func (s *Store) AddResult(_ context.Context, r check.Result) (bool, error) {
 	defer s.lock()()
+	if cur := s.findRequest(r.RequestID); cur != nil && cur.Key() != r.Key() {
+		return false, check.ErrKeyMismatch
+	}
 	for _, have := range s.results {
 		if have.RequestID == r.RequestID {
 			return false, nil
