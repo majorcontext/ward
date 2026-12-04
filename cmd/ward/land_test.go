@@ -609,3 +609,18 @@ func TestLandRefusesAnEd25519KeyFile(t *testing.T) {
 		t.Fatalf("err = %v", err)
 	}
 }
+
+func TestLandsRunWhileTheMirrorCannotReachMotteAtStart(t *testing.T) {
+	h := newHarness(t)
+	entered, release := h.holdMotte()
+	p := h.startWard(wardOpts{proxied: true, noWait: true})
+	t.Cleanup(release)
+	select {
+	case <-entered:
+	case <-time.After(20 * time.Second): //lint:allow wallclock a wait on another process that no bubble holds
+		t.Fatal("ward never asked motte for its subscriptions")
+	}
+	base := h.seedMain()
+	h.branchFrom(base, "feature/x", "c.txt", "c\n")
+	h.awaitLand(p, h.postLand(p, "main", "feature/x", nil).ID, "landed")
+}
