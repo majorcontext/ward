@@ -32,8 +32,8 @@ func (s *Store) CreateUserToken(ctx context.Context, hash string, r usertoken.Re
 	if err != nil {
 		return err
 	}
-	err = s.exec(ctx, `INSERT INTO user_tokens (id, hash, principal, scope, repos, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?)`,
-		r.ID, hash, r.Principal, r.Scope, string(repos), micro(r.CreatedAt), micro(r.ExpiresAt))
+	err = s.exec(ctx, `INSERT INTO user_tokens (id, hash, principal, scope, repos, created_at, expires_at, revoked_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+		r.ID, hash, r.Principal, r.Scope, string(repos), micro(r.CreatedAt), micro(r.ExpiresAt), micro(r.RevokedAt))
 	if err != nil && strings.Contains(err.Error(), "UNIQUE constraint failed") {
 		return usertoken.ErrExists
 	}

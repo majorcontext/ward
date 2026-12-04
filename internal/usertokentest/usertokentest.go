@@ -26,13 +26,18 @@ func Run(t *testing.T, newStore func(t *testing.T) usertoken.Store) {
 	t.Run("a token is stored by hash and never twice", func(t *testing.T) {
 		s := newStore(t)
 		want := rec("ut_1", at)
-		want.ExpiresAt = at.Add(time.Hour)
+		want.ExpiresAt, want.RevokedAt = at.Add(time.Hour), at.Add(time.Minute)
 		if err := s.CreateUserToken(ctx, "h1", want); err != nil {
 			t.Fatal(err)
 		}
 		got, err := s.UserTokenByHash(ctx, "h1")
 		if err != nil || !reflect.DeepEqual(got, want) {
 			t.Errorf("read = %+v, %v, want %+v", got, err, want)
+		}
+		all, _ := s.UserTokens(ctx)
+		want.Repos[0], got.Repos[0], all[0].Repos[0] = "x", "y", "z"
+		if again, _ := s.UserTokenByHash(ctx, "h1"); !slices.Equal(again.Repos, []string{"native:repo_A", "native:repo_B"}) {
+			t.Errorf("repos after a change by the caller = %v", again.Repos)
 		}
 		for _, c := range []struct{ hash, id string }{{"h1", "ut_2"}, {"h2", "ut_1"}} {
 			if err := s.CreateUserToken(ctx, c.hash, rec(c.id, at)); !errors.Is(err, usertoken.ErrExists) {
@@ -80,6 +85,11 @@ type Mem struct {
 	hash map[string]string
 }
 
+func cloneRecord(r usertoken.Record) usertoken.Record {
+	r.Repos = slices.Clone(r.Repos)
+	return r
+}
+
 // NewMem returns an empty Mem.
 func NewMem() *Mem { return &Mem{byID: map[string]usertoken.Record{}, hash: map[string]string{}} }
 
@@ -89,7 +99,7 @@ func (m *Mem) CreateUserToken(_ context.Context, hash string, r usertoken.Record
 	if _, ok := m.byID[r.ID]; ok || m.hash[hash] != "" {
 		return usertoken.ErrExists
 	}
-	m.byID[r.ID], m.hash[hash] = r, r.ID
+	m.byID[r.ID], m.hash[hash] = cloneRecord(r), r.ID
 	return nil
 }
 
@@ -100,7 +110,7 @@ func (m *Mem) UserTokenByHash(_ context.Context, hash string) (usertoken.Record,
 	if !ok {
 		return usertoken.Record{}, usertoken.ErrNotFound
 	}
-	return r, nil
+	return cloneRecord(r), nil
 }
 
 func (m *Mem) UserTokens(context.Context) ([]usertoken.Record, error) {
@@ -108,7 +118,7 @@ func (m *Mem) UserTokens(context.Context) ([]usertoken.Record, error) {
 	defer m.mu.Unlock()
 	out := make([]usertoken.Record, 0, len(m.byID))
 	for _, r := range m.byID {
-		out = append(out, r)
+		out = append(out, cloneRecord(r))
 	}
 	slices.SortFunc(out, func(a, b usertoken.Record) int {
 		if c := b.CreatedAt.Compare(a.CreatedAt); c != 0 {
