@@ -167,6 +167,46 @@ func Run(t *testing.T, impl Impl) {
 			t.Fatal("Run did not return after cancel")
 		}
 	})
+	for _, end := range []string{"timeout", "cancel"} {
+		t.Run("no process outlives a run that ends by "+end, func(t *testing.T) {
+			dir := tree(t)
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			out := &syncBuffer{hit: make(chan struct{})}
+			hit := out.hit
+			timeout := long
+			if end == "timeout" {
+				timeout = 500 * time.Millisecond
+			}
+			errc := make(chan error, 1)
+			go func() {
+				_, err := impl.New(t).Run(ctx, sandbox.Spec{Dir: dir, Argv: []string{"sh", "-c", "(while :; do echo alive >> beat; sleep 0.02; done) & echo started; sleep 300"}, Timeout: timeout, Output: out})
+				errc <- err
+			}()
+			if end == "cancel" {
+				select {
+				case <-hit:
+				case <-time.After(60 * time.Second): //lint:allow wallclock a sandbox that never starts is the failure under test
+					t.Fatal("the command did not start")
+				}
+				cancel()
+			}
+			select {
+			case <-errc:
+			case <-time.After(60 * time.Second): //lint:allow wallclock a stuck sandbox is the failure under test
+				t.Fatal("Run did not return")
+			}
+			beat := filepath.Join(dir, "beat")
+			var before int64
+			if st, err := os.Stat(beat); err == nil {
+				before = st.Size()
+			}
+			time.Sleep(500 * time.Millisecond) //lint:allow wallclock a process that outlives the run acts after the run returned
+			if st, err := os.Stat(beat); err == nil && st.Size() > before {
+				t.Error("a process of the run was still alive after Run returned")
+			}
+		})
+	}
 	if impl.Isolated {
 		t.Run("host is hidden", func(t *testing.T) {
 			outside := filepath.Join(t.TempDir(), "host-secret")
