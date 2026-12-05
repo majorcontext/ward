@@ -227,6 +227,25 @@ func Run(t *testing.T, newStore func(t *testing.T) check.Store) {
 		}
 		want(t, openIDs(t, s), "a")
 	})
+	t.Run("a request that cannot be stored changes nothing", func(t *testing.T) {
+		s := newStore(t)
+		_, _, _ = s.OpenRequest(ctx, req("a", "t"))
+		_, _, _ = s.OpenRequest(ctx, req("c", "u"))
+		if ok, err := s.Supersede(ctx, "a", time.Time{}, req("c", "t"), at); ok || err == nil {
+			t.Fatalf("replacement with a used id: %v, %v, want an error", ok, err)
+		}
+		if _, created, err := s.OpenRequest(ctx, req("c", "z")); created || err == nil {
+			t.Fatalf("open with a used id: created %v, err %v, want an error", created, err)
+		}
+		want(t, openIDs(t, s), "a", "c")
+		if _, ok, err := s.Lease(ctx, []string{"r"}, "k", "l1", at, at.Add(time.Minute)); err != nil || !ok {
+			t.Fatalf("lease: %v, %v", ok, err)
+		}
+		var le *check.LeasedError
+		if _, err := s.Supersede(ctx, "a", at, req("c", "t"), at.Add(time.Second)); !errors.As(err, &le) {
+			t.Fatalf("replacement of a leased request with a used id: err = %v, want a LeasedError", err)
+		}
+	})
 	t.Run("a lease gives the oldest free request of the repositories and a dead lease frees it", func(t *testing.T) {
 		s := newStore(t)
 		other := req("x", "x")

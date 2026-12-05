@@ -96,10 +96,13 @@ func (s *Store) OpenRequest(ctx context.Context, r check.Request) (check.Request
 				return err
 			}
 		}
+		if err := insertRequest(ctx, tx, r); err != nil {
+			return err
+		}
 		created = true
-		return insertRequest(ctx, tx, r)
+		return nil
 	})
-	return out, created, err
+	return out, created && err == nil, err
 }
 
 func (s *Store) Request(ctx context.Context, id string) (check.Request, bool, error) {
@@ -157,10 +160,13 @@ func (s *Store) Supersede(ctx context.Context, old string, seen time.Time, next 
 		if _, err := tx.ExecContext(ctx, `UPDATE check_requests SET open = 0, closed_at = ? WHERE id = ?`, micro(now), old); err != nil {
 			return err
 		}
+		if err := insertRequest(ctx, tx, next); err != nil {
+			return err
+		}
 		done = true
-		return insertRequest(ctx, tx, next)
+		return nil
 	})
-	return done, err
+	return done && err == nil, err
 }
 
 func (s *Store) AddResult(ctx context.Context, r check.Result) (bool, error) {

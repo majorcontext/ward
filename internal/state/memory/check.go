@@ -2,6 +2,7 @@ package memory
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"time"
 
@@ -47,6 +48,8 @@ func (s *Store) insertRequest(r check.Request) {
 	s.requests = append(s.requests, &r)
 }
 
+var errDuplicateRequest = errors.New("memory: duplicate request id")
+
 func (s *Store) OpenRequest(_ context.Context, r check.Request) (check.Request, bool, error) {
 	defer s.lock()()
 	for _, cur := range s.requests {
@@ -56,6 +59,9 @@ func (s *Store) OpenRequest(_ context.Context, r check.Request) (check.Request, 
 	}
 	if s.keyHasPass(r) || r.FailedAfter != nil && s.keyHasFailAfter(r, *r.FailedAfter) {
 		return r, false, nil
+	}
+	if s.findRequest(r.ID) != nil {
+		return check.Request{}, false, errDuplicateRequest
 	}
 	s.insertRequest(r)
 	return r, true, nil
@@ -100,6 +106,9 @@ func (s *Store) Supersede(_ context.Context, old string, seen time.Time, next ch
 	}
 	if !until.IsZero() {
 		return false, &check.LeasedError{Until: until}
+	}
+	if s.findRequest(next.ID) != nil {
+		return false, errDuplicateRequest
 	}
 	s.close(cur, now)
 	s.insertRequest(next)
