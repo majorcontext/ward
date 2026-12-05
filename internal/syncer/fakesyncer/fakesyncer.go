@@ -236,7 +236,7 @@ func (s *Syncer) SeedPlan(ctx context.Context, req syncer.SeedPlanRequest) ([]sy
 					n++
 				}
 			}
-			return n <= req.Limits.Objects
+			return n <= req.Limits.Objects && int64(n) <= req.Limits.Packed && int64(n) <= req.Limits.Inflated
 		}
 		for _, i := range syncer.PlanChunks(len(chain), fits) {
 			steps = append(steps, chain[i])

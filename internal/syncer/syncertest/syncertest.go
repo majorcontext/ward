@@ -227,6 +227,25 @@ func Run(t *testing.T, newWorld func(t *testing.T) World) {
 			t.Fatalf("resumed plan = %+v, %v", plan, err)
 		}
 	})
+	t.Run("a seed plan makes a push of its own for a commit that exceeds a limit", func(t *testing.T) {
+		t.Parallel()
+		w := newWorld(t)
+		c1 := w.Commit()
+		c2 := w.Commit(c1)
+		c3 := w.Commit(c2)
+		w.Publish(w.RemoteURL(), "refs/heads/main", c3)
+		big := int64(1 << 40)
+		for name, limits := range map[string]syncer.SeedLimits{
+			"objects":  {Objects: 1, Packed: big, Inflated: big},
+			"packed":   {Objects: 1 << 20, Packed: 1, Inflated: big},
+			"inflated": {Objects: 1 << 20, Packed: big, Inflated: 1},
+		} {
+			plan, err := w.Syncer().SeedPlan(ctx, syncer.SeedPlanRequest{Repo: "r", Remote: syncer.Endpoint{URL: w.RemoteURL()}, Patterns: []string{"*"}, TargetRefs: map[string]string{}, Limits: limits})
+			if err != nil || len(plan) != 3 || plan[0].Commit != c1 || plan[2].Commit != c3 {
+				t.Errorf("limit %s: plan = %+v, %v, want one push for each commit", name, plan, err)
+			}
+		}
+	})
 	t.Run("a push source deletes a ref with no origin", func(t *testing.T) {
 		t.Parallel()
 		w := newWorld(t)
