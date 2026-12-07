@@ -175,6 +175,7 @@ func (s *Server) hook(w http.ResponseWriter, r *http.Request) {
 		writeError(w, codeNotFound, "not found")
 		return
 	}
+	_ = http.NewResponseController(w).SetReadDeadline(time.Now().Add(bodyReadLimit))
 	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxHookBody))
 	if err != nil {
 		writeError(w, codeInvalidBody, "the body is too large or unreadable")

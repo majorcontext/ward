@@ -94,6 +94,8 @@ The key of `WARD_MOTTE_KEY_FILE` must be a trusted key of motte (`MOTTE_TRUSTED_
 
 `GET /health` answers 200. `GET /ready` answers 200 while the state store answers a ping. `GET /metrics` serves Prometheus metrics. These routes need no token. A path or method that no route serves answers 404 `not_found` or 405 `method_not_allowed` in the error envelope.
 
+The HTTP server reads the request header within 10 seconds, refuses a header of more than 128 KiB with 431, and closes a connection that is idle for 2 minutes. A route that reads a body before it knows the caller, `POST /v1/lands` and the hook receiver, reads it within 10 seconds.
+
 The state store keeps all the state of ward: the mirror state (see Mirror, State), the check requests, results and leases, the lands and the user tokens. It is a transactional store behind the interfaces `mirror.Store`, `check.Store`, `land.Store` and `usertoken.Store`. The backend is SQLite, through a pure-Go driver, so the binary needs no cgo. It runs in WAL mode with `synchronous` FULL on one connection, and each write is one transaction. It keeps temporary files, such as the statement journal of a migration, in memory (`temp_store` MEMORY), because a container with a read-only root has no writable temp directory. The table `schema_migrations` lists the versions that the file has applied. `Open` applies each migration that the file lacks, in one transaction for each, so a file that an earlier release made opens and migrates in place; it refuses a file that has a version that the release does not know. The first migration creates the baseline tables and an index on `check_requests (open)`. Migration 5 adds the tables `wants` and `want_versions` and the column `reset_epoch` of `service` and `mirrors`, and migration 6 adds the column `tag` of `wants`. A land that ended and a check request that closed carry the time of that event. `Prune(before)` deletes the lands that ended and the check requests that closed before `before`, and the leases that expired before `before` and belong to no open request. The server runs it every hour with `before` set to 30 days ago. A row that existed when a file migrated to version 2 counts as ended at that time. `WARD_STATE_FILE` should name a durable path: the clone cache may be lost, but the state should not be. When no mirror is configured, `/v1/mirrors` lists none and the hook routes answer 404 `not_found`.
 
 ## Caller token
@@ -206,7 +208,7 @@ Delivery. At start, ward lists `GET /v1/subscriptions`. If no subscription has i
 
 The receiver does these steps:
 
-1. Read the body, at most 64 KiB. A larger body answers 400 `invalid_body`.
+1. Read the body, at most 64 KiB and within 10 seconds. A larger body, a body that does not arrive in time and a body that cannot be read answer 400 `invalid_body`.
 2. Compute `sha256=` and the lowercase hex HMAC-SHA256 of the exact body under the secret, and compare it with `X-Motte-Signature` in constant time. A difference answers 401 `unauthorized` and stores nothing.
 3. Decode the event. A body that is not an event answers 400 `invalid_body`. Compare its `seq` with `last_seq` of its partition in the state store (see State). A partition with no stored `last_seq` has no baseline: the first event sets it and starts no catch-up.
    - `seq` equal to `last_seq` + 1: in order.

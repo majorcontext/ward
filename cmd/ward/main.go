@@ -206,7 +206,7 @@ func run(ctx context.Context, getenv func(string) string, ln net.Listener, opts 
 			if shutdownMetric, err = telemetry.SetupMetrics(ctx, cfg.OTLP, handler.Registry()); err != nil {
 				return err
 			}
-			srv = &http.Server{Handler: active.wrap(handler), ReadHeaderTimeout: 10 * time.Second, BaseContext: func(net.Listener) context.Context { return ctx }}
+			srv = newHTTPServer(ctx, active.wrap(handler))
 			go func() {
 				defer close(served)
 				if cfg.TLSCert != "" {
@@ -258,4 +258,8 @@ func withGit(opts mirror.Options, cfg mirror.Config, clock mirror.Clock) mirror.
 		opts.Syncer = gitsyncer.New(gitsyncer.Config{DataDir: cfg.DataDir, Askpass: cfg.Askpass, DiskBudget: cfg.DiskBudget, IdleTTL: cfg.IdleTTL, Repos: repos, Clock: clock, Log: opts.Logger})
 	}
 	return opts
+}
+
+func newHTTPServer(ctx context.Context, h http.Handler) *http.Server {
+	return &http.Server{Handler: h, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 2 * time.Minute, MaxHeaderBytes: 128 << 10, BaseContext: func(net.Listener) context.Context { return ctx }}
 }
