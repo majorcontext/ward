@@ -79,10 +79,10 @@ func newPullWard(t *testing.T, pub signing.Public, argv ...string) (*pullWard, s
 	return w, srv.URL
 }
 
-func startPull(t *testing.T, wardURL string, key *signing.Private, clk tickClock) {
+func startPull(t *testing.T, wardURL string, key *signing.Private, clk tickClock, opts ...func(*runner.Options)) {
 	t.Helper()
 	ctx, cancel := context.WithCancel(t.Context())
-	r := runner.New(ctx, runner.Options{
+	o := runner.Options{
 		WardURL:     wardURL,
 		RunnerToken: func(exp time.Time) (string, error) { return runnerproto.MintRunnerToken("k", key, "test", exp) },
 		Token: func(repo string, exp time.Time) (string, error) {
@@ -93,7 +93,11 @@ func startPull(t *testing.T, wardURL string, key *signing.Private, clk tickClock
 		Concurrency: 1,
 		WorkDir:     t.TempDir(),
 		Clock:       clk,
-	})
+	}
+	for _, f := range opts {
+		f(&o)
+	}
+	r := runner.New(ctx, o)
 	done := make(chan struct{})
 	go func() { r.Pull(ctx); close(done) }()
 	t.Cleanup(func() { cancel(); <-done; r.Wait() })
@@ -111,6 +115,25 @@ func TestPullRunsALeasedCheckAndPostsTheResult(t *testing.T) {
 	if c := <-w.results; c.Scope != token.ScopeCheck || c.Repo != "native:widgets" || c.Kid != "k" {
 		t.Errorf("result token claims = %+v", c)
 	}
+}
+
+func TestPullGivesTheFetchADeadline(t *testing.T) {
+	t.Parallel()
+	key := generate(t)
+	pub := key.Public()
+	w, url := newPullWard(t, pub, "sh", "-c", "exit 0")
+	bounded := make(chan bool, 1)
+	startPull(t, url, key, tickClock{make(chan time.Time)}, func(o *runner.Options) {
+		o.Fetch = func(ctx context.Context, _ runnerproto.Request, _ string) error {
+			_, ok := ctx.Deadline()
+			bounded <- ok
+			return nil
+		}
+	})
+	if !<-bounded {
+		t.Error("the context of the fetch has no deadline")
+	}
+	<-w.results
 }
 
 func TestPullStopsACheckWhenTheLeaseIsLost(t *testing.T) {

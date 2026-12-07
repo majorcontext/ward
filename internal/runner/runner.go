@@ -27,6 +27,7 @@ const (
 	postTries   = 8
 	postTimeout = 30 * time.Second
 	logTail     = 3500
+	fetchLimit  = 10 * time.Minute
 )
 
 // Options are the parts of a Runner. Every field except Clock, Log, HTTP and WorkDir is required.
@@ -108,7 +109,9 @@ func (r *Runner) work(ctx context.Context, req runnerproto.Request) (status runn
 	if err := os.Chmod(dir, 0o777); err != nil {
 		return "", "", "", err
 	}
-	if err := r.o.Fetch(ctx, req, dir); err != nil {
+	fetchCtx, cancel := context.WithTimeout(ctx, fetchLimit)
+	defer cancel()
+	if err := r.o.Fetch(fetchCtx, req, dir); err != nil {
 		return "", "", "", fmt.Errorf("fetch tree: %w", err)
 	}
 	cache, err := r.cacheDir(req)

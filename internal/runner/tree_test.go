@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -85,6 +86,47 @@ func TestMotteFetcherWritesTheExactTree(t *testing.T) {
 			}
 			if l, _ := os.Readlink(filepath.Join(dir, "link")); l != "run.sh" {
 				t.Errorf("link -> %q", l)
+			}
+		})
+	}
+}
+
+func TestMotteFetcherRefusesATreeThatExpandsPastItsLimits(t *testing.T) {
+	t.Parallel()
+	const depth = 10
+	trees := []api.Tree{{SHA: "t0", Entries: []api.TreeEntry{{Name: base64.StdEncoding.EncodeToString([]byte("f")), Mode: "100644", SHA: "b", Size: 10}}}}
+	for i := 1; i <= depth; i++ {
+		prev := "t" + strconv.Itoa(i-1)
+		trees = append(trees, api.Tree{SHA: "t" + strconv.Itoa(i), Entries: []api.TreeEntry{entry("a", "40000", prev), entry("b", "40000", prev)}})
+	}
+	mux := http.NewServeMux()
+	mux.HandleFunc("/v1/vcs/commits/", func(w http.ResponseWriter, _ *http.Request) { _ = json.NewEncoder(w).Encode(api.Commit{Tree: "t10"}) })
+	mux.HandleFunc("/v1/vcs/trees/", func(w http.ResponseWriter, _ *http.Request) { _ = json.NewEncoder(w).Encode(api.Trees{Trees: trees}) })
+	mux.HandleFunc("/v1/vcs/blobs/batch", func(w http.ResponseWriter, r *http.Request) {
+		var req api.BlobsRequest
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		out := api.Blobs{}
+		for range req.SHAs {
+			out.Blobs = append(out.Blobs, "")
+		}
+		_ = json.NewEncoder(w).Encode(out)
+	})
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+	for _, tc := range []struct {
+		name string
+		f    runner.MotteFetcher
+		want string
+	}{
+		{"directories", runner.MotteFetcher{MaxDirs: 100}, "directories"},
+		{"files", runner.MotteFetcher{MaxFiles: 100}, "files"},
+		{"bytes", runner.MotteFetcher{MaxBytes: 1000}, "bytes"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tc.f.URL, tc.f.Grant = srv.URL, func(context.Context) (string, error) { return "g", nil }
+			err := tc.f.Fetch(t.Context(), runnerproto.Request{Commit: "c", Tree: "t10"}, t.TempDir())
+			if err == nil || !strings.Contains(err.Error(), "more than") || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("error %v, want a limit on %s", err, tc.want)
 			}
 		})
 	}

@@ -1,6 +1,7 @@
 package runner
 
 import (
+	"cmp"
 	"context"
 	"encoding/base64"
 	"errors"
@@ -17,12 +18,19 @@ const (
 	treeBulk      = 100000
 	blobBatchSize = 8 << 20
 	blobBatchMax  = 64
+
+	defaultMaxDirs  = 100_000
+	defaultMaxFiles = 1_000_000
+	defaultMaxBytes = 16 << 30
 )
 
 // MotteFetcher reads trees from motte with a read grant. Grant returns the grant text for each call, so a rotated grant applies at once.
 type MotteFetcher struct {
 	URL   string
 	Grant func(ctx context.Context) (string, error)
+	// MaxDirs, MaxFiles and MaxBytes bound the checkout. A zero field takes the default.
+	MaxDirs, MaxFiles int
+	MaxBytes          int64
 }
 
 // Fetch writes the files of req.Tree to dir. It reads the commit first and refuses a commit whose tree is another tree.
@@ -72,11 +80,15 @@ func (m MotteFetcher) Fetch(ctx context.Context, req runnerproto.Request, dir st
 		return err
 	}
 	defer func() { _ = root.Close() }()
-	var files []file
-	if err := plan(trees, req.Tree, "", &files, root); err != nil {
+	p := planner{trees: trees, root: root, maxDirs: cmp.Or(m.MaxDirs, defaultMaxDirs), maxFiles: cmp.Or(m.MaxFiles, defaultMaxFiles), maxBytes: cmp.Or(m.MaxBytes, defaultMaxBytes)}
+	if err := p.plan(ctx, req.Tree, ""); err != nil {
 		return err
 	}
-	return writeBlobs(ctx, c, root, files)
+	files := p.files
+	if err := writeBlobs(ctx, c, root, files); err != nil {
+		return err
+	}
+	return ctx.Err()
 }
 
 type file struct {
@@ -86,28 +98,52 @@ type file struct {
 	size int64
 }
 
-// plan creates the directories and lists the other entries. It refuses a name that could leave the tree.
-func plan(trees map[string][]api.TreeEntry, sha, prefix string, files *[]file, root *os.Root) error {
-	for _, e := range trees[sha] {
+type planner struct {
+	trees             map[string][]api.TreeEntry
+	root              *os.Root
+	files             []file
+	dirs              int
+	bytes             int64
+	maxDirs, maxFiles int
+	maxBytes          int64
+}
+
+// plan creates the directories and lists the other entries. It refuses a name that could leave the tree. A tree that
+// many entries name counts once for each entry, because each entry makes its own directory, so the limits bound the
+// checkout and not the number of distinct trees.
+func (p *planner) plan(ctx context.Context, sha, prefix string) error {
+	for _, e := range p.trees[sha] {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		raw, err := base64.StdEncoding.DecodeString(e.Name)
 		name := string(raw)
 		if err != nil || name == "" || name == "." || name == ".." || strings.ContainsAny(name, "/\x00") {
 			return fmt.Errorf("tree %s: unsafe entry name %q", sha, name)
 		}
-		p := prefix + name
+		path := prefix + name
 		switch e.Mode {
 		case "40000":
-			if err := root.Mkdir(p, 0o777); err != nil {
+			if p.dirs++; p.dirs > p.maxDirs {
+				return fmt.Errorf("tree has more than %d directories", p.maxDirs)
+			}
+			if err := p.root.Mkdir(path, 0o777); err != nil {
 				return err
 			}
-			if err := root.Chmod(p, 0o777); err != nil {
+			if err := p.root.Chmod(path, 0o777); err != nil {
 				return err
 			}
-			if err := plan(trees, e.SHA, p+"/", files, root); err != nil {
+			if err := p.plan(ctx, e.SHA, path+"/"); err != nil {
 				return err
 			}
 		case "100644", "100755", "120000":
-			*files = append(*files, file{p, e.Mode, e.SHA, e.Size})
+			if len(p.files) >= p.maxFiles {
+				return fmt.Errorf("tree has more than %d files", p.maxFiles)
+			}
+			if p.bytes += e.Size; p.bytes > p.maxBytes {
+				return fmt.Errorf("tree has more than %d bytes", p.maxBytes)
+			}
+			p.files = append(p.files, file{path, e.Mode, e.SHA, e.Size})
 		default:
 			return fmt.Errorf("tree %s: entry %q has mode %s, which a runner does not check out", sha, name, e.Mode)
 		}
