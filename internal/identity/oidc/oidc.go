@@ -157,8 +157,7 @@ func (a *Authenticator) verify(token string) (jwtClaims, error) {
 	_ = json.Unmarshal(raw["exp"], &jc.Exp)
 	_ = json.Unmarshal(raw["nbf"], &jc.Nbf)
 	_ = json.Unmarshal(raw[a.cfg.Claim], &jc.Subject)
-	verified := true
-	_ = json.Unmarshal(raw["email_verified"], &verified)
+	verified := emailVerified(raw["email_verified"])
 	var one string
 	if json.Unmarshal(raw["aud"], &one) == nil {
 		jc.Aud = []string{one}
@@ -170,6 +169,19 @@ func (a *Authenticator) verify(token string) (jwtClaims, error) {
 		return jwtClaims{}, errors.New("claims refused")
 	}
 	return jc, nil
+}
+
+// emailVerified accepts an absent claim, true and "true". Every other value, null included, is not verified.
+func emailVerified(v json.RawMessage) bool {
+	if v == nil {
+		return true
+	}
+	var b bool
+	if json.Unmarshal(v, &b) == nil {
+		return b
+	}
+	var s string
+	return json.Unmarshal(v, &s) == nil && s == "true"
 }
 
 func verifySig(alg string, key crypto.PublicKey, h crypto.Hash, sum, sig []byte) bool {

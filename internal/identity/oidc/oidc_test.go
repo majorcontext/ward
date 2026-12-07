@@ -71,12 +71,16 @@ func TestRefusesClaimsOfAnotherApplicationOrPrincipal(t *testing.T) {
 		"no email":        func(c map[string]any) { delete(c, "email") },
 		"unverified":      func(c map[string]any) { c["email_verified"] = false },
 		"no verification": func(c map[string]any) { delete(c, "email_verified") },
+		"string true":     func(c map[string]any) { c["email_verified"] = "true" },
+		"string false":    func(c map[string]any) { c["email_verified"] = "false" },
+		"null":            func(c map[string]any) { c["email_verified"] = nil },
+		"number":          func(c map[string]any) { c["email_verified"] = 1 },
 		"not on the list": func(c map[string]any) { c["email"] = "dev@other.test" },
 	} {
 		c := claims("dev@dev.test", now.Add(time.Hour))
 		mutate(c)
 		_, err := a.Authenticate(request(key.Sign(t, c)), identitytest.RepoA)
-		if (name == "valid" || name == "no verification") != (err == nil) {
+		if (name == "valid" || name == "no verification" || name == "string true") != (err == nil) {
 			t.Errorf("%s: err = %v", name, err)
 		}
 	}
