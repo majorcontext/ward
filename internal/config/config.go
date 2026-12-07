@@ -81,6 +81,13 @@ func Load(getenv func(string) string) (Config, error) {
 			return c, fmt.Errorf("WARD_REQUIRED_CHECKS: %w", err)
 		}
 	}
+	if raw := getenv("WARD_WAIVED_CHECKS"); raw != "" {
+		active, ended, err := parseWaivers([]byte(raw), time.Now())
+		if err != nil {
+			return c, fmt.Errorf("WARD_WAIVED_CHECKS: %w", err)
+		}
+		c.Land.Waivers = append(active, ended...)
+	}
 	if v := getenv("WARD_GITHUB_API_URL"); v != "" {
 		if u, err := url.Parse(v); err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" {
 			return c, errors.New("WARD_GITHUB_API_URL must be an http or https URL")
@@ -208,6 +215,53 @@ func parseRequired(raw []byte) ([]land.Requirement, error) {
 		}
 	}
 	return out, nil
+}
+
+// MaxWaiver is the longest time from the start of ward to the end of a waiver, so a forgotten waiver ends within a day.
+const MaxWaiver = 24 * time.Hour
+
+func parseWaivers(raw []byte, now time.Time) (active, ended []land.Waiver, err error) {
+	var in []struct {
+		Repo   string   `json:"repo"`
+		Ref    string   `json:"ref"`
+		Checks []string `json:"checks"`
+		Until  string   `json:"until"`
+	}
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&in); err != nil {
+		return nil, nil, fmt.Errorf("must be a JSON list of {repo, ref, checks, until}: %w", err)
+	}
+	if in == nil {
+		return nil, nil, errors.New("must be a JSON list, not null")
+	}
+	if _, err := dec.Token(); err != io.EOF {
+		return nil, nil, errors.New("data follows the list")
+	}
+	for _, r := range in {
+		if r.Repo == "" || !validRefPattern(r.Ref) || len(r.Checks) == 0 {
+			return nil, nil, errors.New("each entry needs a repo, a ref (a ref name or a prefix that ends in *) and a non-empty list of checks")
+		}
+		for _, n := range r.Checks {
+			if !check.ValidName(n) {
+				return nil, nil, fmt.Errorf("check name %q must be 1 to 40 characters of a-z 0-9 -", n)
+			}
+		}
+		until, err := time.Parse(time.RFC3339, r.Until)
+		if err != nil {
+			return nil, nil, fmt.Errorf("until %q must be an RFC 3339 time", r.Until)
+		}
+		if until.Sub(now) > MaxWaiver {
+			return nil, nil, fmt.Errorf("until %s must be at most 24 hours after the start", r.Until)
+		}
+		w := land.Waiver{Repo: r.Repo, Ref: r.Ref, Checks: r.Checks, Until: until}
+		if until.After(now) {
+			active = append(active, w)
+		} else {
+			ended = append(ended, w)
+		}
+	}
+	return active, ended, nil
 }
 
 func parseTrustedKeys(raw string) ([]token.Key, error) {

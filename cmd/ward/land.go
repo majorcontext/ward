@@ -128,12 +128,18 @@ func runLand(ctx context.Context, args []string, getenv func(string) string, now
 	if code != 0 {
 		return code
 	}
-	announced := false
+	announced, waived := false, map[string]bool{}
 	for {
+		for _, ck := range cur.Checks {
+			if ck.State == wardapi.CheckWaived && !waived[ck.Name] {
+				waived[ck.Name] = true
+				fmt.Fprintf(stdout, "waived %s (until %s)\n", ck.Name, ck.Until)
+			}
+		}
 		if !announced && cur.State == wardapi.LandChecking {
 			announced = true
 			for _, ck := range cur.Checks {
-				if ck.State != wardapi.CheckPass && ck.State != wardapi.CheckFlaky {
+				if ck.State != wardapi.CheckPass && ck.State != wardapi.CheckFlaky && ck.State != wardapi.CheckWaived {
 					fmt.Fprintln(stdout, "checking", ck.Name)
 				}
 			}

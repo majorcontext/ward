@@ -97,7 +97,7 @@ func (p *wardProc) answer(req runnerRequest, status, summary string) {
 
 type landState struct {
 	ID, Repo, Ref, Branch, State, Tree string
-	Checks                             []struct{ Name, State string }
+	Checks                             []struct{ Name, State, Until string }
 	Tip                                string
 	Generation                         int64
 	FastForward                        bool `json:"fast_forward"`

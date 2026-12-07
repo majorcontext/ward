@@ -39,6 +39,7 @@ const (
 	Pending = wardapi.CheckPending
 	Pass    = wardapi.CheckPass
 	Fail    = wardapi.CheckFail
+	Waived  = wardapi.CheckWaived
 	Flaky   = wardapi.CheckFlaky
 )
 

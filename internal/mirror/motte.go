@@ -48,12 +48,10 @@ func (m motteSigner) gitURL(repo string) string {
 	return strings.TrimRight(m.cfg.URL, "/") + "/git/" + prefix + "/" + path + ".git"
 }
 
-// gitCreds returns the credential of a git run with a read grant.
 func (m motteSigner) gitCreds(repo string) gitCreds {
 	return m.bearer(grant.ScopeRead, repo)
 }
 
-// mergeCreds returns the credential of one push to motte, with a grant that moves only the stored refs that it names.
 func (m motteSigner) mergeCreds(repo string, refs ...string) gitCreds {
 	return m.bearer(grant.ScopeMerge, repo, refs...)
 }

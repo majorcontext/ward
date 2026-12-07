@@ -56,13 +56,15 @@ func TestLandCommandReadsAnAcceptedLandAgainAndNeverSendsAPostAgain(t *testing.T
 		requests int
 		output   string
 	}{
-		"dropped poll":        {queued, []step{drop, drop, landed}, 0, 4, "tip abc123\n"},
-		"bad gateway":         {queued, []step{resp(502, ""), resp(504, ""), landed}, 0, 4, "tip abc123\n"},
-		"cut off answer":      {queued, []step{resp(200, "cut"), landed}, 0, 3, "tip abc123\n"},
-		"cut off 401":         {queued, []step{resp(401, "cut"), landed}, 1, 2, "status 401"},
-		"dropped POST":        {drop, []step{landed}, 1, 1, "the request failed"},
-		"recovers at the end": {queued, append(slices.Repeat([]step{drop}, 16), landed), 0, 18, "tip abc123\n"},
-		"poll that stalls":    {queued, []step{drop, stall}, 1, 0, "land L1"},
+		"dropped poll":          {queued, []step{drop, drop, landed}, 0, 4, "tip abc123\n"},
+		"bad gateway":           {queued, []step{resp(502, ""), resp(504, ""), landed}, 0, 4, "tip abc123\n"},
+		"cut off answer":        {queued, []step{resp(200, "cut"), landed}, 0, 3, "tip abc123\n"},
+		"cut off 401":           {queued, []step{resp(401, "cut"), landed}, 1, 2, "status 401"},
+		"dropped POST":          {drop, []step{landed}, 1, 1, "the request failed"},
+		"recovers at the end":   {queued, append(slices.Repeat([]step{drop}, 16), landed), 0, 18, "tip abc123\n"},
+		"poll that stalls":      {queued, []step{drop, stall}, 1, 0, "land L1"},
+		"waived and landed":     {queued, []step{resp(200, `{"id":"L1","state":"landed","tip":"abc123","checks":[{"name":"review","state":"waived","until":"2026-12-08T00:00:00Z"}]}`)}, 0, 2, "waived review (until 2026-12-08T00:00:00Z)\n"},
+		"waived while checking": {resp(202, `{"id":"L1","state":"checking","checks":[{"name":"unit","state":"pending"},{"name":"review","state":"waived","until":"2026-12-08T00:00:00Z"}]}`), []step{landed}, 0, 2, "waived review (until 2026-12-08T00:00:00Z)\nchecking unit\n"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {

@@ -65,6 +65,7 @@ type Config struct {
 	Refs []string
 	// Required lists the checks that the check file must hold for a land onto a matching ref.
 	Required []Requirement
+	Waivers  []Waiver
 }
 
 // Requirement says that the check file that judges a land of Repo onto a ref that Ref names must have a check of each name
@@ -73,6 +74,14 @@ type Requirement struct {
 	Repo   string   `json:"repo"`
 	Ref    string   `json:"ref"`
 	Checks []string `json:"checks"`
+}
+
+// Waiver says that ward does not ask for the checks named in Checks of a land of Repo onto a ref that Ref names before Until.
+type Waiver struct {
+	Repo   string
+	Ref    string
+	Checks []string
+	Until  time.Time
 }
 
 // RefMatches reports whether pattern, a ref name or a prefix that ends in *, names ref.
@@ -96,6 +105,25 @@ func (s *Service) missingCheck(k Key, checks []check.Check) string {
 		}
 	}
 	return ""
+}
+
+// waived returns the end of the waiver of the check name for a land onto k, if a waiver covers it now.
+func (s *Service) waived(k Key, name string) (time.Time, bool) {
+	now := s.clock.Now()
+	for _, w := range s.cfg.Waivers {
+		if w.Repo == k.Repo && RefMatches(w.Ref, k.Ref) && w.Until.After(now) && slices.Contains(w.Checks, name) {
+			return w.Until, true
+		}
+	}
+	return time.Time{}, false
+}
+
+// initialState is the state that a land shows for a check before its first verdict, so a waiver shows from the start.
+func (s *Service) initialState(k Key, name string) CheckState {
+	if until, ok := s.waived(k, name); ok {
+		return CheckState{Name: name, State: check.Waived, Until: until.UTC().Format(time.RFC3339)}
+	}
+	return CheckState{Name: name, State: check.Pending}
 }
 
 func (s *Service) egressRefused(repo string, checks []check.Check) *Error {
@@ -158,6 +186,15 @@ func New(cfg Config, store Store, checks *check.Manager, clock check.Clock, log 
 	}
 	if log == nil {
 		log = slog.New(slog.DiscardHandler)
+	}
+	now, waivers := clock.Now(), cfg.Waivers
+	cfg.Waivers = nil
+	for _, w := range waivers {
+		if w.Until.After(now) {
+			cfg.Waivers = append(cfg.Waivers, w)
+			continue
+		}
+		log.Warn("waiver ended, so ward ignores it", "repo", w.Repo, "ref", w.Ref, "checks", w.Checks, "until", w.Until.Format(time.RFC3339))
 	}
 	s := &Service{cfg: cfg, store: store, checks: checks, clock: clock, log: log, grants: &mottegrant.Cache{Signer: mottegrant.Signer{Kid: cfg.Kid, Key: cfg.Key}}}
 	s.driver = drive(workflow.Bound{Step: s.run, Pending: s.pending, Clock: clock})

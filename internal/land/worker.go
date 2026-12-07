@@ -118,12 +118,18 @@ func (s *Service) judge(ctx context.Context, repo string, ms []*member) (pass in
 	for i, m := range ms {
 		dirty, waits := false, false
 		for ci, c := range m.checks {
+			if st := s.initialState(Key{repo, m.l.Ref}, c.Name); st.State == check.Waived {
+				dirty = dirty || m.l.Checks[ci] != st
+				m.l.Checks[ci] = st
+				continue
+			}
 			v, err := s.checks.Verdict(ctx, repo, m.item.Tree, m.fromTree, c, m.l.Mark)
 			if err != nil {
 				return 0, s.storeFailure(ctx, err)
 			}
-			dirty = dirty || m.l.Checks[ci].State != v.State
-			m.l.Checks[ci].State = v.State
+			st := CheckState{Name: c.Name, State: v.State}
+			dirty = dirty || m.l.Checks[ci] != st
+			m.l.Checks[ci] = st
 			switch {
 			case v.State == check.Fail && failAt < 0:
 				failAt = i

@@ -9,6 +9,7 @@ import (
 	"github.com/majorcontext/ward/internal/keytest"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestParseRequired(t *testing.T) {
@@ -50,6 +51,33 @@ func TestLoadRefusesAKeyThatIsNotMLDSA65(t *testing.T) {
 		env := map[string]string{"WARD_DATA_DIR": dir, "WARD_MOTTE_URL": "http://m", "WARD_MOTTE_KID": "k", "WARD_MOTTE_KEY_FILE": c.key, "WARD_TRUSTED_KEYS": c.trusted}
 		if _, err := Load(func(k string) string { return env[k] }); err == nil || err.Error() != c.err {
 			t.Errorf("err = %v, want %q", err, c.err)
+		}
+	}
+}
+
+func TestParseWaivers(t *testing.T) {
+	t.Parallel()
+	now := time.Date(2026, 12, 7, 12, 0, 0, 0, time.UTC)
+	for name, c := range map[string]struct {
+		in            string
+		active, ended int
+		err           string
+	}{
+		"a waiver":            {`[{"repo":"r","ref":"main","checks":["review"],"until":"2026-12-07T20:00:00Z"}]`, 1, 0, ""},
+		"exactly 24 hours":    {`[{"repo":"r","ref":"main","checks":["review"],"until":"2026-12-08T12:00:00Z"}]`, 1, 0, ""},
+		"an ended waiver":     {`[{"repo":"r","ref":"release/*","checks":["review"],"until":"2026-12-07T11:00:00+00:00"}]`, 0, 1, ""},
+		"more than 24 hours":  {`[{"repo":"r","ref":"main","checks":["review"],"until":"2026-12-08T12:00:01Z"}]`, 0, 0, "at most 24 hours"},
+		"not RFC 3339":        {`[{"repo":"r","ref":"main","checks":["review"],"until":"tomorrow"}]`, 0, 0, "RFC 3339"},
+		"no until":            {`[{"repo":"r","ref":"main","checks":["review"]}]`, 0, 0, "RFC 3339"},
+		"unknown field":       {`[{"repo":"r","ref":"main","checks":["a"],"until":"2026-12-07T20:00:00Z","x":1}]`, 0, 0, "must be a JSON list"},
+		"no checks":           {`[{"repo":"r","ref":"main","checks":[],"until":"2026-12-07T20:00:00Z"}]`, 0, 0, "each entry needs"},
+		"bad name":            {`[{"repo":"r","ref":"main","checks":["Review"],"until":"2026-12-07T20:00:00Z"}]`, 0, 0, "check name"},
+		"null":                {`null`, 0, 0, "not null"},
+		"data after the list": {`[] []`, 0, 0, "data follows"},
+	} {
+		active, ended, err := parseWaivers([]byte(c.in), now)
+		if c.err == "" && err != nil || c.err != "" && (err == nil || !strings.Contains(err.Error(), c.err)) || len(active) != c.active || len(ended) != c.ended {
+			t.Errorf("%s: %d active, %d ended, err = %v; want %d, %d, %q", name, len(active), len(ended), err, c.active, c.ended, c.err)
 		}
 	}
 }

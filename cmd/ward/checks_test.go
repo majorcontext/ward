@@ -4,9 +4,12 @@ import (
 	"bytes"
 	"database/sql"
 	"errors"
+	"fmt"
 	"net/http"
 	"path/filepath"
+	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -916,5 +919,30 @@ func TestLandRunsAnEgressCheckOnlyWhenTheRunnerEntryNamesIt(t *testing.T) {
 			p.answer(req, "pass", "ok")
 			h.awaitLand(p, id, "landed")
 		})
+	}
+}
+
+func TestLandDoesNotAskForAWaivedCheckAndIgnoresAnEndedWaiver(t *testing.T) {
+	h, run := newLandHarness(t), newRunner(t)
+	var ended atomic.Bool
+	hook := func(line string) {
+		ended.CompareAndSwap(false, strings.Contains(line, "waiver ended") && strings.Contains(line, "unit"))
+	}
+	h.logHook.Store(&hook)
+	until := time.Now().Add(time.Hour).UTC().Truncate(time.Second).Format(time.RFC3339)
+	waivers := fmt.Sprintf(`[{"repo":"%%s","ref":"main","checks":["review"],"until":%q},{"repo":"%%s","ref":"main","checks":["unit"],"until":%q}]`, until, time.Now().Add(-time.Minute).UTC().Format(time.RFC3339))
+	p := h.startWard(wardOpts{noMirror: true, runner: run, waived: waivers})
+	base := h.seedChecked(`{"checks":[{"name":"review","run":["review"],"timeout_seconds":60},{"name":"unit","run":["make","test"],"timeout_seconds":60}]}`)
+	h.branchFrom(base, "feature/x", "x.txt", "x\n")
+	l := h.postLand(p, "main", "feature/x", nil)
+	req := run.next()
+	if req.Check.Name != "unit" {
+		t.Fatalf("request %q: only the check of the ended waiver runs", req.Check.Name)
+	}
+	p.answer(req, "pass", "ok")
+	landed := h.awaitLand(p, l.ID, "landed")
+	review := landed.Checks[slices.IndexFunc(landed.Checks, func(c struct{ Name, State, Until string }) bool { return c.Name == "review" })]
+	if review.State != "waived" || review.Until != until || len(run.extra()) != 0 || !ended.Load() {
+		t.Fatalf("review %+v, ended waiver logged %v", review, ended.Load())
 	}
 }

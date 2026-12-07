@@ -94,6 +94,10 @@ spec:
             - name: WARD_REQUIRED_CHECKS
               value: {{ toJson .Values.requiredChecks | quote }}
             {{- end }}
+            {{- if .Values.waivedChecks }}
+            - name: WARD_WAIVED_CHECKS
+              value: {{ toJson .Values.waivedChecks | quote }}
+            {{- end }}
             {{- with .Values.githubApiUrl }}
             - name: WARD_GITHUB_API_URL
               value: {{ . | quote }}

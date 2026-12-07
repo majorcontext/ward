@@ -59,12 +59,14 @@ const (
 	CheckPass    CheckStatus = "pass"
 	CheckFail    CheckStatus = "fail"
 	CheckFlaky   CheckStatus = "flaky"
+	CheckWaived  CheckStatus = "waived"
 )
 
 // LandCheck is one required check of a land and its status.
 type LandCheck struct {
 	Name  string      `json:"name"`
 	State CheckStatus `json:"state"`
+	Until string      `json:"until,omitempty"`
 }
 
 // LandRequest is the body of POST /v1/lands.

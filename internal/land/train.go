@@ -298,7 +298,7 @@ func (s *Service) begin(ctx context.Context, ms []*member) error {
 		}
 		m.l.Mark, m.l.Tree, m.l.Call, m.l.Checks = fresh, m.item.Tree, nil, make([]CheckState, len(m.checks))
 		for i, c := range m.checks {
-			m.l.Checks[i] = CheckState{Name: c.Name, State: check.Pending}
+			m.l.Checks[i] = s.initialState(Key{m.l.Repo, m.l.Ref}, c.Name)
 		}
 	}
 	cs := make([]change, len(ms))

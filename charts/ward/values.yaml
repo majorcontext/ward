@@ -61,6 +61,9 @@ landRefs: []
 # requiredChecks lists the checks that the check file must hold for a land onto a ref. Each has repo, ref (a ref name, or a
 # prefix that ends in *) and checks (names). It sets WARD_REQUIRED_CHECKS. Empty means no requirement.
 requiredChecks: []
+# waivedChecks lists checks that ward does not ask for until a time. Each has repo, ref, checks and until (RFC 3339, at most
+# 24 hours after the start of ward). It sets WARD_WAIVED_CHECKS. Empty means no waiver.
+waivedChecks: []
 
 # githubApiUrl sets WARD_GITHUB_API_URL, for a GitHub Enterprise Server.
 githubApiUrl: ""
