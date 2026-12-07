@@ -113,4 +113,15 @@ type Store interface {
 	// UnfinishedKeys returns the key of every land that has not ended.
 	UnfinishedKeys(ctx context.Context) ([]Key, error)
 	LastEndedLand(ctx context.Context, key Key, branch string) (Land, time.Time, bool, error)
+	ListLands(ctx context.Context, f ListFilter, before int64, n int) ([]Listed, error)
+}
+
+type ListFilter struct {
+	Repo, Ref string
+	State     State
+}
+
+type Listed struct {
+	Seq  int64
+	Land Land
 }

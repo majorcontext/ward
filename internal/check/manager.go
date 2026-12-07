@@ -116,6 +116,10 @@ func (m *Manager) Runner(repo string) (Runner, bool) {
 // Mark returns the position after the newest result. A fail counts for a land only when it is after its mark.
 func (m *Manager) Mark(ctx context.Context) (int64, error) { return m.store.MaxResultID(ctx) }
 
+func (m *Manager) Runs(ctx context.Context, f RunFilter, before int64, n int) ([]Run, error) {
+	return m.store.Runs(ctx, f, before, n, m.clock.Now())
+}
+
 // Verdict reads the state of check c for tree. A pass is final. A fail counts only when it is after mark.
 func (m *Manager) Verdict(ctx context.Context, repo, tree, baseTree, diffID string, c Check, mark int64) (Verdict, error) {
 	r, ok := m.runners[repo]

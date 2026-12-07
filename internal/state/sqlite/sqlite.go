@@ -467,7 +467,7 @@ func (s *Store) Prune(ctx context.Context, before time.Time) (int64, error) {
 	var total int64
 	err := s.tx(ctx, func(tx stmtTx) error {
 		for _, q := range []string{
-			`DELETE FROM check_requests WHERE open = 0 AND closed_at < ?`,
+			`DELETE FROM check_requests WHERE open = 0 AND closed_at < ? AND rowid < (SELECT MAX(rowid) FROM check_requests)`,
 			`DELETE FROM check_leases WHERE until < ? AND NOT EXISTS (SELECT 1 FROM check_requests r WHERE r.id = request_id AND r.open = 1)`,
 			`DELETE FROM lands WHERE ended = 1 AND ended_at < ?`,
 		} {

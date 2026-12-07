@@ -154,6 +154,39 @@ func Run(t *testing.T, newStore func(t *testing.T) check.Store) {
 			t.Fatalf("open b after the pass: created %v, err %v", created, err)
 		}
 	})
+	t.Run("the runs of a tree list newest first with their lease, result and close", func(t *testing.T) {
+		s := newStore(t)
+		a, b, d, o := req("a", "t"), req("b", "t"), req("d", "t"), req("o", "o")
+		a.BaseTree, b.BaseTree, b.Hash, d.Hash, d.KeyTree = "b1", "b2", "h2", "h3", "diff:x"
+		for _, r := range []check.Request{a, b, d, o} {
+			if _, _, err := s.OpenRequest(ctx, r); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if _, err := s.AddResult(ctx, res("a", "t", check.StatusFail)); err != nil {
+			t.Fatal(err)
+		}
+		if _, ok, err := s.Lease(ctx, []string{"r"}, "k", "l1", at, at.Add(time.Minute)); err != nil || !ok {
+			t.Fatalf("lease: %v, %v", ok, err)
+		}
+		runs, err := s.Runs(ctx, check.RunFilter{Repo: "r", Tree: "t"}, 0, 10, at)
+		if err != nil || len(runs) != 3 || runs[0].Request.ID != "d" || runs[1].Request.ID != "b" || runs[2].Request.ID != "a" {
+			t.Fatalf("runs = %+v, %v", runs, err)
+		}
+		if !runs[1].Leased || runs[0].Leased || runs[2].Result == nil || runs[2].Result.Status != check.StatusFail || runs[2].ClosedAt.IsZero() || runs[2].Request.Open || runs[0].Request.Key().Tree != "diff:x" {
+			t.Fatalf("runs = %+v", runs)
+		}
+		later, _ := s.Runs(ctx, check.RunFilter{Repo: "r", Tree: "t"}, runs[0].Seq, 1, at.Add(2*time.Minute))
+		if len(later) != 1 || later[0].Request.ID != "b" || later[0].Leased {
+			t.Fatalf("page after d at a later time = %+v", later)
+		}
+		if got, _ := s.Runs(ctx, check.RunFilter{Repo: "r", Tree: "t", BaseTree: "b1"}, 0, 10, at); len(got) != 1 || got[0].Request.ID != "a" {
+			t.Fatalf("runs on the base tree b1 = %+v", got)
+		}
+		if got, _ := s.Runs(ctx, check.RunFilter{Repo: "other", Tree: "t"}, 0, 10, at); len(got) != 0 {
+			t.Fatalf("runs of another repository = %+v", got)
+		}
+	})
 	t.Run("a pass closes the other open requests of its key", func(t *testing.T) {
 		s := newStore(t)
 		if _, _, err := s.OpenRequest(ctx, req("a", "t")); err != nil {

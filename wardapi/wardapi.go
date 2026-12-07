@@ -81,6 +81,33 @@ type LandRequest struct {
 	DeleteBranch bool   `json:"delete_branch"`
 }
 
+type LandList struct {
+	Items  []Land `json:"items"`
+	Cursor string `json:"cursor,omitempty"`
+}
+
+type CheckRun struct {
+	RequestID  string `json:"request_id"`
+	Check      string `json:"check"`
+	Key        string `json:"key"`
+	Tree       string `json:"tree"`
+	Commit     string `json:"commit"`
+	Base       string `json:"base"`
+	BaseTree   string `json:"base_tree"`
+	Env        string `json:"env"`
+	State      string `json:"state"`
+	Status     string `json:"status"`
+	Summary    string `json:"summary"`
+	LogURL     string `json:"log_url"`
+	AcceptedAt string `json:"accepted_at"`
+	ClosedAt   string `json:"closed_at"`
+}
+
+type CheckRunList struct {
+	Items  []CheckRun `json:"items"`
+	Cursor string     `json:"cursor,omitempty"`
+}
+
 // Land is the view of a land that the API answers.
 type Land struct {
 	ID            string             `json:"id"`

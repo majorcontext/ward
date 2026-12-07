@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"math"
 	"strings"
 	"time"
 
@@ -224,6 +225,54 @@ func (s *Store) Results(ctx context.Context, repo, tree, hash, env, keyBase stri
 		}
 		r.Status = check.Status(status)
 		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
+type framed struct {
+	row       scanner
+	pre, post []any
+}
+
+func (f framed) Scan(dest ...any) error {
+	return f.row.Scan(append(append(append([]any{}, f.pre...), dest...), f.post...)...)
+}
+
+func (s *Store) Runs(ctx context.Context, f check.RunFilter, before int64, n int, now time.Time) ([]check.Run, error) {
+	if before <= 0 {
+		before = math.MaxInt64
+	}
+	cols := "r." + strings.ReplaceAll(requestColumns, ", ", ", r.")
+	rows, err := s.q.QueryContext(ctx, `SELECT r.rowid, `+cols+`, r.closed_at,
+		EXISTS (SELECT 1 FROM check_leases l WHERE l.request_id = r.id AND l.until > ?),
+		COALESCE(res.id, 0), COALESCE(res.tree, ''), COALESCE(res.key_base, ''), COALESCE(res.status, ''), COALESCE(res.summary, ''), COALESCE(res.log_url, '')
+		FROM check_requests r LEFT JOIN check_results res ON res.request_id = r.id
+		WHERE r.rowid IN (SELECT rowid FROM check_requests WHERE repo = ? AND run_tree = ? UNION ALL SELECT rowid FROM check_requests WHERE repo = ? AND tree = ? AND +run_tree = '')
+		AND (? = '' OR r.base_tree = ?) AND r.rowid < ? ORDER BY r.rowid DESC LIMIT ?`,
+		micro(now), f.Repo, f.Tree, f.Repo, f.Tree, f.BaseTree, f.BaseTree, before, n)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	var out []check.Run
+	for rows.Next() {
+		var run check.Run
+		var closed int64
+		var res check.Result
+		var status string
+		req, err := scanRequest(framed{rows, []any{&run.Seq}, []any{&closed, &run.Leased, &res.ID, &res.Tree, &res.KeyBase, &status, &res.Summary, &res.LogURL}})
+		if err != nil {
+			return nil, err
+		}
+		run.Request = req
+		if closed != 0 {
+			run.ClosedAt = fromMicro(closed)
+		}
+		if res.ID != 0 {
+			res.RequestID, res.Repo, res.Hash, res.Env, res.Status = req.ID, req.Repo, req.Hash, req.Env, check.Status(status)
+			run.Result = &res
+		}
+		out = append(out, run)
 	}
 	return out, rows.Err()
 }

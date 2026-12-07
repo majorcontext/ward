@@ -18,6 +18,7 @@ func (s *Store) InsertLand(_ context.Context, l land.Land) error {
 	}
 	c := clone(l)
 	s.lands = append(s.lands, &c)
+	s.stamp("land:" + l.ID)
 	return nil
 }
 
@@ -81,6 +82,21 @@ func (s *Store) LastEndedLand(_ context.Context, key land.Key, branch string) (l
 		}
 	}
 	return land.Land{}, time.Time{}, false, nil
+}
+
+func (s *Store) ListLands(_ context.Context, f land.ListFilter, before int64, n int) ([]land.Listed, error) {
+	defer s.lock()()
+	var out []land.Listed
+	for _, l := range slices.Backward(s.lands) {
+		seq := s.seq["land:"+l.ID]
+		if len(out) == n {
+			break
+		}
+		if l.Repo == f.Repo && (f.Ref == "" || l.Ref == f.Ref) && (f.State == "" || l.State == f.State) && (before <= 0 || seq < before) {
+			out = append(out, land.Listed{Seq: seq, Land: clone(*l)})
+		}
+	}
+	return out, nil
 }
 
 func (s *Store) UnfinishedKeys(context.Context) ([]land.Key, error) {

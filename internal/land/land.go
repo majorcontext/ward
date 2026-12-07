@@ -351,6 +351,10 @@ func (s *Service) Repeat(ctx context.Context, req Request) (Land, bool, error) {
 	return l, true, nil
 }
 
+func (s *Service) List(ctx context.Context, f ListFilter, before int64, n int) ([]Listed, error) {
+	return s.store.ListLands(ctx, f, before, n)
+}
+
 // Get returns a land. The baseline state is known, or the state of the land now when known is empty. With a positive wait,
 // Get returns when the state differs from the baseline, or when the wait ends. It reads the store again every
 // check.PollEvery on the injected clock, so the answer does not depend on which process made the change.

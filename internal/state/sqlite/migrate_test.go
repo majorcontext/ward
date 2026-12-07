@@ -60,8 +60,8 @@ func TestOpenMigratesAFileOfTheEarlierRelease(t *testing.T) {
 	if n, err := s.Prune(t.Context(), now); err != nil || n != 0 {
 		t.Fatalf("prune at the upgrade = %d, %v: rows that predate the upgrade must outlive one retention period", n, err)
 	}
-	if n, err := s.Prune(t.Context(), now.Add(time.Second)); err != nil || n != 2 {
-		t.Fatalf("prune after the upgrade = %d, %v, want the ended land and the closed request", n, err)
+	if n, err := s.Prune(t.Context(), now.Add(time.Second)); err != nil || n != 1 {
+		t.Fatalf("prune after the upgrade = %d, %v, want the ended land; the newest request stays", n, err)
 	}
 }
 

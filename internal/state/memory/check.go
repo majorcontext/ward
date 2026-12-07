@@ -46,6 +46,32 @@ func (s *Store) insertRequest(r check.Request) {
 	r = clone(r)
 	r.Open = true
 	s.requests = append(s.requests, &r)
+	s.stamp("request:" + r.ID)
+}
+
+func (s *Store) Runs(_ context.Context, f check.RunFilter, before int64, n int, now time.Time) ([]check.Run, error) {
+	defer s.lock()()
+	var out []check.Run
+	for _, r := range slices.Backward(s.requests) {
+		if len(out) == n {
+			break
+		}
+		seq := s.seq["request:"+r.ID]
+		if r.Repo != f.Repo || r.Tree != f.Tree || f.BaseTree != "" && r.BaseTree != f.BaseTree || before > 0 && seq >= before {
+			continue
+		}
+		run := check.Run{Seq: seq, Request: clone(*r), ClosedAt: s.closedAt[r.ID]}
+		for _, l := range s.leases {
+			run.Leased = run.Leased || l.request == r.ID && l.until.After(now)
+		}
+		for _, res := range s.results {
+			if res.RequestID == r.ID {
+				run.Result = &res
+			}
+		}
+		out = append(out, run)
+	}
+	return out, nil
 }
 
 var errDuplicateRequest = errors.New("memory: duplicate request id")
@@ -239,10 +265,15 @@ func micro(t time.Time) int64 {
 func (s *Store) Prune(_ context.Context, before time.Time) (int64, error) {
 	defer s.lock()()
 	var n int64
+	newest := ""
+	if len(s.requests) > 0 {
+		newest = s.requests[len(s.requests)-1].ID
+	}
 	s.requests = slices.DeleteFunc(s.requests, func(r *check.Request) bool {
-		gone := !r.Open && micro(s.closedAt[r.ID]) < micro(before)
+		gone := !r.Open && micro(s.closedAt[r.ID]) < micro(before) && r.ID != newest
 		if gone {
 			delete(s.closedAt, r.ID)
+			delete(s.seq, "request:"+r.ID)
 			n++
 		}
 		return gone
@@ -259,6 +290,7 @@ func (s *Store) Prune(_ context.Context, before time.Time) (int64, error) {
 		gone := l.State.Ended() && micro(s.endedAt[l.ID]) < micro(before)
 		if gone {
 			delete(s.endedAt, l.ID)
+			delete(s.seq, "land:"+l.ID)
 			n++
 		}
 		return gone

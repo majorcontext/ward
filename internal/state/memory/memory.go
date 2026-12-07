@@ -49,12 +49,19 @@ type Store struct {
 	now      func() time.Time
 	closedAt map[string]time.Time
 	endedAt  map[string]time.Time
+	seq      map[string]int64
+	lastSeq  int64
 }
 
 type Option func(*Store)
 
 // WithClock sets the clock that stamps the end of a land and the close of a check request. The default is the wall clock.
 func WithClock(now func() time.Time) Option { return func(s *Store) { s.now = now } }
+
+func (s *Store) stamp(key string) {
+	s.lastSeq++
+	s.seq[key] = s.lastSeq
+}
 
 // New returns an empty store.
 func New(opts ...Option) *Store {
@@ -71,6 +78,7 @@ func New(opts ...Option) *Store {
 		now:         time.Now,
 		closedAt:    map[string]time.Time{},
 		endedAt:     map[string]time.Time{},
+		seq:         map[string]int64{},
 	}
 	for _, o := range opts {
 		o(s)

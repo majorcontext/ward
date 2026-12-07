@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"math"
 	"time"
 
 	"github.com/majorcontext/ward/internal/land"
@@ -109,6 +110,31 @@ func (s *Store) LastEndedLand(ctx context.Context, key land.Key, branch string) 
 		return land.Land{}, time.Time{}, false, err
 	}
 	return l, fromMicro(at), true, nil
+}
+
+func (s *Store) ListLands(ctx context.Context, f land.ListFilter, before int64, n int) ([]land.Listed, error) {
+	if before <= 0 {
+		before = math.MaxInt64
+	}
+	rows, err := s.q.QueryContext(ctx, `SELECT seq, body FROM lands WHERE repo = ? AND (? = '' OR ref = ?) AND (? = '' OR json_extract(body, '$.state') = ?) AND seq < ? ORDER BY seq DESC LIMIT ?`,
+		f.Repo, f.Ref, f.Ref, string(f.State), string(f.State), before, n)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	var out []land.Listed
+	for rows.Next() {
+		var it land.Listed
+		var raw string
+		if err := rows.Scan(&it.Seq, &raw); err != nil {
+			return nil, err
+		}
+		if err := json.Unmarshal([]byte(raw), &it.Land); err != nil {
+			return nil, err
+		}
+		out = append(out, it)
+	}
+	return out, rows.Err()
 }
 
 func (s *Store) UnfinishedKeys(ctx context.Context) ([]land.Key, error) {

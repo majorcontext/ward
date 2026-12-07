@@ -197,4 +197,27 @@ func Run(t *testing.T, newStore func(t *testing.T) land.Store) {
 			t.Fatalf("a branch with no land: %v %v", ok, err)
 		}
 	})
+	t.Run("a list of lands is newest first, filtered and paged by sequence", func(t *testing.T) {
+		s := newStore(t)
+		done := mk("b", "r", "main")
+		for _, l := range []land.Land{mk("a", "r", "main"), done, mk("c", "r", "dev"), mk("x", "q", "main")} {
+			if err := s.InsertLand(ctx, l); err != nil {
+				t.Fatal(err)
+			}
+		}
+		done.State = land.Landed
+		if err := s.SaveLands(ctx, done); err != nil {
+			t.Fatal(err)
+		}
+		all, err := s.ListLands(ctx, land.ListFilter{Repo: "r"}, 0, 10)
+		if err != nil || len(all) != 3 || all[0].Land.ID != "c" || all[1].Land.ID != "b" || all[2].Land.ID != "a" || all[1].Land.State != land.Landed {
+			t.Fatalf("lands of r = %+v, %v", all, err)
+		}
+		if next, _ := s.ListLands(ctx, land.ListFilter{Repo: "r"}, all[0].Seq, 1); len(next) != 1 || next[0].Land.ID != "b" {
+			t.Fatalf("page after c = %+v", next)
+		}
+		if got, _ := s.ListLands(ctx, land.ListFilter{Repo: "r", Ref: "main", State: land.Queued}, 0, 10); len(got) != 1 || got[0].Land.ID != "a" {
+			t.Fatalf("queued lands of main = %+v", got)
+		}
+	})
 }

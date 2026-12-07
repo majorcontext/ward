@@ -51,6 +51,16 @@ type Result struct {
 	LogURL    string
 }
 
+type RunFilter struct{ Repo, Tree, BaseTree string }
+
+type Run struct {
+	Seq      int64
+	Request  Request
+	ClosedAt time.Time
+	Leased   bool
+	Result   *Result
+}
+
 type Key struct{ Repo, Tree, Hash, Env, KeyBase string }
 
 func (r Request) Key() Key { return Key{r.Repo, cmp.Or(r.KeyTree, r.Tree), r.Hash, r.Env, r.KeyBase} }
@@ -82,6 +92,7 @@ type Store interface {
 	AddResult(ctx context.Context, r Result) (bool, error)
 	// Results returns the results of one key, oldest first.
 	Results(ctx context.Context, repo, tree, hash, env, keyBase string) ([]Result, error)
+	Runs(ctx context.Context, f RunFilter, before int64, n int, now time.Time) ([]Run, error)
 	MaxResultID(ctx context.Context) (int64, error)
 	// Lease gives kid, under leaseID, the oldest open request of one of repos that has no live lease, until the time until.
 	// A lease that passed its time is dead, so its request is leasable again with the same ID. The returned request has
