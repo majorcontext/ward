@@ -50,8 +50,8 @@ trustedKeysSecret:
 mirrors: []
 
 # runners lists the check runners, one for each repository. Each has repo, kids (the runner identities that may lease its
-# checks), optional minIsolation (gvisor by default, or container) and env. env is the environment text of the runner, such as
-# an image digest.
+# checks), optional minIsolation (gvisor by default, or container), optional egressChecks (the names of the checks that may
+# have "egress":true) and env. env is the environment text of the runner, such as an image digest.
 runners: []
 
 # landRefs lists the ref patterns that a land may name (a ref name, or a prefix that ends in *). It sets WARD_LAND_REFS.

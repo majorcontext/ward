@@ -30,4 +30,5 @@ runners:
   - repo: native:widgets
     kids: [metal-1]
     minIsolation: container
+    egressChecks: [review]
     env: sha256:1111111111111111111111111111111111111111111111111111111111111111

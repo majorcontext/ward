@@ -61,6 +61,10 @@ jobs:
       - run: |
           helm template ward charts/ward -f charts/ward/ci/values.yaml | grep -A1 WARD_RUNNERS | grep -q '\\"kids\\"'
       - run: |
+          helm template ward charts/ward -f charts/ward/ci/values.yaml | grep -A1 WARD_RUNNERS | grep -q '\\"egress_checks\\":\[\\"review\\"\]'
+      - run: |
+          helm template ward charts/ward -f charts/ward/ci/values.yaml --set-json 'waivedChecks=[{"repo":"native:widgets","ref":"main","checks":["review"],"until":"2026-01-01T00:00:00Z"}]' | grep -A1 WARD_WAIVED_CHECKS | grep -q '\\"until\\"'
+      - run: |
           ! helm template ward charts/ward -f charts/ward/ci/values.yaml | grep -A1 WARD_RUNNERS | grep -Eq 'secret_file|\\"url\\"'
       - run: |
           ! helm template ward charts/ward -f charts/ward/ci/no-mirrors.yaml --set 'mirrors[0].name=m' --set 'mirrors[0].repo=native:r' --set 'mirrors[0].remote=https://h/r.git' --set 'mirrors[0].refs={main}' --set publicUrl=http://w --set hookSecret.name=h

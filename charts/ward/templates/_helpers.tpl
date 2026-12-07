@@ -49,6 +49,7 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 {{- range $r := .Values.runners -}}
 {{- $e := dict "repo" (required "runner: repo is required" $r.repo) "kids" (required (printf "runner %s: kids is required" $r.repo) $r.kids) "env" (default "" $r.env) -}}
 {{- if $r.minIsolation }}{{ $_ := set $e "min_isolation" $r.minIsolation }}{{ end -}}
+{{- if $r.egressChecks }}{{ $_ := set $e "egress_checks" $r.egressChecks }}{{ end -}}
 {{- $out = append $out $e -}}
 {{- end -}}
 {{- toJson $out -}}
