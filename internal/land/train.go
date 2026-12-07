@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"time"
 
 	"go.opentelemetry.io/otel/attribute"
 
@@ -171,6 +172,9 @@ func (s *Service) trial(ctx context.Context, reader, merger *client.Client, k Ke
 		if err != nil {
 			if i == 0 {
 				end(err)
+				if out, ok := s.deletedByALand(ctx, ls[0], err); ok {
+					return nil, out
+				}
 				return nil, s.refusal(ctx, err)
 			}
 			break
@@ -206,6 +210,21 @@ func (s *Service) trial(ctx context.Context, reader, merger *client.Client, k Ke
 		ms[i].item = item
 	}
 	return ms, outcome{}
+}
+
+func (s *Service) deletedByALand(ctx context.Context, l Land, err error) (outcome, bool) {
+	if !errors.Is(err, client.ErrNotFound) {
+		return outcome{}, false
+	}
+	prev, at, ok, err := s.store.LastEndedLand(ctx, Key{l.Repo, l.Ref}, l.Branch)
+	if err != nil {
+		return s.storeFailure(ctx, err), true
+	}
+	if !ok || prev.State != Landed || !prev.BranchDeleted {
+		return outcome{}, false
+	}
+	msg := fmt.Sprintf("the branch does not exist; land %s landed it and deleted it at %s", prev.ID, at.UTC().Format(time.RFC3339))
+	return outcome{kind: failed, err: &Error{Code: CodeInvalid, Message: msg}}, true
 }
 
 // trialFailure maps a change that did not land in a trial to the end of its land.

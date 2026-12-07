@@ -250,6 +250,24 @@ func TestLandRefusesAtEnqueueAChangeThatIsTooLargeForOneLand(t *testing.T) {
 	}
 }
 
+func TestLandOfABranchThatALandDeletedNamesThatLand(t *testing.T) {
+	h := newLandHarness(t)
+	p := h.startWard(wardOpts{noMirror: true})
+	h.branchFrom(h.seedMain(), "feature/x", "c.txt", "c\n")
+	h.protectMain()
+	first := h.awaitLand(p, h.postLand(p, "", "feature/x", map[string]any{"delete_branch": true}).ID, "landed")
+	again := h.awaitLand(p, h.postLand(p, "", "feature/x", nil).ID, "failed")
+	want := "the branch does not exist; land " + first.ID + " landed it and deleted it at "
+	if again.Error.Code != "land_invalid" || !strings.HasPrefix(again.Error.Message, want) {
+		t.Fatalf("land again = %+v, want land_invalid %q", again.Error, want)
+	}
+	if at := strings.TrimPrefix(again.Error.Message, want); !strings.HasSuffix(at, "Z") {
+		t.Fatalf("time of the message %q, want UTC", at)
+	} else if _, err := time.Parse(time.RFC3339, at); err != nil {
+		t.Fatalf("time of the message: %v", err)
+	}
+}
+
 func TestLandGrantsNameOnlyTheRefThatTheCallMoves(t *testing.T) {
 	h := newLandHarness(t)
 	p := h.startWard(wardOpts{noMirror: true, proxied: true})

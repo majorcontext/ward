@@ -3,6 +3,8 @@ package memory
 import (
 	"context"
 	"errors"
+	"slices"
+	"time"
 
 	"github.com/majorcontext/ward/internal/land"
 )
@@ -69,6 +71,16 @@ func (s *Store) SaveLands(_ context.Context, ls ...land.Land) error {
 		}
 	}
 	return nil
+}
+
+func (s *Store) LastEndedLand(_ context.Context, key land.Key, branch string) (land.Land, time.Time, bool, error) {
+	defer s.lock()()
+	for _, l := range slices.Backward(s.lands) {
+		if l.Repo == key.Repo && l.Ref == key.Ref && l.Branch == branch && l.State.Ended() {
+			return clone(*l), s.endedAt[l.ID], true, nil
+		}
+	}
+	return land.Land{}, time.Time{}, false, nil
 }
 
 func (s *Store) UnfinishedKeys(context.Context) ([]land.Key, error) {

@@ -112,4 +112,5 @@ type Store interface {
 	SaveLands(ctx context.Context, ls ...Land) error
 	// UnfinishedKeys returns the key of every land that has not ended.
 	UnfinishedKeys(ctx context.Context) ([]Key, error)
+	LastEndedLand(ctx context.Context, key Key, branch string) (Land, time.Time, bool, error)
 }

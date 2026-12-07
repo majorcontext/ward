@@ -173,4 +173,28 @@ func Run(t *testing.T, newStore func(t *testing.T) land.Store) {
 			t.Fatalf("keys = %v, %v", got, err)
 		}
 	})
+	t.Run("the last ended land of a branch is the newest one of its key that ended", func(t *testing.T) {
+		s := newStore(t)
+		other := mk("x", "r", "main")
+		other.Branch = "c"
+		ls := []land.Land{mk("a", "r", "main"), mk("b", "r", "main"), mk("d", "r", "dev"), other, mk("open", "r", "main")}
+		for i, l := range ls {
+			if err := s.InsertLand(ctx, l); err != nil {
+				t.Fatal(err)
+			}
+			if l.ID != "open" {
+				ls[i].State = land.Landed
+				if err := s.SaveLands(ctx, ls[i]); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+		got, at, ok, err := s.LastEndedLand(ctx, land.Key{Repo: "r", Ref: "main"}, "b")
+		if err != nil || !ok || got.ID != "b" || got.State != land.Landed || at.IsZero() {
+			t.Fatalf("last ended land = %s %s %v %v, want b", got.ID, at, ok, err)
+		}
+		if _, _, ok, err := s.LastEndedLand(ctx, land.Key{Repo: "r", Ref: "main"}, "none"); ok || err != nil {
+			t.Fatalf("a branch with no land: %v %v", ok, err)
+		}
+	})
 }
