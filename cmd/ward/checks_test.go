@@ -807,3 +807,49 @@ func TestLandResumedAfterARestartIsJudgedByTheRequiredChecksOfTheNewConfiguratio
 		t.Fatalf("land = %+v, main %s, base %s: a land that passed the saved checks must still lack the check that the new configuration requires", failed, h.mainTip(), base)
 	}
 }
+
+func TestLandIsRefusedWhenItLeavesABrokenCheckFile(t *testing.T) {
+	t.Parallel()
+	review := `{"checks":[{"name":"review","run":["make","review"],"timeout_seconds":60}]}`
+	for name, c := range map[string]struct{ tip, file, required, code, message string }{
+		"the file does not parse":         {"", `{"checks":[`, "", "land_invalid", "the check file of the change"},
+		"a rule of the file is broken":    {"", `{"checks":[{"name":"Unit","run":["x"]}]}`, "", "land_invalid", "name must be"},
+		"the file has an unknown field":   {"", `{"checks":[],"extra":1}`, "", "land_invalid", "does not parse"},
+		"the file drops a required check": {review, `{"checks":[]}`, requireReview, "required_check_missing", `"review"`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h, run := newLandHarness(t), newRunner(t)
+			p := h.startWard(wardOpts{noMirror: true, runner: run, required: c.required})
+			base := h.seedMain()
+			if c.tip != "" {
+				base = h.seedChecked(c.tip)
+			}
+			h.branchFrom(base, "feature/x", ".ward/checks.json", c.file)
+			id := h.postLand(p, "main", "feature/x", nil).ID
+			l := landState{State: "queued"}
+			for l.State == "queued" {
+				_, l = p.landGet(h.landToken(h.repo), id, "?wait=30&state=queued")
+			}
+			if l.State != "failed" || l.Error.Code != c.code || !strings.Contains(l.Error.Message, c.message) || h.mainTip() != base || len(run.extra()) != 0 {
+				t.Fatalf("land = %+v, error %+v", l, l.Error)
+			}
+		})
+	}
+}
+
+func TestLandResumedAfterARestartIsRefusedWhenItsFileLacksANewlyRequiredCheck(t *testing.T) {
+	h, run := newLandHarness(t), newRunner(t)
+	p := h.startWard(wardOpts{noMirror: true, runner: run})
+	base := h.seedChecked(`{"checks":[{"name":"review","run":["make","review"],"timeout_seconds":60}]}`)
+	h.branchFrom(base, "feature/x", ".ward/checks.json", unitChecks)
+	l := h.postLand(p, "main", "feature/x", nil)
+	req := run.next()
+	h.awaitLand(p, l.ID, "checking")
+	p.stop()
+
+	p = h.startWard(wardOpts{noMirror: true, runner: run, required: requireReview})
+	p.answer(req, "pass", "ok")
+	if failed := h.awaitLand(p, l.ID, "failed"); failed.Error.Code != "required_check_missing" || h.mainTip() != base {
+		t.Fatalf("land = %+v: its own check file lacks the check that the new configuration requires", failed)
+	}
+}

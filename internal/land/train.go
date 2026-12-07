@@ -60,7 +60,10 @@ func (s *Service) runTrain(ctx context.Context, k Key, ls []Land) error {
 	if trialErr.kind != proceed {
 		return s.conclude(ctx, &ls[0], trialErr)
 	}
-	ms = s.policies(ctx, reader, k, checks, ms)
+	ms, out := s.policies(ctx, reader, k, checks, ms)
+	if out.kind != proceed {
+		return s.conclude(ctx, ms[0].l, out)
+	}
 	judged := slices.ContainsFunc(ms, func(m *member) bool { return len(m.checks) > 0 })
 	if judged {
 		if err := s.starts(ctx, reader, tip.Commit, ms); err != nil {
@@ -89,6 +92,16 @@ func (s *Service) resume(ctx context.Context, k Key, ls []Land) error {
 			break
 		}
 	}
+	reader := s.client(grant.ScopeRead, k.Repo)
+	for i, m := range ms {
+		if _, out := s.leaves(ctx, reader, k, m.item.Tip); out.kind != proceed {
+			if i == 0 {
+				return s.conclude(ctx, ms[0].l, out, append(lands(ms[1:]), after...)...)
+			}
+			ms, after = ms[:i], append(lands(ms[i:]), after...)
+			break
+		}
+	}
 	merger := s.client(grant.ScopeMerge, k.Repo, k.Ref)
 	if _, ok := s.checks.Runner(k.Repo); !ok {
 		switch i := slices.IndexFunc(ms, func(m *member) bool { return len(m.checks) > 0 }); {
@@ -102,7 +115,11 @@ func (s *Service) resume(ctx context.Context, k Key, ls []Land) error {
 }
 
 func requiredMissing(name string) outcome {
-	return outcome{kind: failed, err: &Error{Code: CodeRequired, Message: fmt.Sprintf("the check file of the ref has no check %q", name), Details: map[string]any{"check": name}}}
+	return missingIn("ref", name)
+}
+
+func missingIn(whose, name string) outcome {
+	return outcome{kind: failed, err: &Error{Code: CodeRequired, Message: fmt.Sprintf("the check file of the %s has no check %q", whose, name), Details: map[string]any{"check": name}}}
 }
 
 func (s *Service) judgeAndLand(ctx context.Context, merger *client.Client, ms []*member, after ...*Land) error {
@@ -198,20 +215,46 @@ func trialFailure(s *Service, item api.TrialItem) outcome {
 	return outcome{kind: failed, err: &Error{Code: CodeInternal, Message: "internal error"}}
 }
 
-// policies sets the checks of each member. The first member is judged by the check file of the tip, and each later member
-// by the check file of the trial commit before it, because a member that changes the file changes the rules of the members
-// after it. A member that has no readable file, or needs a runner that the repository lacks, ends the train before it: it is
-// judged when it is first, against the real tip.
-func (s *Service) policies(ctx context.Context, reader *client.Client, k Key, first []check.Check, ms []*member) []*member {
+// policies sets the checks of each member and refuses a member that would leave a check file under which the ref cannot
+// land again. The first member is judged by the check file of the tip, and each later member by the check file of the trial
+// commit before it, because a member that changes the file changes the rules of the members after it. The file of the trial
+// commit of each member must parse and hold every required check. A first member whose file does not is the outcome that
+// applies to it. A later member whose file does not, that has no readable file, or whose checks need a runner that the
+// repository lacks ends the train before it: it is judged when it is first, against the real tip.
+func (s *Service) policies(ctx context.Context, reader *client.Client, k Key, first []check.Check, ms []*member) ([]*member, outcome) {
 	ms[0].checks = first
-	for i := 1; i < len(ms); i++ {
-		checks, err := requiredChecks(ctx, reader, k.Repo, ms[i-1].item.Tip)
-		if _, hasRunner := s.checks.Runner(k.Repo); err != nil || len(checks) > 0 && !hasRunner || s.missingCheck(k, checks) != "" {
-			return ms[:i]
+	_, hasRunner := s.checks.Runner(k.Repo)
+	for i, m := range ms {
+		checks, out := s.leaves(ctx, reader, k, m.item.Tip)
+		switch {
+		case out.kind != proceed && i > 0:
+			return ms[:i], outcome{}
+		case out.kind != proceed:
+			return ms, out
+		case i+1 < len(ms) && len(checks) > 0 && !hasRunner:
+			return ms[:i+1], outcome{}
+		case i+1 < len(ms):
+			ms[i+1].checks = checks
 		}
-		ms[i].checks = checks
 	}
-	return ms
+	return ms, outcome{}
+}
+
+// leaves reads the check file that a member would leave on the ref, at the trial commit of the member. A file that does not
+// parse, breaks a rule or lacks a required check fails the member.
+func (s *Service) leaves(ctx context.Context, reader *client.Client, k Key, tip string) ([]check.Check, outcome) {
+	checks, err := requiredChecks(ctx, reader, k.Repo, tip)
+	var fileErr fileError
+	switch {
+	case errors.As(err, &fileErr):
+		return nil, outcome{kind: failed, err: &Error{Code: CodeInvalid, Message: "the check file of the change: " + fileErr.Error()}}
+	case err != nil:
+		return nil, s.refusal(ctx, err)
+	}
+	if name := s.missingCheck(k, checks); name != "" {
+		return nil, missingIn("change", name)
+	}
+	return checks, outcome{}
 }
 
 // starts sets the commit and the tree that each member starts from.
