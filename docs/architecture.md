@@ -630,6 +630,25 @@ The queue orders approved change requests for a target ref. It builds on the que
 
 Checks (see Checks) are flat: each runs alone, and the runner runs them. A pipeline adds jobs with dependencies and artifacts that pass between them. It extends the check file and keeps the result key, so a job whose inputs did not change reuses its pass.
 
+### Diff key
+
+A check with `"key":"diff"` has the key `(repo, diff ID, check hash, env)` in place of the result key of Checks. The diff ID names the change itself, so a land whose change is the same after a rebase reuses the pass. It is not the patch ID of git: it names blobs, not the lines of a patch, so it does not depend on context lines, on the diff algorithm or on whitespace rules.
+
+ward computes the diff ID from `base_tree` and `tree` of the request, with the tree routes of motte:
+
+1. It flattens each tree into the list of its entries that are not trees, each with its full path: a blob (mode 100644 or 100755), a symbolic link (120000) or a submodule (160000). It compares the two lists by path. A path that only one list has is an addition or a deletion. A path whose old and new entries have the same mode and the same object is not listed. So a directory that exists on one side only lists each entry below it, and a file `a` that becomes a directory with the file `a/b` is the deletion of `a` and the addition of `a/b`, and the reverse is the deletion of `a/b` and the addition of `a`. A rename is a deletion and an addition.
+2. For each path it writes the record `<path> NUL <old mode> SP <old object> SP <new mode> SP <new object> LF`. `<path>` is the full path in bytes, with `/` between its parts. A mode is the octal text of git without leading zeros. An object is the 40 lowercase hex characters of its ID. The side that does not exist has the mode `0` and an object of 40 zeros. A change between a blob, a symbolic link and a submodule at one path, such as a file that becomes a symbolic link, is one record with both sides. A path can hold LF, and the NUL after it ends it, so the records are not ambiguous.
+3. It sorts the records by `<path>` as bytes and joins them.
+4. The diff ID is the lowercase hex SHA-256 of the result. The diff ID of two equal trees is the SHA-256 of no bytes.
+
+The old side of each record is part of the diff ID. So a change on a new base where another writer changed a path that the change also touches gets a new diff ID and is checked again, and a change whose paths are the same on the new base keeps its pass. Two changes with the same records have the same diff ID whatever their base: that is the purpose and also the limit. `"key":"diff"` says that the verdict depends only on what the change adds and removes, such as a code review of the diff, and not on the code around it. A check that builds or tests the tree keeps the key `tree` or `change`.
+
+ward visits at most 1000000 tree entries and asks motte for at most 10000 entries in each call, as the runner does for the diff text. A change over that bound, and a request without `base_tree`, get the key of `"key":"change"` for that request, so a large change is still checked and never reuses a pass by mistake. ward never refuses a land because its change is large.
+
+The tree is not part of the key. The state store keeps the key of a diff check with `diff:<diff ID>` in place of the tree and with no base tree, so a result, the search for a pass and the search for an open request of the same key all ignore the trees. The request keeps `tree`, `commit`, `base` and `base_tree` beside its key, because the runner needs them, and it is the same request as for `change`: the runner gives the check the diff text as it does for any check. The hash object of the check has the member `"key":"diff"` after `timeout_seconds`, as for `change`. A runner that knows the member `key` runs a diff check with no change, because it does not read the value. The check file accepts `"tree"`, `"change"` or `"diff"`, and the message for any other value says `key must be "tree", "change" or "diff"`.
+
+The contract tests will cover: a diff check that passes and is not asked again for the same change on a new base that moved another path; a new base that changed a path that the change touches, which asks again; a change that differs in one blob, which asks again; a change that differs only in a mode, which asks again; a rename, which asks again; a directory that a change adds, whose records list each file below it; a file that becomes a directory and a directory that becomes a file; a change over the bound and a request without `base_tree`, which get the change key; and a golden diff ID of a fixed pair of trees that holds each kind of record and a path with LF, so another implementation can check its records.
+
 ### Vanity Go import host
 
 ward answers the `go-import` meta tag for a configured domain, so `go get` for a vanity import path resolves to the git smart HTTP URL of a motte repository (see Git smart HTTP of motte). The host serves the meta tag only, and the `go` tool fetches the code from motte with a credential that the caller supplies.
