@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"net/http"
 	"os"
@@ -38,6 +39,7 @@ type Options struct {
 	// Fetch writes the files of req.Tree into dir with the motte read grants of grant. It must not follow a link that the tree
 	// holds.
 	Fetch   func(ctx context.Context, req runnerproto.Request, grant GrantFunc, dir string) error
+	Diff    func(ctx context.Context, req runnerproto.Request, grant GrantFunc, limit int64) ([]byte, error)
 	Sandbox sandbox.Sandbox
 	// Concurrency is the most leases that the runner holds at one time.
 	Concurrency int
@@ -119,8 +121,18 @@ func (r *Runner) work(ctx context.Context, req runnerproto.Request, grant GrantF
 	if err != nil {
 		return "", "", "", err
 	}
-	out := &tail{max: logTail}
-	o, err := r.o.Sandbox.Run(ctx, sandbox.Spec{Dir: dir, Cache: cache, Argv: req.Check.Run, Timeout: time.Duration(req.Check.TimeoutSeconds) * time.Second, Output: out})
+	spec := sandbox.Spec{Dir: dir, Cache: cache, Argv: req.Check.Run, Timeout: time.Duration(req.Check.TimeoutSeconds) * time.Second, Output: &tail{max: logTail}}
+	if spec.Diff, err = r.diff(fetchCtx, req, grant, dir); err != nil {
+		spec.Env = append(spec.Env, "WARD_DIFF_FILE=", "WARD_DIFF_ERROR="+err.Error())
+	} else {
+		defer func() {
+			if err := os.Remove(spec.Diff); err != nil {
+				r.o.Log.Error("diff not removed", "path", spec.Diff, "error", err.Error())
+			}
+		}()
+	}
+	out := spec.Output.(*tail)
+	o, err := r.o.Sandbox.Run(ctx, spec)
 	switch {
 	case err != nil:
 		return "", "", "", err
@@ -130,6 +142,31 @@ func (r *Runner) work(ctx context.Context, req runnerproto.Request, grant GrantF
 		return runnerproto.Fail, fmt.Sprintf("exit code %d", o.ExitCode), out.String(), nil
 	}
 	return runnerproto.Pass, "exit code 0", out.String(), nil
+}
+
+func (r *Runner) diff(ctx context.Context, req runnerproto.Request, grant GrantFunc, checkout string) (string, error) {
+	if r.o.Diff == nil {
+		return "", errors.New("the runner gives no diff")
+	}
+	d, err := r.o.Diff(ctx, req, grant, DefaultDiffLimit)
+	switch {
+	case errors.Is(err, ErrDiffTooLarge), errors.Is(err, ErrNoBase):
+		return "", err
+	case err != nil:
+		return "", fmt.Errorf("diff failed: %w", err)
+	}
+	path := checkout + ".diff"
+	err = os.WriteFile(path, d, 0o644)
+	if err == nil {
+		err = os.Chmod(path, 0o644)
+	}
+	if err != nil {
+		if rm := os.Remove(path); rm != nil && !errors.Is(rm, fs.ErrNotExist) {
+			r.o.Log.Error("diff not removed", "path", path, "error", rm.Error())
+		}
+		return "", fmt.Errorf("diff failed: %w", err)
+	}
+	return path, nil
 }
 
 // cacheDir returns the cache directory of the repository and env of req, and makes it. Two repositories never share one.

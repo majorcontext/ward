@@ -25,8 +25,12 @@ func (Sandbox) Run(ctx context.Context, spec sandbox.Spec) (sandbox.Outcome, err
 	defer cancel()
 	cmd := exec.Command(spec.Argv[0], spec.Argv[1:]...)
 	cmd.Dir, cmd.Stdout, cmd.Stderr = spec.Dir, spec.Output, spec.Output
+	cmd.Env = append(os.Environ(), spec.Env...)
 	if spec.Cache != "" {
-		cmd.Env = append(os.Environ(), sandbox.CacheEnv(spec.Cache)...)
+		cmd.Env = append(cmd.Env, sandbox.CacheEnv(spec.Cache)...)
+	}
+	if spec.Diff != "" {
+		cmd.Env = append(cmd.Env, "WARD_DIFF_FILE="+spec.Diff)
 	}
 	err := procgroup.Run(runCtx, cmd, nil)
 	var exit *exec.ExitError

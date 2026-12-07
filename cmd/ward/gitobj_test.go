@@ -26,7 +26,7 @@ func newObj(kind string, data []byte) gitObj {
 	return gitObj{kind: kind, data: data, id: fmt.Sprintf("%x", sum), raw: sum}
 }
 
-// treeObjs returns the objects of files and the tree that holds them. A name with a slash is a file in a directory.
+// treeObjs returns the objects of files and the tree that holds them. A name with a slash is a file in a directory, and content with the prefix "symlink:" is a symbolic link.
 func treeObjs(files map[string]string) ([]gitObj, gitObj) {
 	type entry struct{ sort, mode, name, raw string }
 	dirs := map[string]map[string]string{}
@@ -40,9 +40,13 @@ func treeObjs(files map[string]string) ([]gitObj, gitObj) {
 			dirs[dir][rest] = content
 			continue
 		}
+		mode := "100644"
+		if target, ok := strings.CutPrefix(content, "symlink:"); ok {
+			mode, content = "120000", target
+		}
 		b := newObj("blob", []byte(content))
 		objs = append(objs, b)
-		entries = append(entries, entry{n, "100644", n, string(b.raw[:])})
+		entries = append(entries, entry{n, mode, n, string(b.raw[:])})
 	}
 	for dir, sub := range dirs {
 		more, t := treeObjs(sub)

@@ -114,6 +114,12 @@ func (s *Sandbox) args(name string, spec sandbox.Spec) []string {
 			a = append(a, "-e", e)
 		}
 	}
+	if spec.Diff != "" {
+		a = append(a, "-v", spec.Diff+":"+sandbox.DiffMount+":ro", "-e", "WARD_DIFF_FILE="+sandbox.DiffMount)
+	}
+	for _, e := range spec.Env {
+		a = append(a, "-e", e)
+	}
 	if s.keepID {
 		a = append(a, "--userns", "keep-id")
 	}

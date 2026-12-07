@@ -85,6 +85,7 @@ func Load(getenv func(string) string) (Config, error) {
 			return runnerproto.MintRunnerToken(kid, key, "ward-runner", exp)
 		},
 		Fetch:       fetch.Fetch,
+		Diff:        fetch.Diff,
 		Sandbox:     sb,
 		Concurrency: conc,
 		WorkDir:     work,

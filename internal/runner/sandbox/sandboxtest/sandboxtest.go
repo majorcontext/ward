@@ -127,6 +127,17 @@ func Run(t *testing.T, impl Impl) {
 			t.Errorf("another cache saw the file: %+v", o)
 		}
 	})
+	t.Run("the diff and the variables reach the argv", func(t *testing.T) {
+		diff := filepath.Join(t.TempDir(), "diff.patch")
+		if err := os.WriteFile(diff, []byte("diff-content\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		var out syncBuffer
+		o, err := impl.New(t).Run(context.Background(), sandbox.Spec{Dir: tree(t), Argv: []string{"sh", "-c", `cat "$WARD_DIFF_FILE"; echo "$EXTRA"`}, Timeout: long, Output: &out, Diff: diff, Env: []string{"EXTRA=extra-value"}})
+		if err != nil || o.ExitCode != 0 || !strings.Contains(out.String(), "diff-content") || !strings.Contains(out.String(), "extra-value") {
+			t.Errorf("got %+v, %v and output %q", o, err, out.String())
+		}
+	})
 	t.Run("timeout kills the group", func(t *testing.T) {
 		done := make(chan sandbox.Outcome, 1)
 		go func() {
@@ -215,6 +226,17 @@ func Run(t *testing.T, impl Impl) {
 			}
 			if o, out := run(t, impl.New(t), tree(t), long, "test", "!", "-e", outside); o.ExitCode != 0 {
 				t.Errorf("the check saw a host file: %+v %q", o, out)
+			}
+		})
+		t.Run("the diff is read-only", func(t *testing.T) {
+			diff := filepath.Join(t.TempDir(), "diff.patch")
+			if err := os.WriteFile(diff, []byte("diff\n"), 0o666); err != nil || os.Chmod(diff, 0o666) != nil {
+				t.Fatal(err)
+			}
+			var out syncBuffer
+			o, err := impl.New(t).Run(context.Background(), sandbox.Spec{Dir: tree(t), Argv: []string{"sh", "-c", `echo changed > "$WARD_DIFF_FILE"`}, Timeout: long, Output: &out, Diff: diff})
+			if got, _ := os.ReadFile(diff); err != nil || o.ExitCode == 0 || string(got) != "diff\n" {
+				t.Errorf("a write to the diff: %+v, %v, file %q", o, err, got)
 			}
 		})
 	}

@@ -28,6 +28,7 @@ func (c tickClock) After(time.Duration) <-chan time.Time { return c.tick }
 type pullWard struct {
 	polls, renewals chan string
 	results         chan token.Claims
+	summaries       chan string
 	renewStatus     int
 	grantLife       time.Duration
 	grants          atomic.Int32
@@ -44,7 +45,7 @@ func generate(t testing.TB) *signing.Private {
 
 func newPullWard(t *testing.T, pub signing.Public, argv ...string) (*pullWard, string) {
 	t.Helper()
-	w := &pullWard{polls: make(chan string, 8), renewals: make(chan string, 8), results: make(chan token.Claims, 8), renewStatus: http.StatusOK, grantLife: time.Minute}
+	w := &pullWard{polls: make(chan string, 8), renewals: make(chan string, 8), results: make(chan token.Claims, 8), summaries: make(chan string, 8), renewStatus: http.StatusOK, grantLife: time.Minute}
 	v := token.NewVerifier(token.Key{Kid: "k", Public: pub, Scopes: []token.Scope{token.ScopeRunner, token.ScopeCheck}})
 	first := true
 	mux := http.NewServeMux()
@@ -84,6 +85,9 @@ func newPullWard(t *testing.T, pub signing.Public, argv ...string) (*pullWard, s
 			rw.WriteHeader(http.StatusUnauthorized)
 			return
 		}
+		var res runnerproto.Result
+		_ = json.NewDecoder(r.Body).Decode(&res)
+		w.summaries <- res.Summary
 		w.results <- c
 	})
 	srv := httptest.NewServer(mux)
@@ -198,6 +202,28 @@ func TestPullFetchesAGrantForTheLeaseAndDropsItWhenTheLeaseIsLost(t *testing.T) 
 			before := w.grants.Load()
 			if g, err := grant(t.Context()); err == nil || w.grants.Load() != before {
 				t.Fatalf("grant after the lease was lost = %q, %v, %d fetches: want an error and no fetch", g, err, w.grants.Load()-before)
+			}
+		})
+	}
+}
+
+func TestPullGivesTheCheckTheDiffOrTheReasonThatItHasNone(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		diff string
+		err  error
+		want string
+	}{"a diff": {"the-diff", nil, "the-diff"}, "a diff over the limit": {"", runner.ErrDiffTooLarge, "file=[] error: diff too large"}, "no base": {"", runner.ErrNoBase, "file=[] error: the request has no base"}} {
+		t.Run(name, func(t *testing.T) {
+			key := generate(t)
+			w, url := newPullWard(t, key.Public(), "sh", "-c", `cat "$WARD_DIFF_FILE" 2>/dev/null; echo "file=[${WARD_DIFF_FILE-unset}] error: $WARD_DIFF_ERROR"`)
+			startPull(t, url, key, tickClock{make(chan time.Time)}, func(o *runner.Options) {
+				o.Diff = func(context.Context, runnerproto.Request, runner.GrantFunc, int64) ([]byte, error) {
+					return []byte(c.diff), c.err
+				}
+			})
+			if got := <-w.summaries; !strings.Contains(got, c.want) {
+				t.Fatalf("summary = %q, want %q", got, c.want)
 			}
 		})
 	}

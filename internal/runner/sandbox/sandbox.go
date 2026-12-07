@@ -22,7 +22,14 @@ type Spec struct {
 	Cache string
 	// Output receives the standard output and the standard error of the argv, interleaved.
 	Output io.Writer
+	// Diff is an optional host file that the argv reads, and never writes, at the path in the variable WARD_DIFF_FILE.
+	Diff string
+	// Env holds more variables of the argv, as NAME=VALUE.
+	Env []string
 }
+
+// DiffMount is the path at which a container sandbox shows Spec.Diff.
+const DiffMount = "/ward/diff.patch"
 
 // Outcome is how a run ended. A non-zero ExitCode is not an error: the check failed.
 type Outcome struct {
