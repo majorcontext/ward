@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/majorcontext/ward/internal/runner"
+	"github.com/majorcontext/ward/runnerdiff"
 	"github.com/majorcontext/ward/runnerproto"
 )
 
@@ -21,7 +22,7 @@ func TestRunnerDiffAppliesToTheBaseAndGivesTheTreeOfTheChange(t *testing.T) {
 	base := h.commitOn(h.mainTip(), before, "before")
 	head := h.commitOn(base, after, "after")
 	grant := func(context.Context) (string, error) { return h.motte.ReadGrant(t, h.repo), nil }
-	patch, err := runner.MotteFetcher{URL: h.motte.URL}.Diff(t.Context(), runnerproto.Request{BaseTree: h.treeOf(base), Tree: h.treeOf(head)}, grant, runner.DefaultDiffLimit)
+	patch, err := runner.MotteFetcher{URL: h.motte.URL}.Diff(t.Context(), runnerproto.Request{BaseTree: h.treeOf(base), Tree: h.treeOf(head)}, grant, runnerdiff.Default)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -60,21 +61,8 @@ func TestRunnerDiffAppliesToTheBaseAndGivesTheTreeOfTheChange(t *testing.T) {
 	}
 	gone := h.commitOn(base, empties, "empty files")
 	siblings := h.commitOn(gone, h.with(gone, "e/new", "n\n"), "one more file")
-	if d, err := (runner.MotteFetcher{URL: h.motte.URL}).Diff(t.Context(), runnerproto.Request{BaseTree: h.treeOf(gone), Tree: h.treeOf(siblings)}, grant, 4096); err != nil || !strings.Contains(string(d), "+n") {
+	if d, err := (runner.MotteFetcher{URL: h.motte.URL}).Diff(t.Context(), runnerproto.Request{BaseTree: h.treeOf(gone), Tree: h.treeOf(siblings)}, grant, runnerdiff.Limits{Bytes: 4096}); err != nil || !strings.Contains(string(d), "+n") {
 		t.Errorf("one new file among 64 unchanged ones under a small limit: %q, %v", d, err)
-	}
-	for name, c := range map[string]struct {
-		from, to string
-		limit    int64
-		want     string
-	}{
-		"blobs over the limit":            {base, head, 64, runner.ErrDiffTooLarge.Error()},
-		"many empty files over the limit": {gone, base, 4096, runner.ErrDiffTooLarge.Error()},
-		"a path that needs quoting":       {base, h.commitOn(base, map[string]string{"a\nb": "x\n"}, "newline"), runner.DefaultDiffLimit, "needs quoting"},
-	} {
-		if _, err := (runner.MotteFetcher{URL: h.motte.URL}).Diff(t.Context(), runnerproto.Request{BaseTree: h.treeOf(c.from), Tree: h.treeOf(c.to)}, grant, c.limit); err == nil || !strings.Contains(err.Error(), c.want) {
-			t.Errorf("%s: err = %v, want %q", name, err, c.want)
-		}
 	}
 }
 

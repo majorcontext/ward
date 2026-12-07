@@ -16,6 +16,7 @@ import (
 	"github.com/majorcontext/ward/internal/runner/sandbox"
 	"github.com/majorcontext/ward/internal/runner/sandbox/fake"
 	"github.com/majorcontext/ward/internal/token"
+	"github.com/majorcontext/ward/runnerdiff"
 	"github.com/majorcontext/ward/runnerproto"
 )
 
@@ -215,12 +216,12 @@ func TestPullGivesTheCheckTheDiffOrTheReasonThatItHasNone(t *testing.T) {
 		diff string
 		err  error
 		want string
-	}{"a diff": {"the-diff", nil, "the-diff"}, "a diff over the limit": {"", runner.ErrDiffTooLarge, "file=[] error: diff too large"}, "no base": {"", runner.ErrNoBase, "file=[] error: the request has no base"}} {
+	}{"a diff": {"the-diff", nil, "the-diff"}, "a diff over the limit": {"", runnerdiff.ErrTooLarge, "file=[] error: diff too large"}, "no base": {"", runnerdiff.ErrNoBase, "file=[] error: the request has no base"}} {
 		t.Run(name, func(t *testing.T) {
 			key := generate(t)
 			w, url := newPullWard(t, key.Public(), "sh", "-c", `cat "$WARD_DIFF_FILE" 2>/dev/null; echo "file=[${WARD_DIFF_FILE-unset}] error: $WARD_DIFF_ERROR"`)
 			startPull(t, url, key, tickClock{make(chan time.Time)}, func(o *runner.Options) {
-				o.Diff = func(context.Context, runnerproto.Request, runner.GrantFunc, int64) ([]byte, error) {
+				o.Diff = func(context.Context, runnerproto.Request, runner.GrantFunc, runnerdiff.Limits) ([]byte, error) {
 					return []byte(c.diff), c.err
 				}
 			})

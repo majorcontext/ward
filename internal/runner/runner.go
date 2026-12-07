@@ -20,6 +20,7 @@ import (
 
 	"github.com/majorcontext/ward/internal/check"
 	"github.com/majorcontext/ward/internal/runner/sandbox"
+	"github.com/majorcontext/ward/runnerdiff"
 	"github.com/majorcontext/ward/runnerproto"
 )
 
@@ -39,7 +40,7 @@ type Options struct {
 	// Fetch writes the files of req.Tree into dir with the motte read grants of grant. It must not follow a link that the tree
 	// holds.
 	Fetch   func(ctx context.Context, req runnerproto.Request, grant GrantFunc, dir string) error
-	Diff    func(ctx context.Context, req runnerproto.Request, grant GrantFunc, limit int64) ([]byte, error)
+	Diff    func(ctx context.Context, req runnerproto.Request, grant GrantFunc, lim runnerdiff.Limits) ([]byte, error)
 	Sandbox sandbox.Sandbox
 	Egress  *sandbox.Egress
 	// Concurrency is the most leases that the runner holds at one time.
@@ -157,12 +158,9 @@ func (r *Runner) diff(ctx context.Context, req runnerproto.Request, grant GrantF
 	if r.o.Diff == nil {
 		return "", errors.New("the runner gives no diff")
 	}
-	d, err := r.o.Diff(ctx, req, grant, DefaultDiffLimit)
-	switch {
-	case errors.Is(err, ErrDiffTooLarge), errors.Is(err, ErrNoBase):
-		return "", err
-	case err != nil:
-		return "", fmt.Errorf("diff failed: %w", err)
+	d, err := r.o.Diff(ctx, req, grant, runnerdiff.Default)
+	if err != nil {
+		return "", errors.New(runnerdiff.ErrorText(err))
 	}
 	path := checkout + ".diff"
 	err = os.WriteFile(path, d, 0o644)
