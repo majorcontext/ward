@@ -21,15 +21,17 @@ type MotteConfig struct {
 	Key *signing.Private
 }
 
-type motteSigner struct{ cfg MotteConfig }
-
-func (m motteSigner) mint(scope grant.Scope, repo string, refs ...string) (string, error) {
-	tok, _, err := mottegrant.Signer{Kid: m.cfg.Kid, Key: m.cfg.Key}.Mint(scope, repo, "ward", refs...)
-	return tok, err
+type motteSigner struct {
+	cfg    MotteConfig
+	grants *mottegrant.Cache
 }
 
 func (m motteSigner) client(scope grant.Scope, repo string) *client.Client {
-	return client.New(m.cfg.URL, func(context.Context) (string, error) { return m.mint(scope, repo) }, client.WithBudget(callBudget))
+	return client.New(m.cfg.URL, m.source(scope, repo), client.WithBudget(callBudget))
+}
+
+func (m motteSigner) source(scope grant.Scope, repo string, refs ...string) func(context.Context) (string, error) {
+	return m.grants.Source(scope, repo, "ward", refs...)
 }
 
 func (m motteSigner) operator() *client.Client {
@@ -46,16 +48,16 @@ func (m motteSigner) gitURL(repo string) string {
 	return strings.TrimRight(m.cfg.URL, "/") + "/git/" + prefix + "/" + path + ".git"
 }
 
-// gitCreds returns the credential of a git run with a read grant. Each HTTP request of the run carries a new grant.
+// gitCreds returns the credential of a git run with a read grant.
 func (m motteSigner) gitCreds(repo string) gitCreds {
 	return m.bearer(grant.ScopeRead, repo)
 }
 
-// mergeCreds returns the credential of one push to motte. Each HTTP request carries a new grant that moves only the stored refs that it names.
+// mergeCreds returns the credential of one push to motte, with a grant that moves only the stored refs that it names.
 func (m motteSigner) mergeCreds(repo string, refs ...string) gitCreds {
 	return m.bearer(grant.ScopeMerge, repo, refs...)
 }
 
 func (m motteSigner) bearer(scope grant.Scope, repo string, refs ...string) gitCreds {
-	return gitCreds{BearerURL: m.cfg.URL, Bearer: func(context.Context) (string, error) { return m.mint(scope, repo, refs...) }}
+	return gitCreds{BearerURL: m.cfg.URL, Bearer: m.source(scope, repo, refs...)}
 }

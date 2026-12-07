@@ -129,6 +129,8 @@ type Service struct {
 
 	driver workflow.Handle
 
+	grants *mottegrant.Cache
+
 	mu  sync.Mutex
 	ctx context.Context
 	// queued holds the time that each land of this process was accepted, for the span of its run.
@@ -157,7 +159,7 @@ func New(cfg Config, store Store, checks *check.Manager, clock check.Clock, log 
 	if log == nil {
 		log = slog.New(slog.DiscardHandler)
 	}
-	s := &Service{cfg: cfg, store: store, checks: checks, clock: clock, log: log}
+	s := &Service{cfg: cfg, store: store, checks: checks, clock: clock, log: log, grants: &mottegrant.Cache{Signer: mottegrant.Signer{Kid: cfg.Kid, Key: cfg.Key}}}
 	s.driver = drive(workflow.Bound{Step: s.run, Pending: s.pending, Clock: clock})
 	if checks != nil {
 		checks.OnResult(s.onResult)
@@ -434,10 +436,7 @@ func (s *Service) client(scope grant.Scope, repo string, refs ...string) *client
 	if scope == grant.ScopeRead {
 		opts = append(opts, client.WithBudget(cmp.Or(s.cfg.ReadBudget, DefaultReadBudget)))
 	}
-	return client.New(s.cfg.URL, func(context.Context) (string, error) {
-		tok, _, err := mottegrant.Signer{Kid: s.cfg.Kid, Key: s.cfg.Key}.Mint(scope, repo, "ward", refs...)
-		return tok, err
-	}, opts...)
+	return client.New(s.cfg.URL, s.grants.Source(scope, repo, "ward", refs...), opts...)
 }
 
 func checking(ls []Land) []*Land {

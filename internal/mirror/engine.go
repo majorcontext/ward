@@ -6,6 +6,7 @@ import (
 	"errors"
 	"github.com/majorcontext/ward/internal/gitcred"
 	"github.com/majorcontext/ward/internal/gitremote"
+	"github.com/majorcontext/ward/internal/mottegrant"
 	"github.com/majorcontext/ward/internal/syncer"
 	"github.com/majorcontext/ward/internal/workflow"
 	"log/slog"
@@ -91,7 +92,7 @@ func New(cfg Config, store Store, opts Options) *Engine {
 	e := &Engine{
 		remote: opts.Remote, syncer: opts.Syncer,
 		cfg: cfg, store: store, clock: opts.Clock, log: opts.Logger, done: opts.Done,
-		motte:   motteSigner{cfg: cfg.Motte},
+		motte:   motteSigner{cfg: cfg.Motte, grants: &mottegrant.Cache{Signer: mottegrant.Signer{Kid: cfg.Motte.Kid, Key: cfg.Motte.Key}}},
 		m:       newMetrics(store, opts.Clock),
 		entries: map[string]Entry{},
 		creds:   map[string]gitcred.Credential{},

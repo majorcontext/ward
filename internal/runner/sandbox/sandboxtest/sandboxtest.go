@@ -21,8 +21,7 @@ type Impl struct {
 	// Isolated is true when the implementation hides the host file system outside Dir from the check.
 	Isolated bool
 	// Isolation is the level that the implementation must report.
-	Isolation runnerproto.Isolation
-	// EgressNetwork is a network of the engine with an interface besides loopback. An isolated implementation needs it.
+	Isolation     runnerproto.Isolation
 	EgressNetwork string
 }
 
@@ -273,7 +272,6 @@ func Run(t *testing.T, impl Impl) {
 	}
 }
 
-// BridgeNetwork returns the default bridge network of engine, which gives a run an interface besides loopback.
 func BridgeNetwork(engine string) string {
 	if strings.Contains(filepath.Base(engine), "podman") {
 		return "podman"

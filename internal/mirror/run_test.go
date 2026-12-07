@@ -16,6 +16,7 @@ import (
 	"github.com/majorcontext/ward/internal/gitcred/passwordfile"
 	"github.com/majorcontext/ward/internal/gitremote"
 	"github.com/majorcontext/ward/internal/gitremote/fakeremote"
+	"github.com/majorcontext/ward/internal/mottegrant"
 	"github.com/majorcontext/ward/internal/syncer"
 )
 
@@ -90,7 +91,7 @@ func TestASourceFailureDelaysNoDelete(t *testing.T) {
 			}
 			st := &recordStore{pushed: map[string]string{}, failed: map[string]Class{}}
 			e := &Engine{store: st, syncer: &scripted{script: c.script}, remote: fakeremote.New(), clock: realClock{}, log: slog.New(slog.DiscardHandler),
-				motte: motteSigner{cfg: MotteConfig{URL: "http://motte", Kid: "k", Key: key}},
+				motte: motteSigner{cfg: MotteConfig{URL: "http://motte", Kid: "k", Key: key}, grants: &mottegrant.Cache{Signer: mottegrant.Signer{Kid: "k", Key: key}}},
 				creds: map[string]gitcred.Credential{"m": passwordfile.Credential{User: "u", File: secret}}}
 			e.m = newMetrics(st, realClock{})
 			e.run(t.Context(), Entry{Name: "m", Repo: "native:r", Remote: "https://remote"}, []*target{
@@ -122,7 +123,7 @@ func TestAWholeCallErrorKeepsTheSourceFailures(t *testing.T) {
 		return map[string]syncer.Result{"refs/heads/update": sourceFail, "refs/heads/gone": {Err: &gitremote.Error{Kind: gitremote.KindAuth, Err: errors.New("push")}}}, nil
 	}
 	e := &Engine{store: st, syncer: &scripted{script: []step{denied}}, remote: fakeremote.New(), clock: realClock{}, log: slog.New(slog.DiscardHandler),
-		motte: motteSigner{cfg: MotteConfig{URL: "http://motte", Kid: "k", Key: key}},
+		motte: motteSigner{cfg: MotteConfig{URL: "http://motte", Kid: "k", Key: key}, grants: &mottegrant.Cache{Signer: mottegrant.Signer{Kid: "k", Key: key}}},
 		creds: map[string]gitcred.Credential{"m": passwordfile.Credential{User: "u", File: secret}}}
 	e.m = newMetrics(st, realClock{})
 	e.run(t.Context(), Entry{Name: "m", Repo: "native:r", Remote: "https://remote"}, []*target{
