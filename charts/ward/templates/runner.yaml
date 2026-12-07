@@ -4,7 +4,6 @@
 {{- $_ := required "runner.checkKey.name is required" $r.checkKey.name -}}
 {{- $_ := required "runner.checkKey.kid is required" $r.checkKey.kid -}}
 {{- $_ := required "runner.motte.url is required" $r.motte.url -}}
-{{- $_ := required "runner.motte.grantSecret.name is required" $r.motte.grantSecret.name -}}
 {{- $_ := required "runner.sandboxImage is required" $r.sandboxImage -}}
 apiVersion: apps/v1
 kind: Deployment
@@ -40,8 +39,6 @@ spec:
               value: /var/run/ward-runner/key/key
             - name: WARD_RUNNER_MOTTE_URL
               value: {{ $r.motte.url | quote }}
-            - name: WARD_RUNNER_MOTTE_GRANT_FILE
-              value: /var/run/ward-runner/grant/grant
             - name: WARD_RUNNER_SANDBOX
               value: {{ $r.sandbox | quote }}
             - name: WARD_RUNNER_ENGINE
@@ -64,7 +61,6 @@ spec:
           volumeMounts:
             - {name: work, mountPath: /var/lib/ward-runner}
             - {name: key, mountPath: /var/run/ward-runner/key, readOnly: true}
-            - {name: grant, mountPath: /var/run/ward-runner/grant, readOnly: true}
             {{- with $r.extraVolumeMounts }}
             {{- toYaml . | nindent 12 }}
             {{- end }}
@@ -76,10 +72,6 @@ spec:
           secret:
             secretName: {{ $r.checkKey.name }}
             items: [{key: {{ $r.checkKey.key }}, path: key}]
-        - name: grant
-          secret:
-            secretName: {{ $r.motte.grantSecret.name }}
-            items: [{key: {{ $r.motte.grantSecret.key }}, path: grant}]
         {{- with $r.extraVolumes }}
         {{- toYaml . | nindent 8 }}
         {{- end }}

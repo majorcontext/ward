@@ -199,6 +199,26 @@ func (s *Store) RenewLease(_ context.Context, leaseID, kid string, repos []strin
 	return false, nil
 }
 
+func (s *Store) LeaseRepo(_ context.Context, leaseID, kid string, repos []string, now time.Time) (string, bool, error) {
+	defer s.lock()()
+	for i, l := range s.leases {
+		if l.id != leaseID || l.kid != kid {
+			continue
+		}
+		r := s.findRequest(l.request)
+		if r == nil || !r.Open || !slices.Contains(repos, r.Repo) || !l.until.After(now) {
+			return "", false, nil
+		}
+		for _, n := range s.leases[i+1:] {
+			if n.request == l.request {
+				return "", false, nil
+			}
+		}
+		return r.Repo, true, nil
+	}
+	return "", false, nil
+}
+
 func (s *Store) Leased(_ context.Context, requestID, kid string) (bool, error) {
 	defer s.lock()()
 	for _, l := range s.leases {

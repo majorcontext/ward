@@ -1,15 +1,12 @@
 package runner
 
 import (
-	"bytes"
-	"context"
 	"errors"
 	"fmt"
 	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
-	"strings"
 	"time"
 
 	"github.com/majorcontext/ward/internal/config"
@@ -32,7 +29,10 @@ func Load(getenv func(string) string) (Config, error) {
 	if m := getenv("WARD_RUNNER_MODE"); m != "" && m != "pull" {
 		return c, errors.New("WARD_RUNNER_MODE must be pull or absent")
 	}
-	required := []string{"WARD_RUNNER_WARD_URL", "WARD_RUNNER_KID", "WARD_RUNNER_KEY_FILE", "WARD_RUNNER_MOTTE_URL", "WARD_RUNNER_MOTTE_GRANT_FILE", "WARD_RUNNER_IMAGE"}
+	if getenv("WARD_RUNNER_MOTTE_GRANT_FILE") != "" {
+		return c, errors.New("WARD_RUNNER_MOTTE_GRANT_FILE is no longer used: the runner gets a one-minute motte grant from ward for each lease; remove the variable and the grant file")
+	}
+	required := []string{"WARD_RUNNER_WARD_URL", "WARD_RUNNER_KID", "WARD_RUNNER_KEY_FILE", "WARD_RUNNER_MOTTE_URL", "WARD_RUNNER_IMAGE"}
 	for _, name := range required {
 		if getenv(name) == "" {
 			return c, fmt.Errorf("%s is required", name)
@@ -47,10 +47,7 @@ func Load(getenv func(string) string) (Config, error) {
 	if err != nil {
 		return c, fmt.Errorf("WARD_RUNNER_KEY_FILE: %w", err)
 	}
-	grantFile, kid := getenv("WARD_RUNNER_MOTTE_GRANT_FILE"), getenv("WARD_RUNNER_KID")
-	if _, err := readText(grantFile); err != nil {
-		return c, fmt.Errorf("WARD_RUNNER_MOTTE_GRANT_FILE: %w", err)
-	}
+	kid := getenv("WARD_RUNNER_KID")
 	conc := 1
 	if v := getenv("WARD_RUNNER_CONCURRENCY"); v != "" {
 		if conc, err = strconv.Atoi(v); err != nil || conc < 1 {
@@ -78,7 +75,7 @@ func Load(getenv func(string) string) (Config, error) {
 		return c, err
 	}
 	c.SandboxKind = string(sb.Isolation())
-	fetch := MotteFetcher{URL: getenv("WARD_RUNNER_MOTTE_URL"), Grant: func(context.Context) (string, error) { return readText(grantFile) }}
+	fetch := MotteFetcher{URL: getenv("WARD_RUNNER_MOTTE_URL")}
 	c.Options = Options{
 		WardURL: getenv("WARD_RUNNER_WARD_URL"),
 		Token: func(repo string, exp time.Time) (string, error) {
@@ -128,16 +125,4 @@ func newSandbox(kind runnerproto.Isolation, cc container.Config) (sandbox.Sandbo
 		return gvisor.New(cc)
 	}
 	return container.New(cc)
-}
-
-func readText(path string) (string, error) {
-	raw, err := os.ReadFile(path)
-	if err != nil {
-		return "", errors.New("file is unreadable")
-	}
-	raw = bytes.TrimRight(raw, "\r\n")
-	if len(strings.TrimSpace(string(raw))) == 0 {
-		return "", errors.New("file is empty")
-	}
-	return string(raw), nil
 }

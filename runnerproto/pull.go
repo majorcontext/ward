@@ -25,6 +25,21 @@ const (
 // RenewPath is the route that extends the lease with the given ID.
 func RenewPath(leaseID string) string { return LeasesPath + "/" + url.PathEscape(leaseID) + "/renew" }
 
+func GrantPath(leaseID string) string { return LeasesPath + "/" + url.PathEscape(leaseID) + "/grant" }
+
+// Grant has the shape of the grant URL source of motte, so a motte client can use GrantPath as its grant URL.
+type Grant struct {
+	Grant string `json:"grant"`
+	Exp   int64  `json:"exp"`
+}
+
+// FetchGrant asks ward for a motte read grant for the lease. A final StatusError means that the runner lost the lease.
+func FetchGrant(ctx context.Context, c *http.Client, baseURL, tok, leaseID string) (Grant, error) {
+	var g Grant
+	_, err := postJSON(ctx, c, baseURL, GrantPath(leaseID), tok, nil, &g)
+	return g, err
+}
+
 // Isolation is the strength of the sandbox that a runner reports. A larger rank isolates more.
 type Isolation string
 
@@ -70,15 +85,21 @@ func MintRunnerToken(kid string, key *signing.Private, subject string, exp time.
 }
 
 func postJSON(ctx context.Context, c *http.Client, baseURL, path, tok string, in, out any) (int, error) {
-	body, err := json.Marshal(in)
+	var body io.Reader = http.NoBody
+	if in != nil {
+		raw, err := json.Marshal(in)
+		if err != nil {
+			return 0, err
+		}
+		body = bytes.NewReader(raw)
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimRight(baseURL, "/")+path, body)
 	if err != nil {
 		return 0, err
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimRight(baseURL, "/")+path, bytes.NewReader(body))
-	if err != nil {
-		return 0, err
+	if in != nil {
+		req.Header.Set("Content-Type", "application/json")
 	}
-	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Authorization", "Bearer "+tok)
 	resp, err := c.Do(req)
 	if err != nil {

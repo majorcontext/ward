@@ -22,6 +22,7 @@ import (
 	"github.com/majorcontext/ward/internal/identity/usertoken"
 	"github.com/majorcontext/ward/internal/land"
 	"github.com/majorcontext/ward/internal/mirror"
+	"github.com/majorcontext/ward/internal/mottegrant"
 	"github.com/majorcontext/ward/internal/prune"
 	"github.com/majorcontext/ward/internal/server"
 	statesqlite "github.com/majorcontext/ward/internal/state/sqlite"
@@ -186,7 +187,7 @@ func run(ctx context.Context, getenv func(string) string, ln net.Listener, opts 
 			}
 			deps.Human = identity.Chain(viaOIDC, usertoken.Authenticator{Store: store, Now: deps.Now})
 			if len(cfg.Runners) > 0 {
-				deps.Pull = pull.New(store, cfg.Runners, clock)
+				deps.Pull, deps.Grants = pull.New(store, cfg.Runners, clock), mottegrant.Signer{Kid: cfg.Land.Kid, Key: cfg.Land.Key}
 			}
 			if engine != nil {
 				deps.Engine, deps.Registry = engine, engine.Registry()

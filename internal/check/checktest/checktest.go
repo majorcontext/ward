@@ -287,7 +287,20 @@ func Run(t *testing.T, newStore func(t *testing.T) check.Store) {
 				t.Errorf("renew %+v = %v, %v", c, ok, err)
 			}
 		}
+		for _, c := range []struct {
+			kid   string
+			repos []string
+			now   time.Time
+			ok    bool
+		}{{"k", []string{"r"}, at, true}, {"k", []string{"r"}, at.Add(time.Hour), false}, {"other", []string{"r"}, at, false}, {"k", []string{"x"}, at, false}} {
+			if repo, ok, err := s.LeaseRepo(ctx, "l1", c.kid, c.repos, c.now); err != nil || ok != c.ok || ok && repo != "r" {
+				t.Errorf("lease repo %+v = %q, %v, %v", c, repo, ok, err)
+			}
+		}
 		s.Lease(ctx, []string{"r"}, "k2", "l2", at.Add(2*time.Hour), at.Add(3*time.Hour))
+		if _, ok, _ := s.LeaseRepo(ctx, "l1", "k", []string{"r"}, at.Add(30*time.Minute)); ok {
+			t.Error("a replaced lease answered its repository")
+		}
 		if ok, _ := s.RenewLease(ctx, "l1", "k", []string{"r"}, at.Add(4*time.Hour)); ok {
 			t.Error("a replaced lease renewed")
 		}
@@ -300,6 +313,9 @@ func Run(t *testing.T, newStore func(t *testing.T) check.Store) {
 		s.AddResult(ctx, res("a", "t", check.StatusFail))
 		if ok, _ := s.RenewLease(ctx, "l2", "k2", []string{"r"}, at.Add(5*time.Hour)); ok {
 			t.Error("a lease of a closed request renewed")
+		}
+		if _, ok, _ := s.LeaseRepo(ctx, "l2", "k2", []string{"r"}, at.Add(2*time.Hour)); ok {
+			t.Error("a lease of a closed request answered its repository")
 		}
 	})
 }

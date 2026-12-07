@@ -16,6 +16,7 @@ const (
 	goldenLeaseRequest = `{"isolation":"gvisor"}`
 	goldenLease        = `{"lease_id":"l1","ttl_seconds":60,"request":` + goldenBody + `}`
 	goldenRenewal      = `{"ttl_seconds":60}`
+	goldenGrant        = `{"grant":"g1","exp":1700000060}`
 )
 
 func TestGoldenWire(t *testing.T) {
@@ -39,13 +40,14 @@ func TestGoldenPullWire(t *testing.T) {
 		goldenLeaseRequest: runnerproto.LeaseRequest{Isolation: runnerproto.IsolationGVisor},
 		goldenLease:        runnerproto.Lease{LeaseID: "l1", TTLSeconds: 60, Request: req},
 		goldenRenewal:      runnerproto.Renewal{TTLSeconds: 60},
+		goldenGrant:        runnerproto.Grant{Grant: "g1", Exp: 1700000060},
 	} {
 		if got, _ := json.Marshal(v); string(got) != want {
 			t.Errorf("bytes:\n%s\nwant\n%s", got, want)
 		}
 	}
-	if runnerproto.RenewPath("l1") != "/v1/runner/leases/l1/renew" {
-		t.Error("renew path")
+	if runnerproto.RenewPath("l1") != "/v1/runner/leases/l1/renew" || runnerproto.GrantPath("l1") != "/v1/runner/leases/l1/grant" {
+		t.Error("renew or grant path")
 	}
 	if !runnerproto.IsolationGVisor.AtLeast(runnerproto.IsolationContainer) || runnerproto.IsolationContainer.AtLeast(runnerproto.IsolationGVisor) || runnerproto.Isolation("").AtLeast(runnerproto.IsolationContainer) {
 		t.Error("isolation order: gvisor beats container, and an unknown level beats nothing")
@@ -77,7 +79,7 @@ func TestSchemaNamesTheWireFields(t *testing.T) {
 	if err := json.Unmarshal(raw, &s); err != nil {
 		t.Fatal(err)
 	}
-	for name, body := range map[string]string{"Request": goldenBody, "Result": goldenRes, "LeaseRequest": goldenLeaseRequest, "Lease": goldenLease, "Renewal": goldenRenewal} {
+	for name, body := range map[string]string{"Request": goldenBody, "Result": goldenRes, "LeaseRequest": goldenLeaseRequest, "Lease": goldenLease, "Renewal": goldenRenewal, "Grant": goldenGrant} {
 		var m map[string]json.RawMessage
 		_ = json.Unmarshal([]byte(body), &m)
 		var keys []string

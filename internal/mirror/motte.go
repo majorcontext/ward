@@ -8,6 +8,8 @@ import (
 	"github.com/majorcontext/motte/client"
 	"github.com/majorcontext/motte/grant"
 	"github.com/majorcontext/motte/signing"
+
+	"github.com/majorcontext/ward/internal/mottegrant"
 )
 
 const callBudget = 30 * time.Second
@@ -21,9 +23,9 @@ type MotteConfig struct {
 
 type motteSigner struct{ cfg MotteConfig }
 
-// mint signs a grant that expires on the wall clock of motte, so it ignores the injected clock.
 func (m motteSigner) mint(scope grant.Scope, repo string, refs ...string) (string, error) {
-	return grant.Signer{Kid: m.cfg.Kid, Key: m.cfg.Key}.Mint(grant.Claims{Scope: scope, Repo: repo, Refs: refs, Subject: "ward", Exp: time.Now().Add(grant.ShortLife).Unix()})
+	tok, _, err := mottegrant.Signer{Kid: m.cfg.Kid, Key: m.cfg.Key}.Mint(scope, repo, "ward", refs...)
+	return tok, err
 }
 
 func (m motteSigner) client(scope grant.Scope, repo string) *client.Client {

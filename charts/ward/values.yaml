@@ -108,8 +108,8 @@ runner:
   # checkKey names the existing Secret that holds the PKCS#8 PEM private key (ML-DSA-65) that signs check and runner tokens. Its public key
   # goes in trustedKeys with the kid below and the scopes check and runner.
   checkKey: {kid: "", name: "", key: key}
-  # motte names the Secret that holds a read grant of motte for the repositories to check.
-  motte: {url: "", grantSecret: {name: "", key: grant}}
+  # motte is the URL of motte. The runner gets a one-minute read grant from ward for each lease.
+  motte: {url: ""}
   # sandbox is auto, gvisor or container. auto means gvisor and fails at start without runsc; container is the only weaker choice.
   sandbox: auto
   engine: podman

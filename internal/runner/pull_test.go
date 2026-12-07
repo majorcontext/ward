@@ -3,9 +3,11 @@ package runner_test
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -27,6 +29,8 @@ type pullWard struct {
 	polls, renewals chan string
 	results         chan token.Claims
 	renewStatus     int
+	grantLife       time.Duration
+	grants          atomic.Int32
 }
 
 func generate(t testing.TB) *signing.Private {
@@ -40,7 +44,7 @@ func generate(t testing.TB) *signing.Private {
 
 func newPullWard(t *testing.T, pub signing.Public, argv ...string) (*pullWard, string) {
 	t.Helper()
-	w := &pullWard{polls: make(chan string, 8), renewals: make(chan string, 8), results: make(chan token.Claims, 8), renewStatus: http.StatusOK}
+	w := &pullWard{polls: make(chan string, 8), renewals: make(chan string, 8), results: make(chan token.Claims, 8), renewStatus: http.StatusOK, grantLife: time.Minute}
 	v := token.NewVerifier(token.Key{Kid: "k", Public: pub, Scopes: []token.Scope{token.ScopeRunner, token.ScopeCheck}})
 	first := true
 	mux := http.NewServeMux()
@@ -66,6 +70,14 @@ func newPullWard(t *testing.T, pub signing.Public, argv ...string) (*pullWard, s
 		rw.WriteHeader(w.renewStatus)
 		_, _ = rw.Write([]byte(`{"ttl_seconds":3}`))
 	})
+	mux.HandleFunc("POST "+runnerproto.GrantPath("l1"), func(rw http.ResponseWriter, r *http.Request) {
+		if c, err := v.Verify(strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer "), time.Now()); err != nil || c.Scope != token.ScopeRunner {
+			rw.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		n := w.grants.Add(1)
+		_ = json.NewEncoder(rw).Encode(runnerproto.Grant{Grant: fmt.Sprintf("g%d", n), Exp: time.Now().Add(w.grantLife).Unix()})
+	})
 	mux.HandleFunc("POST "+runnerproto.ResultsPath, func(rw http.ResponseWriter, r *http.Request) {
 		c, err := v.Verify(strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer "), time.Now())
 		if err != nil {
@@ -88,7 +100,7 @@ func startPull(t *testing.T, wardURL string, key *signing.Private, clk tickClock
 		Token: func(repo string, exp time.Time) (string, error) {
 			return runnerproto.MintCheckToken("k", key, repo, "test", exp)
 		},
-		Fetch:       func(context.Context, runnerproto.Request, string) error { return nil },
+		Fetch:       func(context.Context, runnerproto.Request, runner.GrantFunc, string) error { return nil },
 		Sandbox:     fake.Sandbox{Level: runnerproto.IsolationGVisor},
 		Concurrency: 1,
 		WorkDir:     t.TempDir(),
@@ -124,7 +136,7 @@ func TestPullGivesTheFetchADeadline(t *testing.T) {
 	w, url := newPullWard(t, pub, "sh", "-c", "exit 0")
 	bounded := make(chan bool, 1)
 	startPull(t, url, key, tickClock{make(chan time.Time)}, func(o *runner.Options) {
-		o.Fetch = func(ctx context.Context, _ runnerproto.Request, _ string) error {
+		o.Fetch = func(ctx context.Context, _ runnerproto.Request, _ runner.GrantFunc, _ string) error {
 			_, ok := ctx.Deadline()
 			bounded <- ok
 			return nil
@@ -152,5 +164,41 @@ func TestPullStopsACheckWhenTheLeaseIsLost(t *testing.T) {
 	case c := <-w.results:
 		t.Fatalf("a check that lost its lease posted a result: %+v", c)
 	default:
+	}
+}
+
+func TestPullFetchesAGrantForTheLeaseAndDropsItWhenTheLeaseIsLost(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		life time.Duration
+		want []string
+	}{"a grant is kept until 15 s before it expires": {time.Minute, []string{"g1", "g1"}}, "a grant that expires sooner is fetched again": {10 * time.Second, []string{"g1", "g2"}}} {
+		t.Run(name, func(t *testing.T) {
+			key := generate(t)
+			w, url := newPullWard(t, key.Public(), "sh", "-c", "sleep 300")
+			w.renewStatus, w.grantLife = http.StatusGone, c.life
+			held := make(chan runner.GrantFunc, 1)
+			clk := tickClock{make(chan time.Time)}
+			startPull(t, url, key, clk, func(o *runner.Options) {
+				o.Fetch = func(ctx context.Context, _ runnerproto.Request, grant runner.GrantFunc, _ string) error {
+					for _, want := range c.want {
+						if g, err := grant(ctx); err != nil || g != want {
+							t.Errorf("grant = %q, %v, want %q", g, err, want)
+						}
+					}
+					held <- grant
+					return nil
+				}
+			})
+			grant := <-held
+			<-w.polls
+			clk.tick <- time.Now()
+			<-w.renewals
+			<-w.polls
+			before := w.grants.Load()
+			if g, err := grant(t.Context()); err == nil || w.grants.Load() != before {
+				t.Fatalf("grant after the lease was lost = %q, %v, %d fetches: want an error and no fetch", g, err, w.grants.Load()-before)
+			}
+		})
 	}
 }

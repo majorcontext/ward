@@ -4,7 +4,7 @@
 
 ## How a runner gets work
 
-The runner polls ward (`POST /v1/runner/leases`), so ward never connects to it. It needs outbound HTTPS to ward and to motte, and nothing inbound. The lease ends when the runner stops renewing it, and ward then leases the same request again. Behind a tunnel, expose `POST /v1/runner/leases`, `POST /v1/runner/leases/{lease_id}/renew` and `POST /v1/results`. A poll lasts up to 20 seconds.
+The runner polls ward (`POST /v1/runner/leases`), so ward never connects to it. It needs outbound HTTPS to ward and to motte, and nothing inbound. The lease ends when the runner stops renewing it, and ward then leases the same request again. Behind a tunnel, expose `POST /v1/runner/leases`, `POST /v1/runner/leases/{lease_id}/renew`, `POST /v1/runner/leases/{lease_id}/grant` and `POST /v1/results`. A poll lasts up to 20 seconds.
 
 A `WARD_RUNNERS` entry: `{"repo":"native:widgets","kids":["metal-1","metal-2"],"env":"IMAGE-DIGEST"}`. The default `min_isolation` is `gvisor`.
 
@@ -18,7 +18,7 @@ The runner reports its sandbox in each poll. ward refuses a runner whose sandbox
 
 - ward, and a `WARD_RUNNERS` entry for each repository, as above. Use the digest of the check image as `env`, so a new image proves each check again.
 - A key pair for check tokens. Put the public key in `WARD_TRUSTED_KEYS` of ward with a `kid` and the scopes `check` and `runner`. Give the private key (an ML-DSA-65 PKCS#8 PEM file, made with `ward keygen`) to the runner with `WARD_RUNNER_KID` and `WARD_RUNNER_KEY_FILE`.
-- A `read` grant of motte for the repositories, in the file of `WARD_RUNNER_MOTTE_GRANT_FILE`. Replace the file before the grant expires: the runner reads it for each fetch.
+- No motte grant. For each lease the runner asks ward for a motte `read` grant of the repository of the lease, which lives one minute, and asks again 15 seconds before it expires. It holds no grant after the lease ends. The key of `WARD_MOTTE_KEY_FILE` of ward signs it, so that key needs the motte scope `read`. A runner that has `WARD_RUNNER_MOTTE_GRANT_FILE` set refuses to start: remove the variable and the file.
 - A container engine (`docker` or `podman`), and an OCI image in which the checks run. The image holds the tools that the checks call. The default network is `none`, so the image must hold what a check needs, or you set `WARD_RUNNER_NETWORK`.
 - For gVisor, `runsc` installed and registered as a runtime of the engine. `WARD_RUNNER_SANDBOX=auto` (the default) means `gvisor`, and the runner fails at start without `runsc`. It never drops to a container. Set `container` to run without `runsc`, for repositories whose entry allows it.
 
@@ -30,13 +30,13 @@ A runner lives on any Linux host that provides these. Provisioning stays outside
 - `runsc` registered as a runtime of the engine, and `/dev/kvm` usable by the service user.
 - A cache directory and a work directory on local disk. Not a network file system, not `tmpfs`.
 - Outbound HTTPS to ward and to motte.
-- A service user, the `ward` binary, a motte `read` grant file.
+- A service user and the `ward` binary.
 
 ## Install on a Linux machine
 
 ```
 ward runner install --ward-url https://ward.example.org --kid metal-1 \
-  --motte-url https://motte.example.org --motte-grant-file /etc/ward-runner/motte-grant \
+  --motte-url https://motte.example.org \
   --image registry.example.org/check-env@sha256:...
 ```
 
@@ -50,7 +50,7 @@ With `WARD_RUNNER_CACHE_DIR` the runner keeps one directory for each repository 
 
 1. Install the engine, and `runsc` if you want gVisor. Install the `ward` binary.
 2. Create the user `ward-runner` that may use the engine.
-3. Write the two secret files with mode 0600, owned by that user.
+3. Write the check key file with mode 0600, owned by that user.
 4. Write `/etc/systemd/system/ward-runner.service`:
 
 ```ini
@@ -64,7 +64,6 @@ Environment=WARD_RUNNER_WARD_URL=https://ward.example.org
 Environment=WARD_RUNNER_KID=runner-1
 Environment=WARD_RUNNER_KEY_FILE=/etc/ward-runner/check-key
 Environment=WARD_RUNNER_MOTTE_URL=https://motte.example.org
-Environment=WARD_RUNNER_MOTTE_GRANT_FILE=/etc/ward-runner/motte-grant
 Environment=WARD_RUNNER_SANDBOX=auto
 Environment=WARD_RUNNER_ENGINE=podman
 Environment=WARD_RUNNER_IMAGE=registry.example.org/check-env@sha256:...
@@ -82,9 +81,9 @@ WantedBy=multi-user.target
 
 ## Kubernetes
 
-Set `runner.enabled=true` in the chart `charts/ward`, and fill `runner.image`, `runner.checkKey`, `runner.motte` and `runner.sandboxImage` (see `charts/ward/ci/runner.yaml`). The chart creates a Deployment `RELEASE-runner` and no Service, because the runner polls ward. Put `runner.checkKey.kid` in the `kids` of an entry of `runners`. Build the runner image from `images/ward-runner/Dockerfile`: it holds `ward` and podman.
+Set `runner.enabled=true` in the chart `charts/ward`, and fill `runner.image`, `runner.checkKey`, `runner.motte.url` and `runner.sandboxImage` (see `charts/ward/ci/runner.yaml`). The chart creates a Deployment `RELEASE-runner` and no Service, because the runner polls ward. Put `runner.checkKey.kid` in the `kids` of an entry of `runners`. Build the runner image from `images/ward-runner/Dockerfile`: it holds `ward` and podman.
 
-A container engine in a pod needs rights. Either set `runner.privileged=true`, or give the pod an engine through `runner.extraVolumes`, `runner.extraVolumeMounts` and `runner.extraEnv`. A node engine socket resolves the tree directory on the node, so a path of the pod must also exist on the node. Isolate the runner pod: it holds a motte read grant, and the checks of a repository are code that its authors wrote.
+A container engine in a pod needs rights. Either set `runner.privileged=true`, or give the pod an engine through `runner.extraVolumes`, `runner.extraVolumeMounts` and `runner.extraEnv`. A node engine socket resolves the tree directory on the node, so a path of the pod must also exist on the node. Isolate the runner pod: it holds a check key that gets motte read grants, and the checks of a repository are code that its authors wrote.
 
 ## Writing another runner
 

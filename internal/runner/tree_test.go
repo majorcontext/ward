@@ -61,8 +61,8 @@ func TestMotteFetcherWritesTheExactTree(t *testing.T) {
 			srv := httptest.NewServer(mux)
 			defer srv.Close()
 			dir := t.TempDir()
-			f := runner.MotteFetcher{URL: srv.URL, Grant: func(context.Context) (string, error) { return "g", nil }}
-			err := f.Fetch(t.Context(), runnerproto.Request{Commit: "c", Tree: "t0"}, dir)
+			f := runner.MotteFetcher{URL: srv.URL}
+			err := f.Fetch(t.Context(), runnerproto.Request{Commit: "c", Tree: "t0"}, staticGrant, dir)
 			if tc.want != "" {
 				if err == nil || !strings.Contains(err.Error(), tc.want) {
 					t.Fatalf("error %v, want %q", err, tc.want)
@@ -123,11 +123,13 @@ func TestMotteFetcherRefusesATreeThatExpandsPastItsLimits(t *testing.T) {
 		{"bytes", runner.MotteFetcher{MaxBytes: 1000}, "bytes"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			tc.f.URL, tc.f.Grant = srv.URL, func(context.Context) (string, error) { return "g", nil }
-			err := tc.f.Fetch(t.Context(), runnerproto.Request{Commit: "c", Tree: "t10"}, t.TempDir())
+			tc.f.URL = srv.URL
+			err := tc.f.Fetch(t.Context(), runnerproto.Request{Commit: "c", Tree: "t10"}, staticGrant, t.TempDir())
 			if err == nil || !strings.Contains(err.Error(), "more than") || !strings.Contains(err.Error(), tc.want) {
 				t.Fatalf("error %v, want a limit on %s", err, tc.want)
 			}
 		})
 	}
 }
+
+func staticGrant(context.Context) (string, error) { return "g", nil }

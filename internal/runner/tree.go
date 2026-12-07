@@ -24,18 +24,17 @@ const (
 	defaultMaxBytes = 16 << 30
 )
 
-// MotteFetcher reads trees from motte with a read grant. Grant returns the grant text for each call, so a rotated grant applies at once.
+// MotteFetcher reads trees from motte with the read grants of a lease.
 type MotteFetcher struct {
-	URL   string
-	Grant func(ctx context.Context) (string, error)
+	URL string
 	// MaxDirs, MaxFiles and MaxBytes bound the checkout. A zero field takes the default.
 	MaxDirs, MaxFiles int
 	MaxBytes          int64
 }
 
 // Fetch writes the files of req.Tree to dir. It reads the commit first and refuses a commit whose tree is another tree.
-func (m MotteFetcher) Fetch(ctx context.Context, req runnerproto.Request, dir string) error {
-	c := client.New(m.URL, m.Grant)
+func (m MotteFetcher) Fetch(ctx context.Context, req runnerproto.Request, grant GrantFunc, dir string) error {
+	c := client.New(m.URL, grant)
 	commit, err := c.Commit(ctx, req.Commit)
 	if err != nil {
 		return err

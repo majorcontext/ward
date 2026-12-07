@@ -38,8 +38,12 @@ func TestLoadRefusesARunnerKeyThatIsNotMLDSA65(t *testing.T) {
 	t.Parallel()
 	key := keytest.WriteEd25519PEM(t, filepath.Join(t.TempDir(), "ed.key"))
 	env := map[string]string{"WARD_RUNNER_WARD_URL": "http://w", "WARD_RUNNER_KID": "k", "WARD_RUNNER_KEY_FILE": key,
-		"WARD_RUNNER_MOTTE_URL": "http://m", "WARD_RUNNER_MOTTE_GRANT_FILE": key, "WARD_RUNNER_IMAGE": "img"}
+		"WARD_RUNNER_MOTTE_URL": "http://m", "WARD_RUNNER_IMAGE": "img"}
 	if _, err := Load(func(k string) string { return env[k] }); err == nil || !strings.HasPrefix(err.Error(), "WARD_RUNNER_KEY_FILE: not an ML-DSA-65") {
 		t.Fatalf("err = %v", err)
+	}
+	env["WARD_RUNNER_MOTTE_GRANT_FILE"] = key
+	if _, err := Load(func(k string) string { return env[k] }); err == nil || !strings.HasPrefix(err.Error(), "WARD_RUNNER_MOTTE_GRANT_FILE is no longer used") {
+		t.Fatalf("err with a grant file = %v", err)
 	}
 }

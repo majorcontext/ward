@@ -109,14 +109,9 @@ func (q *Queue) Lease(ctx context.Context, kid string, iso runnerproto.Isolation
 
 // Renew extends the lease leaseID of kid by LeaseTTL from now. It refuses a kid that no pull repository registers any more.
 func (q *Queue) Renew(ctx context.Context, kid, leaseID string) (runnerproto.Renewal, error) {
-	var repos []string
-	for repo, r := range q.runners {
-		if slices.Contains(r.Kids, kid) {
-			repos = append(repos, repo)
-		}
-	}
-	if len(repos) == 0 {
-		return runnerproto.Renewal{}, ErrUnknownRunner
+	repos, err := q.served(kid)
+	if err != nil {
+		return runnerproto.Renewal{}, err
 	}
 	ok, err := q.store.RenewLease(ctx, leaseID, kid, repos, q.clock.Now().Add(LeaseTTL))
 	switch {
@@ -126,6 +121,36 @@ func (q *Queue) Renew(ctx context.Context, kid, leaseID string) (runnerproto.Ren
 		return runnerproto.Renewal{}, ErrLeaseLost
 	}
 	return runnerproto.Renewal{TTLSeconds: int(LeaseTTL / time.Second)}, nil
+}
+
+// LeaseRepo returns the repository of the live lease leaseID of kid. It refuses a kid that no pull repository registers any
+// more, and a lease that ended.
+func (q *Queue) LeaseRepo(ctx context.Context, kid, leaseID string) (string, error) {
+	repos, err := q.served(kid)
+	if err != nil {
+		return "", err
+	}
+	repo, ok, err := q.store.LeaseRepo(ctx, leaseID, kid, repos, q.clock.Now())
+	switch {
+	case err != nil:
+		return "", err
+	case !ok:
+		return "", ErrLeaseLost
+	}
+	return repo, nil
+}
+
+func (q *Queue) served(kid string) ([]string, error) {
+	var repos []string
+	for repo, r := range q.runners {
+		if slices.Contains(r.Kids, kid) {
+			repos = append(repos, repo)
+		}
+	}
+	if len(repos) == 0 {
+		return nil, ErrUnknownRunner
+	}
+	return repos, nil
 }
 
 func newID() (string, error) {

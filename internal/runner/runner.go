@@ -35,8 +35,9 @@ type Options struct {
 	WardURL string
 	// Token returns a check token for repo.
 	Token func(repo string, exp time.Time) (string, error)
-	// Fetch writes the files of req.Tree into dir. It must not follow a link that the tree holds.
-	Fetch   func(ctx context.Context, req runnerproto.Request, dir string) error
+	// Fetch writes the files of req.Tree into dir with the motte read grants of grant. It must not follow a link that the tree
+	// holds.
+	Fetch   func(ctx context.Context, req runnerproto.Request, grant GrantFunc, dir string) error
 	Sandbox sandbox.Sandbox
 	// Concurrency is the most leases that the runner holds at one time.
 	Concurrency int
@@ -80,10 +81,10 @@ func New(ctx context.Context, o Options) *Runner {
 func (r *Runner) Wait() { r.wg.Wait() }
 
 // execute runs req and posts the result. It posts nothing when ctx ends first: ward leases the request again.
-func (r *Runner) execute(ctx context.Context, req runnerproto.Request) {
+func (r *Runner) execute(ctx context.Context, req runnerproto.Request, grant GrantFunc) {
 	res := runnerproto.Result{RequestID: req.RequestID}
 	start := r.o.Clock.Now()
-	status, headline, output, err := r.work(ctx, req)
+	status, headline, output, err := r.work(ctx, req, grant)
 	switch {
 	case err != nil && ctx.Err() != nil:
 		return
@@ -96,7 +97,7 @@ func (r *Runner) execute(ctx context.Context, req runnerproto.Request) {
 	r.post(req, res)
 }
 
-func (r *Runner) work(ctx context.Context, req runnerproto.Request) (status runnerproto.Status, headline, output string, err error) {
+func (r *Runner) work(ctx context.Context, req runnerproto.Request, grant GrantFunc) (status runnerproto.Status, headline, output string, err error) {
 	dir, err := os.MkdirTemp(r.o.WorkDir, "check-")
 	if err != nil {
 		return "", "", "", err
@@ -111,7 +112,7 @@ func (r *Runner) work(ctx context.Context, req runnerproto.Request) (status runn
 	}
 	fetchCtx, cancel := context.WithTimeout(ctx, fetchLimit)
 	defer cancel()
-	if err := r.o.Fetch(fetchCtx, req, dir); err != nil {
+	if err := r.o.Fetch(fetchCtx, req, grant, dir); err != nil {
 		return "", "", "", fmt.Errorf("fetch tree: %w", err)
 	}
 	cache, err := r.cacheDir(req)

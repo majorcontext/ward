@@ -3,6 +3,7 @@ package runner
 import (
 	"context"
 	"errors"
+	"sync"
 	"time"
 
 	"github.com/majorcontext/ward/runnerproto"
@@ -11,7 +12,60 @@ import (
 const (
 	pollRetryMax = 30 * time.Second
 	renewDivisor = 3
+	grantRefresh = 15 * time.Second
+	grantTries   = 3
 )
+
+type GrantFunc = func(ctx context.Context) (string, error)
+
+var errLeaseEnded = errors.New("the lease ended")
+
+type leaseGrant struct {
+	r       *Runner
+	leaseID string
+	lease   context.Context
+	mu      sync.Mutex
+	grant   string
+	exp     time.Time
+}
+
+func (g *leaseGrant) get(ctx context.Context) (string, error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.lease.Err() != nil {
+		g.grant = ""
+		return "", errLeaseEnded
+	}
+	if g.grant != "" && g.r.o.Clock.Now().Before(g.exp.Add(-grantRefresh)) {
+		return g.grant, nil
+	}
+	g.grant = ""
+	var err error
+	for try := range grantTries {
+		if try > 0 {
+			select {
+			case <-g.r.o.Clock.After(time.Second << (try - 1)):
+			case <-ctx.Done():
+				return "", ctx.Err()
+			}
+		}
+		var tok string
+		if tok, err = g.r.o.RunnerToken(g.r.o.Clock.Now().Add(tokenLife)); err != nil {
+			return "", err
+		}
+		var out runnerproto.Grant
+		out, err = runnerproto.FetchGrant(ctx, g.r.o.HTTP, g.r.o.WardURL, tok, g.leaseID)
+		var se *runnerproto.StatusError
+		switch {
+		case err == nil:
+			g.grant, g.exp = out.Grant, time.Unix(out.Exp, 0)
+			return g.grant, nil
+		case errors.As(err, &se) && se.Final(), ctx.Err() != nil:
+			return "", err
+		}
+	}
+	return "", err
+}
 
 // Pull polls ward for leases until ctx ends. It holds at most Concurrency leases. It dials out only, so the runner needs
 // no inbound network. Each lease runs one check, and the runner renews the lease until the check ends.
@@ -85,7 +139,7 @@ func (r *Runner) runLease(ctx context.Context, l runnerproto.Lease) {
 			}
 		}
 	}()
-	r.execute(runCtx, l.Request)
+	r.execute(runCtx, l.Request, (&leaseGrant{r: r, leaseID: l.LeaseID, lease: runCtx}).get)
 	cancel()
 	<-renewed
 }

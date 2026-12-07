@@ -25,6 +25,7 @@ import (
 	"github.com/majorcontext/ward/internal/identity/usertoken"
 	"github.com/majorcontext/ward/internal/land"
 	"github.com/majorcontext/ward/internal/mirror"
+	"github.com/majorcontext/ward/internal/mottegrant"
 	"github.com/majorcontext/ward/internal/token"
 	"github.com/majorcontext/ward/runnerproto"
 )
@@ -39,7 +40,9 @@ type Deps struct {
 	Land   *land.Service
 	Checks *check.Manager
 	// Pull is the queue of the pull repositories. It is nil when no repository has a pull runner.
-	Pull     *pull.Queue
+	Pull *pull.Queue
+	// Grants signs the motte read grants that a pull runner asks for on a lease.
+	Grants   mottegrant.Signer
 	Store    mirror.Store
 	Verifier *token.Verifier
 	// Human, when set, also authenticates the land routes. A caller token is tried first.
@@ -89,6 +92,7 @@ func New(d Deps) *Server {
 	s.mux.HandleFunc("DELETE /v1/tokens/{id}", s.revokeUserToken)
 	s.mux.HandleFunc("POST "+runnerproto.LeasesPath, s.lease)
 	s.mux.HandleFunc("POST "+runnerproto.LeasesPath+"/{id}/renew", s.renew)
+	s.mux.HandleFunc("POST "+runnerproto.LeasesPath+"/{id}/grant", s.motteGrant)
 	return s
 }
 

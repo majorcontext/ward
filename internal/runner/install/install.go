@@ -15,13 +15,12 @@ import (
 	"github.com/majorcontext/ward/internal/config"
 )
 
-// Options say how the runner is set up. WardURL, Kid, MotteURL, GrantFile and Image are required.
+// Options say how the runner is set up. WardURL, Kid, MotteURL and Image are required.
 type Options struct {
 	WardURL     string
 	Kid         string
 	KeyFile     string
 	MotteURL    string
-	GrantFile   string
 	Image       string
 	Engine      string
 	Sandbox     string
@@ -49,7 +48,7 @@ type Host struct {
 var notLocalDisk = map[string]bool{"tmpfs": true, "nfs": true, "cifs": true, "smb": true, "fuse": true, "9p": true, "ceph": true, "lustre": true}
 
 func (o *Options) fill() error {
-	for name, v := range map[string]string{"--ward-url": o.WardURL, "--kid": o.Kid, "--motte-url": o.MotteURL, "--motte-grant-file": o.GrantFile, "--image": o.Image} {
+	for name, v := range map[string]string{"--ward-url": o.WardURL, "--kid": o.Kid, "--motte-url": o.MotteURL, "--image": o.Image} {
 		if v == "" {
 			return fmt.Errorf("%s is required", name)
 		}
@@ -70,7 +69,7 @@ func (o *Options) fill() error {
 	if o.Concurrency < 1 {
 		o.Concurrency = 1
 	}
-	for _, v := range []string{o.WardURL, o.Kid, o.KeyFile, o.MotteURL, o.GrantFile, o.Image, o.Engine, o.Sandbox, o.CacheDir, o.WorkDir, o.User, o.Binary} {
+	for _, v := range []string{o.WardURL, o.Kid, o.KeyFile, o.MotteURL, o.Image, o.Engine, o.Sandbox, o.CacheDir, o.WorkDir, o.User, o.Binary} {
 		if strings.ContainsAny(v, " \t\r\n\"'\\") {
 			return fmt.Errorf("value %q holds a space, a quote or a backslash", v)
 		}
@@ -111,9 +110,6 @@ func Run(o Options, h Host, out io.Writer) (missing []string, err error) {
 	uid, gid, uerr := h.LookupUser(o.User)
 	if uerr != nil {
 		miss("user %q does not exist; create it and add it to the group of the engine", o.User)
-	}
-	if _, err := os.Stat(o.GrantFile); err != nil {
-		miss("grant file %s is missing; it holds a motte read grant", o.GrantFile)
 	}
 	if err := prepareDirs(o, h, uid, gid, uerr == nil, miss, ok); err != nil {
 		return missing, err
@@ -203,7 +199,6 @@ WARD_RUNNER_WARD_URL={{.WardURL}}
 WARD_RUNNER_KID={{.Kid}}
 WARD_RUNNER_KEY_FILE={{.KeyFile}}
 WARD_RUNNER_MOTTE_URL={{.MotteURL}}
-WARD_RUNNER_MOTTE_GRANT_FILE={{.GrantFile}}
 WARD_RUNNER_IMAGE={{.Image}}
 WARD_RUNNER_ENGINE={{.Engine}}
 WARD_RUNNER_SANDBOX={{.Sandbox}}

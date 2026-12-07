@@ -281,6 +281,24 @@ func (s *Store) RenewLease(ctx context.Context, leaseID, kid string, repos []str
 	return n > 0, nil
 }
 
+func (s *Store) LeaseRepo(ctx context.Context, leaseID, kid string, repos []string, now time.Time) (string, bool, error) {
+	if len(repos) == 0 {
+		return "", false, nil
+	}
+	args := []any{leaseID, kid, micro(now)}
+	for _, r := range repos {
+		args = append(args, r)
+	}
+	var repo string
+	err := s.q.QueryRowContext(ctx, `SELECT r.repo FROM check_leases l JOIN check_requests r ON r.id = l.request_id
+		WHERE l.lease_id = ? AND l.kid = ? AND l.until > ? AND r.open = 1 AND r.repo IN (?`+strings.Repeat(`, ?`, len(repos)-1)+`)
+		AND NOT EXISTS (SELECT 1 FROM check_leases n WHERE n.request_id = l.request_id AND n.seq > l.seq)`, args...).Scan(&repo)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", false, nil
+	}
+	return repo, err == nil, err
+}
+
 func (s *Store) Leased(ctx context.Context, requestID, kid string) (bool, error) {
 	var n int
 	err := s.q.QueryRowContext(ctx, `SELECT COUNT(*) FROM check_leases WHERE request_id = ? AND kid = ?`, requestID, kid).Scan(&n)

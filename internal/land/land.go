@@ -25,6 +25,7 @@ import (
 	"github.com/majorcontext/motte/signing"
 
 	"github.com/majorcontext/ward/internal/check"
+	"github.com/majorcontext/ward/internal/mottegrant"
 	"github.com/majorcontext/ward/internal/workflow"
 )
 
@@ -424,7 +425,8 @@ func (s *Service) client(scope grant.Scope, repo string, refs ...string) *client
 		opts = append(opts, client.WithBudget(cmp.Or(s.cfg.ReadBudget, DefaultReadBudget)))
 	}
 	return client.New(s.cfg.URL, func(context.Context) (string, error) {
-		return grant.Signer{Kid: s.cfg.Kid, Key: s.cfg.Key}.Mint(grant.Claims{Scope: scope, Repo: repo, Refs: refs, Subject: "ward", Exp: time.Now().Add(grant.ShortLife).Unix()})
+		tok, _, err := mottegrant.Signer{Kid: s.cfg.Kid, Key: s.cfg.Key}.Mint(scope, repo, "ward", refs...)
+		return tok, err
 	}, opts...)
 }
 

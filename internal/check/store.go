@@ -88,6 +88,10 @@ type Store interface {
 	// RenewLease moves the end of a lease that kid holds. It returns false when the request is closed, when its repository
 	// is not in repos, when a newer lease replaced the lease, or when kid does not hold it.
 	RenewLease(ctx context.Context, leaseID, kid string, repos []string, until time.Time) (bool, error)
+	// LeaseRepo returns the repository of the request of a lease that kid holds and that is live at now. It returns false when
+	// the lease passed its time, when the request is closed, when its repository is not in repos, when a newer lease replaced
+	// the lease, or when kid does not hold it.
+	LeaseRepo(ctx context.Context, leaseID, kid string, repos []string, now time.Time) (string, bool, error)
 	// Leased reports whether kid has held a lease on the request.
 	Leased(ctx context.Context, requestID, kid string) (bool, error)
 }

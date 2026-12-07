@@ -7,6 +7,8 @@ import (
 	"io"
 	"net/http"
 
+	"github.com/majorcontext/motte/grant"
+
 	"github.com/majorcontext/ward/internal/dispatch/pull"
 	"github.com/majorcontext/ward/internal/token"
 	"github.com/majorcontext/ward/runnerproto"
@@ -76,4 +78,31 @@ func (s *Server) renew(w http.ResponseWriter, r *http.Request) {
 		s.d.Logger.Error("renew lease", "error", err.Error())
 		writeError(w, codeInternal, "internal error")
 	}
+}
+
+func (s *Server) motteGrant(w http.ResponseWriter, r *http.Request) {
+	c, ok := s.runner(w, r)
+	if !ok {
+		return
+	}
+	repo, err := s.d.Pull.LeaseRepo(r.Context(), c.Kid, r.PathValue("id"))
+	switch {
+	case errors.Is(err, pull.ErrLeaseLost):
+		writeError(w, codeLeaseLost, "the lease ended")
+		return
+	case errors.Is(err, pull.ErrUnknownRunner):
+		writeError(w, codeForbidden, "forbidden")
+		return
+	case err != nil:
+		s.d.Logger.Error("lease grant", "error", err.Error())
+		writeError(w, codeInternal, "internal error")
+		return
+	}
+	g, exp, err := s.d.Grants.Mint(grant.ScopeRead, repo, "ward-runner:"+c.Kid)
+	if err != nil {
+		s.d.Logger.Error("lease grant", "error", err.Error())
+		writeError(w, codeInternal, "internal error")
+		return
+	}
+	writeJSON(w, http.StatusOK, runnerproto.Grant{Grant: g, Exp: exp.Unix()})
 }

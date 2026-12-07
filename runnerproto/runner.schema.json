@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "ward check runner protocol",
-  "description": "A runner dials out to ward. It POSTs a LeaseRequest to <ward>/v1/runner/leases with a runner token (wd1.<base64url payload>.<base64url ML-DSA-65 signature>, with the claims kid, scope=runner and exp), and ward holds the poll for up to 20 seconds, then answers 200 with a Lease or 204. The runner POSTs an empty JSON object to <ward>/v1/runner/leases/<lease_id>/renew about every third of ttl_seconds, and stops the check when ward answers 410. A lease that is not renewed ends, and ward leases the same request_id again. The runner later POSTs a Result to <ward>/v1/results with the header Authorization: Bearer <check token>, a token with the claims kid, scope=check, repo and exp.",
+  "description": "A runner dials out to ward. It POSTs a LeaseRequest to <ward>/v1/runner/leases with a runner token (wd1.<base64url payload>.<base64url ML-DSA-65 signature>, with the claims kid, scope=runner and exp), and ward holds the poll for up to 20 seconds, then answers 200 with a Lease or 204. The runner POSTs an empty JSON object to <ward>/v1/runner/leases/<lease_id>/renew about every third of ttl_seconds, and stops the check when ward answers 410. While it holds a lease, the runner POSTs to <ward>/v1/runner/leases/<lease_id>/grant with a runner token to get a Grant: a motte read grant of the repository of the lease that lives at most 60 seconds. It asks again 15 seconds before exp, and drops the grant when the lease ends. A lease that is not renewed ends, and ward leases the same request_id again. The runner later POSTs a Result to <ward>/v1/results with the header Authorization: Bearer <check token>, a token with the claims kid, scope=check, repo and exp.",
   "$defs": {
     "Check": {
       "type": "object",
@@ -62,6 +62,14 @@
       "required": ["ttl_seconds"],
       "properties": {
         "ttl_seconds": {"type": "integer", "minimum": 1}
+      }
+    },
+    "Grant": {
+      "type": "object",
+      "required": ["grant", "exp"],
+      "properties": {
+        "grant": {"type": "string", "minLength": 1, "description": "A motte read grant of the repository of the lease."},
+        "exp": {"type": "integer", "description": "The expiry of the grant in Unix seconds, at most 60 seconds after ward signed it."}
       }
     }
   }

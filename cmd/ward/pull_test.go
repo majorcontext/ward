@@ -1,9 +1,12 @@
 package main
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"net/http"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/majorcontext/ward/internal/token"
 	"github.com/majorcontext/ward/runnerproto"
@@ -105,5 +108,48 @@ func TestShutdownEndsAnOutstandingRunnerPollWithNoLeaseBeforeTheStoreCloses(t *t
 	p.stop()
 	if code := <-codes; code != http.StatusNoContent {
 		t.Fatalf("the poll ended with %d, want 204", code)
+	}
+}
+
+func TestRunnerGrantReadsTheLeasedRepositoryOnlyWhileTheRunnerHoldsTheLease(t *testing.T) {
+	h := newLandHarness(t)
+	p := h.startWard(wardOpts{noMirror: true, pullKids: []string{"c", "c2"}})
+	base := h.seedChecked(unitChecks)
+	h.branchFrom(base, "feature/x", "c.txt", "c\n")
+	h.awaitLand(p, h.postLand(p, "main", "feature/x", nil).ID, "checking")
+	_, lease := p.poll("c", runnerproto.IsolationGVisor)
+	grant := func(tok string) (int, runnerproto.Grant) {
+		code, out := p.do("POST", runnerproto.GrantPath(lease.LeaseID), tok, nil, nil)
+		var g runnerproto.Grant
+		_ = json.Unmarshal(out, &g)
+		return code, g
+	}
+
+	asked := time.Now()
+	code, g := grant(h.tokenAs("c", token.ScopeRunner, ""))
+	var claims struct{ Scope, Repo string }
+	_, signed, _ := strings.Cut(g.Grant, ".")
+	text, _, _ := strings.Cut(signed, ".")
+	payload, _ := base64.RawURLEncoding.DecodeString(text)
+	_ = json.Unmarshal(payload, &claims)
+	if code != http.StatusOK || claims.Scope != "read" || claims.Repo != h.repo || g.Exp <= asked.Unix() || g.Exp > asked.Add(61*time.Second).Unix() {
+		t.Fatalf("grant = %d %+v, claims %+v: want a read grant of the repository that lives at most 60 s", code, g, claims)
+	}
+	if c, err := h.motte.Client(g.Grant).Commit(t.Context(), lease.Request.Commit); err != nil || c.Tree != lease.Request.Tree {
+		t.Fatalf("read the leased commit with the grant = %+v, %v", c, err)
+	}
+	for name, c := range map[string]struct {
+		tok  string
+		want int
+	}{"another runner": {h.tokenAs("c2", token.ScopeRunner, ""), http.StatusGone}, "an unknown runner": {h.tokenAs("c3", token.ScopeRunner, ""), http.StatusForbidden}, "a check token": {h.checkToken(h.repo), http.StatusForbidden}} {
+		if code, _ := grant(c.tok); code != c.want {
+			t.Errorf("grant for %s = %d, want %d", name, code, c.want)
+		}
+	}
+	if code := p.resultAs("c", lease.Request.RequestID); code != http.StatusOK {
+		t.Fatalf("result = %d", code)
+	}
+	if code, _ := grant(h.tokenAs("c", token.ScopeRunner, "")); code != http.StatusGone {
+		t.Fatalf("grant after the lease ended = %d, want 410", code)
 	}
 }

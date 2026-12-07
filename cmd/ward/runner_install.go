@@ -16,7 +16,6 @@ func runRunnerInstall(args []string, stdout, stderr io.Writer) int {
 	fs.StringVar(&o.Kid, "kid", "", "identity of this runner")
 	fs.StringVar(&o.KeyFile, "key-file", "", "private key file (PKCS#8 PEM, ML-DSA-65); created when absent")
 	fs.StringVar(&o.MotteURL, "motte-url", "", "base URL of motte")
-	fs.StringVar(&o.GrantFile, "motte-grant-file", "", "file with a motte read grant")
 	fs.StringVar(&o.Image, "image", "", "OCI image in which checks run")
 	fs.StringVar(&o.Engine, "engine", "", "container engine command (default docker)")
 	fs.StringVar(&o.Sandbox, "sandbox", "", "gvisor, container or auto (default gvisor)")
