@@ -83,8 +83,35 @@ func (g Runner) List(ctx context.Context, url string, c gitremote.Cred) (map[str
 	return refs, nil
 }
 
+const (
+	pushMaxRefs  = 1000
+	pushMaxBytes = 128 << 10
+	// specOverhead covers the fixed text, the terminator and the pointer of the two arguments of a spec.
+	specOverhead = 64
+)
+
+// Push sends specs in as many git pushes as the argument limit needs. The push is not atomic: a failure of one push fails the call.
 func (g Runner) Push(ctx context.Context, clone, url string, c gitremote.Cred, specs []gitremote.PushSpec) (map[string]gitremote.Outcome, error) {
 	results := map[string]gitremote.Outcome{}
+	for len(specs) > 0 {
+		n, size := 0, 0
+		for n < len(specs) && n < pushMaxRefs && (n == 0 || size+specSize(specs[n]) <= pushMaxBytes) {
+			size += specSize(specs[n])
+			n++
+		}
+		if err := g.pushBatch(ctx, clone, url, c, specs[:n], results); err != nil {
+			return nil, err
+		}
+		specs = specs[n:]
+	}
+	return results, nil
+}
+
+func specSize(s gitremote.PushSpec) int {
+	return 2*len(s.Ref) + len(s.Lease) + len(s.Commit) + specOverhead
+}
+
+func (g Runner) pushBatch(ctx context.Context, clone, url string, c gitremote.Cred, specs []gitremote.PushSpec, results map[string]gitremote.Outcome) error {
 	for len(specs) > 0 {
 		args := []string{"push", "--porcelain", "--no-verify"}
 		for _, s := range specs {
@@ -107,7 +134,7 @@ func (g Runner) Push(ctx context.Context, clone, url string, c gitremote.Cred, s
 		out, err := g.Run(ctx, clone, c, "", args...)
 		if err == nil {
 			parsePorcelain(out, results)
-			return results, nil
+			return nil
 		}
 		var ge *gitremote.Error
 		errors.As(err, &ge)
@@ -126,11 +153,11 @@ func (g Runner) Push(ctx context.Context, clone, url string, c gitremote.Cred, s
 			}
 		}
 		if n := parsePorcelain(out, results); n > 0 {
-			return results, nil
+			return nil
 		}
-		return nil, err
+		return err
 	}
-	return results, nil
+	return nil
 }
 
 func missingDeletes(stderr string) map[string]struct{} {

@@ -150,4 +150,17 @@ func Run(t *testing.T, impl Impl) {
 			t.Errorf("outcomes = %v", got)
 		}
 	})
+	t.Run("a delete of thousands of missing long refs reports each ref", func(t *testing.T) {
+		r, url := impl.New(t)
+		var specs []gitremote.PushSpec
+		for i := range 2400 {
+			specs = append(specs, gitremote.PushSpec{Ref: fmt.Sprintf("refs/heads/%s%05d", strings.Repeat(strings.Repeat("x", 250)+"/", 3), i), LeaseSet: true})
+		}
+		got := push(t, r, url, specs...)
+		for _, sp := range specs {
+			if got[sp.Ref] != gitremote.OK {
+				t.Fatalf("outcome of %s = %v", sp.Ref, got[sp.Ref])
+			}
+		}
+	})
 }
