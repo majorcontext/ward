@@ -69,21 +69,14 @@ var (
 	sourceFail = syncer.Result{Err: &syncer.SourceError{Err: errors.New("fetch"), Transport: true}}
 )
 
-func askCred(req syncer.PushRequest) (map[string]syncer.Result, error) {
-	_, err := req.Source.Cred(context.Background())
-	return map[string]syncer.Result{"refs/heads/update": {Err: &syncer.SourceError{Err: err}}, "refs/heads/gone": ok}, nil
-}
-
 func TestASourceFailureDelaysNoDelete(t *testing.T) {
 	t.Parallel()
 	for name, c := range map[string]struct {
 		script []step
-		key    bool
 		class  Class
 	}{
-		"first push":    {[]step{results(sourceFail, ok)}, true, ClassMotte},
-		"stale push":    {[]step{results(stale, stale), results(sourceFail, ok)}, true, ClassMotte},
-		"no credential": {[]step{askCred}, false, ClassLocal},
+		"first push": {[]step{results(sourceFail, ok)}, ClassMotte},
+		"stale push": {[]step{results(stale, stale), results(sourceFail, ok)}, ClassMotte},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -91,16 +84,13 @@ func TestASourceFailureDelaysNoDelete(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if !c.key {
-				key = nil
-			}
 			secret := filepath.Join(t.TempDir(), "secret")
 			if err := os.WriteFile(secret, []byte("s"), 0o600); err != nil {
 				t.Fatal(err)
 			}
 			st := &recordStore{pushed: map[string]string{}, failed: map[string]Class{}}
 			e := &Engine{store: st, syncer: &scripted{script: c.script}, remote: fakeremote.New(), clock: realClock{}, log: slog.New(slog.DiscardHandler),
-				motte: motteSigner{cfg: MotteConfig{URL: "http://motte", Kid: "k", Key: key}, clock: realClock{}},
+				motte: motteSigner{cfg: MotteConfig{URL: "http://motte", Kid: "k", Key: key}},
 				creds: map[string]gitcred.Credential{"m": passwordfile.Credential{User: "u", File: secret}}}
 			e.m = newMetrics(st, realClock{})
 			e.run(t.Context(), Entry{Name: "m", Repo: "native:r", Remote: "https://remote"}, []*target{
@@ -132,7 +122,7 @@ func TestAWholeCallErrorKeepsTheSourceFailures(t *testing.T) {
 		return map[string]syncer.Result{"refs/heads/update": sourceFail, "refs/heads/gone": {Err: &gitremote.Error{Kind: gitremote.KindAuth, Err: errors.New("push")}}}, nil
 	}
 	e := &Engine{store: st, syncer: &scripted{script: []step{denied}}, remote: fakeremote.New(), clock: realClock{}, log: slog.New(slog.DiscardHandler),
-		motte: motteSigner{cfg: MotteConfig{URL: "http://motte", Kid: "k", Key: key}, clock: realClock{}},
+		motte: motteSigner{cfg: MotteConfig{URL: "http://motte", Kid: "k", Key: key}},
 		creds: map[string]gitcred.Credential{"m": passwordfile.Credential{User: "u", File: secret}}}
 	e.m = newMetrics(st, realClock{})
 	e.run(t.Context(), Entry{Name: "m", Repo: "native:r", Remote: "https://remote"}, []*target{

@@ -10,11 +10,7 @@ import (
 	"github.com/majorcontext/motte/signing"
 )
 
-const (
-	operatorLife = 60 * time.Second
-	readLife     = 15 * time.Minute
-	callBudget   = 30 * time.Second
-)
+const callBudget = 30 * time.Second
 
 // MotteConfig says how ward reaches motte and signs its grants.
 type MotteConfig struct {
@@ -23,25 +19,23 @@ type MotteConfig struct {
 	Key *signing.Private
 }
 
-type motteSigner struct {
-	cfg   MotteConfig
-	clock Clock
+type motteSigner struct{ cfg MotteConfig }
+
+// mint signs a grant that expires on the wall clock of motte, so it ignores the injected clock.
+func (m motteSigner) mint(scope grant.Scope, repo string, refs ...string) (string, error) {
+	return grant.Signer{Kid: m.cfg.Kid, Key: m.cfg.Key}.Mint(grant.Claims{Scope: scope, Repo: repo, Refs: refs, Subject: "ward", Exp: time.Now().Add(grant.ShortLife).Unix()})
 }
 
-func (m motteSigner) mint(scope grant.Scope, repo string, life time.Duration, refs ...string) (string, error) {
-	return grant.Signer{Kid: m.cfg.Kid, Key: m.cfg.Key}.Mint(grant.Claims{Scope: scope, Repo: repo, Refs: refs, Subject: "ward", Exp: m.clock.Now().Add(life).Unix()})
-}
-
-func (m motteSigner) client(scope grant.Scope, repo string, life time.Duration) *client.Client {
-	return client.New(m.cfg.URL, func(context.Context) (string, error) { return m.mint(scope, repo, life) }, client.WithBudget(callBudget))
+func (m motteSigner) client(scope grant.Scope, repo string) *client.Client {
+	return client.New(m.cfg.URL, func(context.Context) (string, error) { return m.mint(scope, repo) }, client.WithBudget(callBudget))
 }
 
 func (m motteSigner) operator() *client.Client {
-	return m.client(grant.ScopeOperator, "", operatorLife)
+	return m.client(grant.ScopeOperator, "")
 }
 
 func (m motteSigner) reader(repo string) *client.Client {
-	return m.client(grant.ScopeRead, repo, operatorLife)
+	return m.client(grant.ScopeRead, repo)
 }
 
 // gitURL is the smart HTTP URL of a repository text <prefix>:<path>.
@@ -50,14 +44,16 @@ func (m motteSigner) gitURL(repo string) string {
 	return strings.TrimRight(m.cfg.URL, "/") + "/git/" + prefix + "/" + path + ".git"
 }
 
-// gitCreds returns the header of a read grant that lives long enough for one git run.
-func (m motteSigner) gitCreds(repo string) (gitCreds, error) {
-	tok, err := m.mint(grant.ScopeRead, repo, readLife)
-	return gitCreds{Header: "Authorization: Bearer " + tok}, err
+// gitCreds returns the credential of a git run with a read grant. Each HTTP request of the run carries a new grant.
+func (m motteSigner) gitCreds(repo string) gitCreds {
+	return m.bearer(grant.ScopeRead, repo)
 }
 
-// mergeCreds returns the header of a merge grant for one push to motte. The grant moves only the stored refs that it names.
-func (m motteSigner) mergeCreds(repo string, refs ...string) (gitCreds, error) {
-	tok, err := m.mint(grant.ScopeMerge, repo, readLife, refs...)
-	return gitCreds{Header: "Authorization: Bearer " + tok}, err
+// mergeCreds returns the credential of one push to motte. Each HTTP request carries a new grant that moves only the stored refs that it names.
+func (m motteSigner) mergeCreds(repo string, refs ...string) gitCreds {
+	return m.bearer(grant.ScopeMerge, repo, refs...)
+}
+
+func (m motteSigner) bearer(scope grant.Scope, repo string, refs ...string) gitCreds {
+	return gitCreds{BearerURL: m.cfg.URL, Bearer: func(context.Context) (string, error) { return m.mint(scope, repo, refs...) }}
 }

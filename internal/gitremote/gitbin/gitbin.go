@@ -25,7 +25,10 @@ type Runner struct {
 var _ gitremote.Remote = Runner{}
 
 // Env returns the environment of a git run with credential c.
-func (g Runner) Env(c gitremote.Cred) []string {
+func (g Runner) Env(c gitremote.Cred) []string { return g.env(c, nil) }
+
+// env adds the url.<to>.insteadOf settings of rewrites, pairs of the new and the old URL prefix.
+func (g Runner) env(c gitremote.Cred, rewrites [][2]string) []string {
 	env := []string{
 		"PATH=" + os.Getenv("PATH"), "HOME=" + g.Home, "LC_ALL=C", "LANG=C",
 		"GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1", "GIT_TERMINAL_PROMPT=0",
@@ -36,6 +39,9 @@ func (g Runner) Env(c gitremote.Cred) []string {
 	cfg := [][2]string{{"protocol.version", "2"}, {"credential.helper", ""}, {"core.askPass", ""}}
 	if !c.KeepGC {
 		cfg = append(cfg, [2]string{"gc.auto", "0"})
+	}
+	for _, r := range rewrites {
+		cfg = append(cfg, [2]string{"url." + r[0] + ".insteadOf", r[1]})
 	}
 	if c.Header != "" {
 		cfg = append(cfg, [2]string{"http.extraHeader", c.Header})
@@ -54,9 +60,18 @@ func (g Runner) Env(c gitremote.Cred) []string {
 func (g Runner) Run(ctx context.Context, dir string, c gitremote.Cred, stdin string, args ...string) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, g.Timeout)
 	defer cancel()
+	var rewrites [][2]string
+	if c.Bearer != nil {
+		base, stop, err := bearerProxy(c.BearerURL, c.Bearer)
+		if err != nil {
+			return "", Fail("", err, false)
+		}
+		defer stop()
+		rewrites = [][2]string{{base + "/", strings.TrimRight(c.BearerURL, "/") + "/"}}
+	}
 	cmd := exec.CommandContext(ctx, "git", args...)
 	cmd.Dir = dir
-	cmd.Env = g.Env(c)
+	cmd.Env = g.env(c, rewrites)
 	if stdin != "" {
 		cmd.Stdin = strings.NewReader(stdin)
 	}

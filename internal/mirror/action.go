@@ -136,7 +136,7 @@ func (e *Engine) push(ctx context.Context, en Entry, specs []gitremote.PushSpec)
 	defer release()
 	pctx, end := e.span(ctx, "ward.mirror.push")
 	defer end()
-	source := syncer.Source{URL: e.motte.gitURL(en.Repo), Cred: func(context.Context) (gitCreds, error) { return e.motte.gitCreds(en.Repo) }}
+	source := syncer.Source{URL: e.motte.gitURL(en.Repo), Cred: func(context.Context) (gitCreds, error) { return e.motte.gitCreds(en.Repo), nil }}
 	res, err := e.syncer.Push(pctx, syncer.PushRequest{Repo: en.Repo, Source: source, Remote: syncer.Endpoint{URL: en.Remote, Cred: creds}, Specs: specs})
 	if err != nil {
 		return nil, ErrorClass(err)

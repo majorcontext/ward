@@ -15,6 +15,9 @@ type Cred struct {
 	Header  string
 	AskUser string
 	AskFile string
+	// Bearer mints the bearer token of each HTTP request to a URL under BearerURL, so no token outlives its request.
+	Bearer    func(ctx context.Context) (string, error)
+	BearerURL string
 	// KeepGC leaves gc.auto at its default, for the explicit maintenance command of a git run.
 	KeepGC bool
 }

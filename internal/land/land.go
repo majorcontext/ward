@@ -29,7 +29,6 @@ import (
 )
 
 const (
-	grantLife = 5 * time.Minute
 	// MaxWait is the longest wait of a read of a land.
 	MaxWait = 60 * time.Second
 	// DefaultReadBudget is the time limit of one read of motte. A replica that opens its packs on first use needs more than
@@ -418,14 +417,14 @@ func (s *Service) step(ctx context.Context, k Key, ls []Land) error {
 	return err
 }
 
-// client returns a client of motte. Only the read client sets a budget, because a budget also replaces the land limit.
+// client returns a client of motte. A grant expires on the wall clock of motte, so grants ignore the injected clock. Only the read client sets a budget, because a budget also replaces the land limit.
 func (s *Service) client(scope grant.Scope, repo string, refs ...string) *client.Client {
 	var opts []client.Option
 	if scope == grant.ScopeRead {
 		opts = append(opts, client.WithBudget(cmp.Or(s.cfg.ReadBudget, DefaultReadBudget)))
 	}
 	return client.New(s.cfg.URL, func(context.Context) (string, error) {
-		return grant.Signer{Kid: s.cfg.Kid, Key: s.cfg.Key}.Mint(grant.Claims{Scope: scope, Repo: repo, Refs: refs, Subject: "ward", Exp: s.clock.Now().Add(grantLife).Unix()})
+		return grant.Signer{Kid: s.cfg.Kid, Key: s.cfg.Key}.Mint(grant.Claims{Scope: scope, Repo: repo, Refs: refs, Subject: "ward", Exp: time.Now().Add(grant.ShortLife).Unix()})
 	}, opts...)
 }
 

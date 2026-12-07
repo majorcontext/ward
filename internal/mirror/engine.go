@@ -91,7 +91,7 @@ func New(cfg Config, store Store, opts Options) *Engine {
 	e := &Engine{
 		remote: opts.Remote, syncer: opts.Syncer,
 		cfg: cfg, store: store, clock: opts.Clock, log: opts.Logger, done: opts.Done,
-		motte:   motteSigner{cfg: cfg.Motte, clock: opts.Clock},
+		motte:   motteSigner{cfg: cfg.Motte},
 		m:       newMetrics(store, opts.Clock),
 		entries: map[string]Entry{},
 		creds:   map[string]gitcred.Credential{},

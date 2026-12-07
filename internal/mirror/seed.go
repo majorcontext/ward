@@ -146,10 +146,7 @@ func (e *Engine) copyRemote(ctx context.Context, en Entry, motteRefs []api.Ref) 
 }
 
 func (e *Engine) pushSeed(ctx context.Context, en Entry, p syncer.SeedPush) error {
-	target, err := e.motte.mergeCreds(en.Repo, p.Stored)
-	if err != nil {
-		return err
-	}
+	target := e.motte.mergeCreds(en.Repo, p.Stored)
 	if err := e.store.SetSeedRef(ctx, en.Name, p.Stored, SeedRef{Commit: p.Lease, Next: p.Commit}); err != nil {
 		return err
 	}
@@ -231,10 +228,7 @@ func (e *Engine) deleteSeeded(ctx context.Context, en Entry, stale []string, exp
 	}
 	for from := 0; from < len(specs); from += grant.MaxRefs {
 		to := min(from+grant.MaxRefs, len(specs))
-		creds, err := e.motte.mergeCreds(en.Repo, named[from:to]...)
-		if err != nil {
-			return err
-		}
+		creds := e.motte.mergeCreds(en.Repo, named[from:to]...)
 		res, err := e.syncer.PushSource(ctx, syncer.PushSourceRequest{Repo: en.Repo, Target: syncer.Endpoint{URL: e.motte.gitURL(en.Repo), Cred: creds}, Specs: specs[from:to]})
 		if err != nil {
 			return err
