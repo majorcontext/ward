@@ -853,3 +853,33 @@ func TestLandResumedAfterARestartIsRefusedWhenItsFileLacksANewlyRequiredCheck(t 
 		t.Fatalf("land = %+v: its own check file lacks the check that the new configuration requires", failed)
 	}
 }
+
+func TestLandEndsATrainBeforeALaterLandThatLeavesABrokenCheckFile(t *testing.T) {
+	h, run := newLandHarness(t), newRunner(t)
+	p := h.startWard(wardOpts{noMirror: true, runner: run})
+	base := h.seedChecked(unitChecks)
+	for name, file := range map[string]string{"a": "a.txt", "b": "b.txt", "c": ".ward/checks.json", "d": "d.txt"} {
+		h.branchFrom(base, "feature/"+name, file, map[bool]string{true: `{"checks":[`, false: name + "\n"}[name == "c"])
+	}
+	first := h.postLand(p, "main", "feature/a", nil)
+	req := run.next()
+	b, c, d := h.postLand(p, "main", "feature/b", nil), h.postLand(p, "main", "feature/c", nil), h.postLand(p, "main", "feature/d", nil)
+	p.answer(req, "pass", "ok")
+	h.awaitLand(p, first.ID, "landed")
+
+	forB := run.next()
+	if more := run.extra(); len(more) != 0 {
+		t.Fatalf("requests %+v after the one for b: the train must end before c, which leaves a broken check file", more)
+	}
+	p.answer(forB, "pass", "ok")
+	h.awaitLand(p, b.ID, "landed")
+	if failed := h.awaitLand(p, c.ID, "failed"); failed.Error.Code != "land_invalid" || !strings.Contains(failed.Error.Message, "the check file of the change") {
+		t.Fatalf("land c = %+v", failed)
+	}
+	p.answer(run.next(), "pass", "ok")
+	h.awaitLand(p, d.ID, "landed")
+	h.git("fetch", "-q", "origin", "main")
+	if h.git("show", "FETCH_HEAD:.ward/checks.json") != unitChecks || h.git("show", "FETCH_HEAD:d.txt") != "d" {
+		t.Fatal("main does not hold the check file of the tip and the change of d")
+	}
+}
