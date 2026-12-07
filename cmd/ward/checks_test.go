@@ -883,3 +883,38 @@ func TestLandEndsATrainBeforeALaterLandThatLeavesABrokenCheckFile(t *testing.T) 
 		t.Fatal("main does not hold the check file of the tip and the change of d")
 	}
 }
+
+func TestLandRunsAnEgressCheckOnlyWhenTheRunnerEntryNamesIt(t *testing.T) {
+	t.Parallel()
+	review := `{"checks":[{"name":"review","run":["review"],"timeout_seconds":60,"egress":true}]}`
+	for name, c := range map[string]struct {
+		tip, change string
+		egress      []string
+	}{
+		"the entry names the check":                    {review, "c.txt", []string{"review"}},
+		"the entry does not name the check":            {review, "c.txt", []string{"other"}},
+		"the change adds a check that the entry lacks": {unitChecks, ".ward/checks.json", nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h, run := newLandHarness(t), newRunner(t)
+			p := h.startWard(wardOpts{noMirror: true, runner: run, egress: c.egress})
+			base := h.seedChecked(c.tip)
+			h.branchFrom(base, "feature/x", c.change, map[bool]string{true: review, false: "c\n"}[c.change == ".ward/checks.json"])
+			id := h.postLand(p, "main", "feature/x", nil).ID
+			if c.egress == nil || c.egress[0] != "review" {
+				if failed := h.awaitLand(p, id, "failed"); failed.Error.Code != "land_invalid" || !strings.Contains(failed.Error.Message, "egress") {
+					t.Fatalf("land = %+v", failed)
+				}
+				return
+			}
+			req := run.next()
+			plain := req.Check
+			plain.Egress = false
+			if !req.Check.Egress || req.CheckHash != req.Check.Hash() || req.CheckHash == plain.Hash() {
+				t.Fatalf("request = %+v: the check carries egress and its hash covers it", req)
+			}
+			p.answer(req, "pass", "ok")
+			h.awaitLand(p, id, "landed")
+		})
+	}
+}

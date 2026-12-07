@@ -35,7 +35,7 @@ func TestConformance(t *testing.T) {
 	if image == "" {
 		image = "busybox:1.37"
 	}
-	sandboxtest.Run(t, sandboxtest.Impl{Isolated: true, Isolation: runnerproto.IsolationContainer, New: func(t *testing.T) sandbox.Sandbox {
+	sandboxtest.Run(t, sandboxtest.Impl{Isolated: true, Isolation: runnerproto.IsolationContainer, EgressNetwork: sandboxtest.BridgeNetwork(e), New: func(t *testing.T) sandbox.Sandbox {
 		s, err := container.New(container.Config{Engine: e, Image: image})
 		if err != nil {
 			t.Fatal(err)

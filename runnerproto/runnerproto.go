@@ -34,6 +34,8 @@ type Check struct {
 	TimeoutSeconds int      `json:"timeout_seconds"`
 	// Key is "change" for a check whose result key holds the base tree. It is empty for the default key, the tree alone, and then it is not part of the hash.
 	Key string `json:"key,omitempty"`
+	// Egress is true for a check that runs on the egress network of the runner. Only then is it part of the hash.
+	Egress bool `json:"egress,omitempty"`
 }
 
 // Hash is the SHA-256, in lowercase hex, of the compact JSON object of the check.

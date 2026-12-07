@@ -26,6 +26,29 @@ type Spec struct {
 	Diff string
 	// Env holds more variables of the argv, as NAME=VALUE.
 	Env []string
+	// Egress, when set, replaces the network of the run and points the argv at a proxy.
+	Egress *Egress
+}
+
+type Egress struct {
+	Network string
+	Proxy   string
+	// CAFile is an optional bundle of certificate authorities that the argv trusts in place of its own, at the path in
+	// SSL_CERT_FILE, so a proxy that ends TLS can be trusted.
+	CAFile string
+}
+
+// CAMount is the path at which a container sandbox shows Egress.CAFile.
+const CAMount = "/ward/egress-ca.pem"
+
+// EgressEnv returns the variables of an egress run whose bundle the argv sees at ca, or no bundle when ca is empty. With
+// no proxy it sets the proxy variables empty, which hides a proxy that the image of a run without egress sets.
+func EgressEnv(e Egress, ca string) []string {
+	env := []string{"HTTPS_PROXY=" + e.Proxy, "HTTP_PROXY=" + e.Proxy, "https_proxy=" + e.Proxy, "http_proxy=" + e.Proxy}
+	if ca != "" {
+		env = append(env, "SSL_CERT_FILE="+ca, "NODE_EXTRA_CA_CERTS="+ca)
+	}
+	return env
 }
 
 // DiffMount is the path at which a container sandbox shows Spec.Diff.

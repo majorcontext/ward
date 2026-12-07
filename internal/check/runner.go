@@ -20,6 +20,7 @@ type Runner struct {
 	Kids         []string `json:"kids"`
 	MinIsolation string   `json:"min_isolation,omitempty"`
 	Env          string   `json:"env"`
+	EgressChecks []string `json:"egress_checks,omitempty"`
 }
 
 // ParseRunners decodes and checks the WARD_RUNNERS list. It rejects an unknown field.
@@ -60,6 +61,11 @@ func (r *Runner) validate() error {
 			return errors.New("kids must be non-empty and unique")
 		}
 		seen[k] = true
+	}
+	for _, name := range r.EgressChecks {
+		if !ValidName(name) {
+			return fmt.Errorf("egress_checks: %q is not a check name", name)
+		}
 	}
 	if r.MinIsolation == "" {
 		r.MinIsolation = string(runnerproto.IsolationGVisor)

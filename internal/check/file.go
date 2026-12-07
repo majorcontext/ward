@@ -33,6 +33,7 @@ type rawCheck struct {
 	Run            []*string       `json:"run"`
 	TimeoutSeconds json.RawMessage `json:"timeout_seconds"`
 	Key            json.RawMessage `json:"key"`
+	Egress         json.RawMessage `json:"egress"`
 }
 
 // KeyChange is the value of the key of a check whose result belongs to the base tree and the tree of a change.
@@ -101,7 +102,7 @@ func parseCheck(raw json.RawMessage) (Check, error) {
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.DisallowUnknownFields()
 	if isNull(raw) || dec.Decode(&c) != nil {
-		return Check{}, fmt.Errorf("%s does not parse: a check must be an object with name, run, timeout_seconds and key", FilePath)
+		return Check{}, fmt.Errorf("%s does not parse: a check must be an object with name, run, timeout_seconds, key and egress", FilePath)
 	}
 	run := make([]string, 0, len(c.Run))
 	for _, r := range c.Run {
@@ -126,6 +127,12 @@ func parseCheck(raw json.RawMessage) (Check, error) {
 			key = k
 		}
 	}
+	egress := false
+	if c.Egress != nil {
+		if err := json.Unmarshal(c.Egress, &egress); err != nil || isNull(c.Egress) {
+			return Check{}, fmt.Errorf("check %q: egress must be true or false", c.Name)
+		}
+	}
 	switch {
 	case !nameRE.MatchString(c.Name):
 		return Check{}, fmt.Errorf("check %q: name must be 1 to 40 characters of a-z 0-9 -", c.Name)
@@ -134,7 +141,7 @@ func parseCheck(raw json.RawMessage) (Check, error) {
 	case timeout < 1 || timeout > maxTimeout:
 		return Check{}, fmt.Errorf("check %q: timeout_seconds must be 1 to %d", c.Name, maxTimeout)
 	}
-	return Check{Name: c.Name, Run: run, TimeoutSeconds: timeout, Key: key}, nil
+	return Check{Name: c.Name, Run: run, TimeoutSeconds: timeout, Key: key, Egress: egress}, nil
 }
 
 // ErrNoRunner means that no runner is configured for the repository.

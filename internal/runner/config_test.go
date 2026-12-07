@@ -2,11 +2,14 @@ package runner
 
 import (
 	"errors"
+	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
 	"github.com/majorcontext/ward/internal/keytest"
+	"github.com/majorcontext/ward/internal/runner/sandbox"
 	"github.com/majorcontext/ward/runnerproto"
 )
 
@@ -45,5 +48,36 @@ func TestLoadRefusesARunnerKeyThatIsNotMLDSA65(t *testing.T) {
 	env["WARD_RUNNER_MOTTE_GRANT_FILE"] = key
 	if _, err := Load(func(k string) string { return env[k] }); err == nil || !strings.HasPrefix(err.Error(), "WARD_RUNNER_MOTTE_GRANT_FILE is no longer used") {
 		t.Fatalf("err with a grant file = %v", err)
+	}
+}
+
+func TestEgressConfigNeedsANetworkAndAProxyTogether(t *testing.T) {
+	t.Parallel()
+	ca := filepath.Join(t.TempDir(), "ca.pem")
+	if err := os.WriteFile(ca, []byte("bundle"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		network, proxy, ca string
+		want               *sandbox.Egress
+		fails              bool
+	}{
+		{"", "", "", nil, false},
+		{"egress", "http://proxy:3128", "", &sandbox.Egress{Network: "egress", Proxy: "http://proxy:3128"}, false},
+		{"egress", "http://proxy:3128", ca, &sandbox.Egress{Network: "egress", Proxy: "http://proxy:3128", CAFile: ca}, false},
+		{"egress", "", "", nil, true},
+		{"", "http://proxy:3128", "", nil, true},
+		{"", "", ca, nil, true},
+		{"egress", "proxy:3128", "", nil, true},
+		{"egress", "http://proxy:3128", "relative.pem", nil, true},
+		{"egress", "http://proxy:3128", ca + ".missing", nil, true},
+		{"none", "http://proxy:3128", "", nil, true},
+		{"checks", "http://proxy:3128", "", nil, true},
+	} {
+		env := map[string]string{"WARD_RUNNER_NETWORK": "checks", "WARD_RUNNER_EGRESS_NETWORK": c.network, "WARD_RUNNER_EGRESS_PROXY": c.proxy, "WARD_RUNNER_EGRESS_CA_FILE": c.ca}
+		got, err := egressConfig(func(k string) string { return env[k] })
+		if (err != nil) != c.fails || !reflect.DeepEqual(got, c.want) {
+			t.Errorf("%q %q %q: %+v, %v; want %+v, fails %v", c.network, c.proxy, c.ca, got, err, c.want, c.fails)
+		}
 	}
 }

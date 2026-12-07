@@ -90,6 +90,9 @@ func Load(getenv func(string) string) (Config, error) {
 		Concurrency: conc,
 		WorkDir:     work,
 	}
+	if c.Options.Egress, err = egressConfig(getenv); err != nil {
+		return c, err
+	}
 	if v := getenv("WARD_RUNNER_CACHE_DIR"); v != "" {
 		if c.Options.CacheDir, err = filepath.Abs(v); err != nil {
 			return c, fmt.Errorf("WARD_RUNNER_CACHE_DIR: %w", err)
@@ -126,4 +129,29 @@ func newSandbox(kind runnerproto.Isolation, cc container.Config) (sandbox.Sandbo
 		return gvisor.New(cc)
 	}
 	return container.New(cc)
+}
+
+func egressConfig(getenv func(string) string) (*sandbox.Egress, error) {
+	e := sandbox.Egress{Network: getenv("WARD_RUNNER_EGRESS_NETWORK"), Proxy: getenv("WARD_RUNNER_EGRESS_PROXY"), CAFile: getenv("WARD_RUNNER_EGRESS_CA_FILE")}
+	switch {
+	case e == sandbox.Egress{}:
+		return nil, nil
+	case e.Network == "" || e.Proxy == "":
+		return nil, errors.New("WARD_RUNNER_EGRESS_NETWORK and WARD_RUNNER_EGRESS_PROXY must be set together, and WARD_RUNNER_EGRESS_CA_FILE only with them")
+	}
+	if e.Network == "none" || e.Network == cmpOr(getenv("WARD_RUNNER_NETWORK"), "none") {
+		return nil, errors.New("WARD_RUNNER_EGRESS_NETWORK must be a network of its own, not none and not WARD_RUNNER_NETWORK")
+	}
+	if u, err := url.Parse(e.Proxy); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		return nil, errors.New("WARD_RUNNER_EGRESS_PROXY must be an http or https URL")
+	}
+	if e.CAFile != "" {
+		if !filepath.IsAbs(e.CAFile) {
+			return nil, errors.New("WARD_RUNNER_EGRESS_CA_FILE must be an absolute path")
+		}
+		if _, err := os.Stat(e.CAFile); err != nil {
+			return nil, fmt.Errorf("WARD_RUNNER_EGRESS_CA_FILE: %w", err)
+		}
+	}
+	return &e, nil
 }

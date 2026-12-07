@@ -55,6 +55,9 @@ func (s *Service) runTrain(ctx context.Context, k Key, ls []Land) error {
 		if _, ok := s.checks.Runner(k.Repo); !ok {
 			return s.conclude(ctx, &ls[0], s.refusal(ctx, check.ErrNoRunner))
 		}
+		if e := s.egressRefused(k.Repo, checks); e != nil {
+			return s.conclude(ctx, &ls[0], outcome{kind: failed, err: e})
+		}
 	}
 	ms, trialErr := s.trial(ctx, reader, merger, k, tip.Commit, ls)
 	if trialErr.kind != proceed {
@@ -94,7 +97,11 @@ func (s *Service) resume(ctx context.Context, k Key, ls []Land) error {
 	}
 	reader := s.client(grant.ScopeRead, k.Repo)
 	for i, m := range ms {
-		if _, out := s.leaves(ctx, reader, k, m.item.Tip); out.kind != proceed {
+		_, out := s.leaves(ctx, reader, k, m.item.Tip)
+		if e := s.egressRefused(k.Repo, m.checks); e != nil && out.kind == proceed {
+			out = outcome{kind: failed, err: e}
+		}
+		if out.kind != proceed {
 			if i == 0 {
 				return s.conclude(ctx, ms[0].l, out, append(lands(ms[1:]), after...)...)
 			}
@@ -253,6 +260,10 @@ func (s *Service) leaves(ctx context.Context, reader *client.Client, k Key, tip 
 	}
 	if name := s.missingCheck(k, checks); name != "" {
 		return nil, missingIn("change", name)
+	}
+	if e := s.egressRefused(k.Repo, checks); e != nil {
+		e.Message = "the check file of the change: " + e.Message
+		return nil, outcome{kind: failed, err: e}
 	}
 	return checks, outcome{}
 }

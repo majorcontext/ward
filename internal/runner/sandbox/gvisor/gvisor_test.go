@@ -27,7 +27,7 @@ func TestConformance(t *testing.T) {
 	if engine == "" {
 		engine = "docker"
 	}
-	sandboxtest.Run(t, sandboxtest.Impl{Isolated: true, Isolation: runnerproto.IsolationGVisor, New: func(t *testing.T) sandbox.Sandbox {
+	sandboxtest.Run(t, sandboxtest.Impl{Isolated: true, Isolation: runnerproto.IsolationGVisor, EgressNetwork: sandboxtest.BridgeNetwork(engine), New: func(t *testing.T) sandbox.Sandbox {
 		s, err := gvisor.New(container.Config{Engine: engine, Image: image})
 		if err != nil {
 			t.Fatal(err)

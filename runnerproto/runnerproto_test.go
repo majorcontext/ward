@@ -31,6 +31,9 @@ func TestGoldenWire(t *testing.T) {
 	if got, _ := json.Marshal(runnerproto.Result{RequestID: "r1", Status: runnerproto.Fail, Summary: "exit 1"}); string(got) != goldenRes {
 		t.Errorf("result bytes: %s", got)
 	}
+	if h := (runnerproto.Check{Name: "review", Run: []string{"ward-review"}, TimeoutSeconds: 600, Key: "change", Egress: true}).Hash(); h != "d9dec784541291d85ce0808a8d8e289682c7a0870ab31eb1f11b1970cabcbab4" {
+		t.Errorf("hash of a check with key and egress = %s", h)
+	}
 }
 
 func TestGoldenPullWire(t *testing.T) {

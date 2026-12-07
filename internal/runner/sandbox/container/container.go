@@ -99,8 +99,12 @@ func New(cfg Config) (*Sandbox, error) {
 }
 
 func (s *Sandbox) args(name string, spec sandbox.Spec) []string {
+	network := s.cfg.Network
+	if spec.Egress != nil {
+		network = spec.Egress.Network
+	}
 	a := []string{"run", "--rm", "--init", "--name", name,
-		"--network", s.cfg.Network,
+		"--network", network,
 		"--user", s.cfg.User,
 		"--read-only", "--tmpfs", "/tmp:rw,exec,nosuid,size=1g",
 		"--cap-drop", "ALL", "--security-opt", "no-new-privileges",
@@ -116,6 +120,16 @@ func (s *Sandbox) args(name string, spec sandbox.Spec) []string {
 	}
 	if spec.Diff != "" {
 		a = append(a, "-v", spec.Diff+":"+sandbox.DiffMount+":ro", "-e", "WARD_DIFF_FILE="+sandbox.DiffMount)
+	}
+	if e := spec.Egress; e != nil {
+		ca := ""
+		if e.CAFile != "" {
+			ca = sandbox.CAMount
+			a = append(a, "-v", e.CAFile+":"+ca+":ro")
+		}
+		for _, v := range sandbox.EgressEnv(*e, ca) {
+			a = append(a, "-e", v)
+		}
 	}
 	for _, e := range spec.Env {
 		a = append(a, "-e", e)

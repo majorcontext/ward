@@ -98,6 +98,16 @@ func (s *Service) missingCheck(k Key, checks []check.Check) string {
 	return ""
 }
 
+func (s *Service) egressRefused(repo string, checks []check.Check) *Error {
+	r, _ := s.checks.Runner(repo)
+	for _, c := range checks {
+		if c.Egress && !slices.Contains(r.EgressChecks, c.Name) {
+			return &Error{Code: CodeInvalid, Message: fmt.Sprintf("check %q needs egress, which the runner entry of the repository does not allow", c.Name)}
+		}
+	}
+	return nil
+}
+
 // Request names the branch to land and where.
 type Request struct {
 	// ID is chosen by the caller. A repeat of an accepted ID answers the land that it made. Empty means ward chooses one.

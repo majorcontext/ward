@@ -41,6 +41,7 @@ type Options struct {
 	Fetch   func(ctx context.Context, req runnerproto.Request, grant GrantFunc, dir string) error
 	Diff    func(ctx context.Context, req runnerproto.Request, grant GrantFunc, limit int64) ([]byte, error)
 	Sandbox sandbox.Sandbox
+	Egress  *sandbox.Egress
 	// Concurrency is the most leases that the runner holds at one time.
 	Concurrency int
 	WorkDir     string
@@ -122,6 +123,14 @@ func (r *Runner) work(ctx context.Context, req runnerproto.Request, grant GrantF
 		return "", "", "", err
 	}
 	spec := sandbox.Spec{Dir: dir, Cache: cache, Argv: req.Check.Run, Timeout: time.Duration(req.Check.TimeoutSeconds) * time.Second, Output: &tail{max: logTail}}
+	if req.Check.Egress {
+		if r.o.Egress == nil {
+			return "", "", "", errors.New("the check needs egress, and the runner has no WARD_RUNNER_EGRESS_NETWORK")
+		}
+		spec.Egress = r.o.Egress
+	} else {
+		spec.Env = append(spec.Env, sandbox.EgressEnv(sandbox.Egress{}, "")...)
+	}
 	if spec.Diff, err = r.diff(fetchCtx, req, grant, dir); err != nil {
 		spec.Env = append(spec.Env, "WARD_DIFF_FILE=", "WARD_DIFF_ERROR="+err.Error())
 	} else {

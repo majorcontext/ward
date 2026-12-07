@@ -22,6 +22,8 @@ type Impl struct {
 	Isolated bool
 	// Isolation is the level that the implementation must report.
 	Isolation runnerproto.Isolation
+	// EgressNetwork is a network of the engine with an interface besides loopback. An isolated implementation needs it.
+	EgressNetwork string
 }
 
 type syncBuffer struct {
@@ -138,6 +140,18 @@ func Run(t *testing.T, impl Impl) {
 			t.Errorf("got %+v, %v and output %q", o, err, out.String())
 		}
 	})
+	t.Run("an egress run sees the proxy and the bundle", func(t *testing.T) {
+		ca := filepath.Join(t.TempDir(), "ca.pem")
+		if err := os.WriteFile(ca, []byte("bundle\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		var out syncBuffer
+		e := &sandbox.Egress{Network: "none", Proxy: "http://proxy.invalid:3128", CAFile: ca}
+		o, err := impl.New(t).Run(context.Background(), sandbox.Spec{Dir: tree(t), Argv: []string{"/bin/sh", "-c", `echo "$HTTPS_PROXY $HTTP_PROXY $https_proxy $http_proxy"; cat "$SSL_CERT_FILE" "$NODE_EXTRA_CA_CERTS"`}, Timeout: long, Output: &out, Egress: e})
+		if p := "http://proxy.invalid:3128"; err != nil || o.ExitCode != 0 || !strings.Contains(out.String(), strings.Repeat(p+" ", 3)+p) || strings.Count(out.String(), "bundle") != 2 {
+			t.Errorf("got %+v, %v and output %q", o, err, out.String())
+		}
+	})
 	t.Run("timeout kills the group", func(t *testing.T) {
 		done := make(chan sandbox.Outcome, 1)
 		go func() {
@@ -228,6 +242,23 @@ func Run(t *testing.T, impl Impl) {
 				t.Errorf("the check saw a host file: %+v %q", o, out)
 			}
 		})
+		t.Run("only an egress run joins the egress network", func(t *testing.T) {
+			if impl.EgressNetwork == "" {
+				t.Fatal("an isolated implementation needs EgressNetwork")
+			}
+			list := `for i in /sys/class/net/*; do test "$i" = /sys/class/net/lo || echo iface; done; echo x > "$SSL_CERT_FILE"`
+			ca := filepath.Join(t.TempDir(), "ca.pem")
+			if err := os.WriteFile(ca, []byte("bundle\n"), 0o666); err != nil || os.Chmod(ca, 0o666) != nil {
+				t.Fatal(err)
+			}
+			for _, e := range []*sandbox.Egress{nil, {Network: impl.EgressNetwork, Proxy: "http://proxy.invalid:3128", CAFile: ca}} {
+				var out syncBuffer
+				_, err := impl.New(t).Run(context.Background(), sandbox.Spec{Dir: tree(t), Argv: []string{"sh", "-c", list}, Timeout: long, Output: &out, Egress: e})
+				if got, _ := os.ReadFile(ca); err != nil || strings.Contains(out.String(), "iface") != (e != nil) || string(got) != "bundle\n" {
+					t.Errorf("egress %v: %v, output %q, bundle %q", e != nil, err, out.String(), got)
+				}
+			}
+		})
 		t.Run("the diff is read-only", func(t *testing.T) {
 			diff := filepath.Join(t.TempDir(), "diff.patch")
 			if err := os.WriteFile(diff, []byte("diff\n"), 0o666); err != nil || os.Chmod(diff, 0o666) != nil {
@@ -240,4 +271,12 @@ func Run(t *testing.T, impl Impl) {
 			}
 		})
 	}
+}
+
+// BridgeNetwork returns the default bridge network of engine, which gives a run an interface besides loopback.
+func BridgeNetwork(engine string) string {
+	if strings.Contains(filepath.Base(engine), "podman") {
+		return "podman"
+	}
+	return "bridge"
 }

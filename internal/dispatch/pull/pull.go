@@ -91,6 +91,13 @@ func (q *Queue) Lease(ctx context.Context, kid string, iso runnerproto.Isolation
 		if err != nil {
 			return runnerproto.Lease{}, false, err
 		}
+		if ok && req.Check.Egress && !slices.Contains(q.runners[req.Repo].EgressChecks, req.Check.Name) {
+			if _, err := q.store.AddResult(ctx, check.Result{RequestID: req.ID, Repo: req.Repo, Tree: req.Tree, Hash: req.Hash, Env: req.Env, KeyBase: req.KeyBase, Status: check.StatusFail,
+				Summary: "the check needs egress, which the runner entry of the repository does not allow"}); err != nil {
+				return runnerproto.Lease{}, false, err
+			}
+			continue
+		}
 		if ok {
 			return runnerproto.Lease{LeaseID: id, TTLSeconds: int(LeaseTTL / time.Second), Request: runnerproto.Request{
 				RequestID: req.ID, Repo: req.Repo, Tree: req.Tree, Commit: req.Commit, Check: req.Check, CheckHash: req.Hash, Env: req.Env, Base: req.Base, BaseTree: req.BaseTree}}, true, nil

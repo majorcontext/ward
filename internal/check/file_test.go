@@ -43,6 +43,8 @@ func TestParseFile(t *testing.T) {
 		{"empty run", `{"checks":[{"name":"a","run":[]}]}`, "run must be", 0},
 		{"unknown key", `{"checks":[{"name":"a","run":["x"],"key":"branch"}]}`, "key must be", 0},
 		{"null key", `{"checks":[{"name":"a","run":["x"],"key":null}]}`, "key must be", 0},
+		{"egress that is not a boolean", `{"checks":[{"name":"a","run":["x"],"egress":"yes"}]}`, "egress must be", 0},
+		{"null egress", `{"checks":[{"name":"a","run":["x"],"egress":null}]}`, "egress must be", 0},
 		{"timeout zero", `{"checks":[{"name":"a","run":["x"],"timeout_seconds":0}]}`, "timeout_seconds", 0},
 		{"timeout too long", `{"checks":[{"name":"a","run":["x"],"timeout_seconds":3601}]}`, "timeout_seconds", 0},
 	}

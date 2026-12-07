@@ -19,6 +19,8 @@ func TestParseRunnersPullEntry(t *testing.T) {
 		{"kid repeats", `[{"repo":"r","mode":"pull","kids":["a","a"]}]`, "unique"},
 		{"unknown level", `[{"repo":"r","mode":"pull","kids":["a"],"min_isolation":"none"}]`, "min_isolation"},
 		{"unknown mode", `[{"repo":"r","mode":"fax"}]`, "mode must be"},
+		{"egress checks", `[{"repo":"r","kids":["a"],"egress_checks":["review"]}]`, ""},
+		{"egress check that is not a name", `[{"repo":"r","kids":["a"],"egress_checks":["Review"]}]`, "egress_checks"},
 	} {
 		got, err := check.ParseRunners([]byte(c.json))
 		switch {

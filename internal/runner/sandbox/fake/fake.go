@@ -32,6 +32,9 @@ func (Sandbox) Run(ctx context.Context, spec sandbox.Spec) (sandbox.Outcome, err
 	if spec.Diff != "" {
 		cmd.Env = append(cmd.Env, "WARD_DIFF_FILE="+spec.Diff)
 	}
+	if spec.Egress != nil {
+		cmd.Env = append(cmd.Env, sandbox.EgressEnv(*spec.Egress, spec.Egress.CAFile)...)
+	}
 	err := procgroup.Run(runCtx, cmd, nil)
 	var exit *exec.ExitError
 	switch {

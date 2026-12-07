@@ -3,6 +3,7 @@ package pull_test
 import (
 	"errors"
 	"path/filepath"
+	"strings"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -113,6 +114,25 @@ func TestLeaseSeesARequestThatAnotherProcessOpened(t *testing.T) {
 		synctest.Wait()
 		if len(got) != 1 || !<-got {
 			t.Fatal("the poll did not read the store again within its bound")
+		}
+	})
+}
+
+func TestLeaseFailsAnEgressRequestThatTheRunnerEntryNoLongerAllows(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		q, store := newQueue(t)
+		c := check.Check{Name: "review", Run: []string{"x"}, TimeoutSeconds: 60, Egress: true}
+		req := check.Request{ID: "req-egress", Repo: "r", Tree: "t", Commit: "c", Check: c, Hash: c.Hash(), Open: true}
+		if _, _, err := store.OpenRequest(t.Context(), req); err != nil {
+			t.Fatal(err)
+		}
+		if l, ok, err := q.Lease(t.Context(), "strong", runnerproto.IsolationGVisor, time.Second); err != nil || ok {
+			t.Fatalf("lease = %+v %v %v, want none", l, ok, err)
+		}
+		res, err := store.Results(t.Context(), req.Repo, req.Tree, req.Hash, req.Env, req.KeyBase)
+		if err != nil || len(res) != 1 || res[0].Status != check.StatusFail || !strings.Contains(res[0].Summary, "egress") {
+			t.Fatalf("results = %+v %v, want one fail about egress", res, err)
 		}
 	})
 }

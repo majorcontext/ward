@@ -418,6 +418,7 @@ func (pollClock) After(d time.Duration) <-chan time.Time {
 type wardOpts struct {
 	// required is the WARD_REQUIRED_CHECKS text with %s for the repository, or empty.
 	required string
+	egress   []string
 	refs     []string
 	prune    bool
 	budget   string
@@ -510,7 +511,7 @@ func (h *harness) startWard(o wardOpts) *wardProc {
 	}
 	runners := ""
 	if o.runner != nil {
-		raw, _ := json.Marshal([]check.Runner{{Repo: h.repo, Kids: []string{runnerKid}, Env: runnerEnv}})
+		raw, _ := json.Marshal([]check.Runner{{Repo: h.repo, Kids: []string{runnerKid}, Env: runnerEnv, EgressChecks: o.egress}})
 		runners = string(raw)
 	}
 	if o.pullKids != nil {

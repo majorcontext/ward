@@ -13,6 +13,7 @@ import (
 
 	"github.com/majorcontext/motte/signing"
 	"github.com/majorcontext/ward/internal/runner"
+	"github.com/majorcontext/ward/internal/runner/sandbox"
 	"github.com/majorcontext/ward/internal/runner/sandbox/fake"
 	"github.com/majorcontext/ward/internal/token"
 	"github.com/majorcontext/ward/runnerproto"
@@ -32,6 +33,7 @@ type pullWard struct {
 	renewStatus     int
 	grantLife       time.Duration
 	grants          atomic.Int32
+	egress          bool
 }
 
 func generate(t testing.TB) *signing.Private {
@@ -62,7 +64,7 @@ func newPullWard(t *testing.T, pub signing.Public, argv ...string) (*pullWard, s
 			return
 		}
 		first = false
-		chk := runnerproto.Check{Name: "unit", Run: argv, TimeoutSeconds: 300}
+		chk := runnerproto.Check{Name: "unit", Run: argv, TimeoutSeconds: 300, Egress: w.egress}
 		_ = json.NewEncoder(rw).Encode(runnerproto.Lease{LeaseID: "l1", TTLSeconds: 3, Request: runnerproto.Request{
 			RequestID: "r1", Repo: "native:widgets", Tree: strings.Repeat("a", 40), Commit: strings.Repeat("b", 40), Check: chk, CheckHash: chk.Hash(), Env: "e"}})
 	})
@@ -222,6 +224,26 @@ func TestPullGivesTheCheckTheDiffOrTheReasonThatItHasNone(t *testing.T) {
 					return []byte(c.diff), c.err
 				}
 			})
+			if got := <-w.summaries; !strings.Contains(got, c.want) {
+				t.Fatalf("summary = %q, want %q", got, c.want)
+			}
+		})
+	}
+}
+
+func TestPullGivesTheProxyOnlyToACheckThatNeedsEgress(t *testing.T) {
+	t.Parallel()
+	proxy := &sandbox.Egress{Network: "egress", Proxy: "http://egress-proxy:1"}
+	for name, c := range map[string]struct {
+		check  bool
+		runner *sandbox.Egress
+		want   string
+	}{"an egress check": {true, proxy, "proxy=egress"}, "another check": {false, proxy, "proxy=empty"}, "an egress check on a runner with no egress": {true, nil, "runner error: the check needs egress"}} {
+		t.Run(name, func(t *testing.T) {
+			key := generate(t)
+			w, url := newPullWard(t, key.Public(), "/bin/sh", "-c", `case "${HTTPS_PROXY-unset}" in http://egress-proxy:1) echo proxy=egress;; "") echo proxy=empty;; *) echo proxy=other;; esac`)
+			w.egress = c.check
+			startPull(t, url, key, tickClock{make(chan time.Time)}, func(o *runner.Options) { o.Egress = c.runner })
 			if got := <-w.summaries; !strings.Contains(got, c.want) {
 				t.Fatalf("summary = %q, want %q", got, c.want)
 			}
