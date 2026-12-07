@@ -1,6 +1,7 @@
 package check
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"time"
@@ -27,6 +28,7 @@ type Request struct {
 	Env      string
 	Base     string
 	BaseTree string
+	KeyTree  string
 	// KeyBase is the base tree of the result key of a change-keyed check, and empty for the default key.
 	KeyBase    string
 	AcceptedAt time.Time
@@ -51,7 +53,7 @@ type Result struct {
 
 type Key struct{ Repo, Tree, Hash, Env, KeyBase string }
 
-func (r Request) Key() Key { return Key{r.Repo, r.Tree, r.Hash, r.Env, r.KeyBase} }
+func (r Request) Key() Key { return Key{r.Repo, cmp.Or(r.KeyTree, r.Tree), r.Hash, r.Env, r.KeyBase} }
 
 func (r Result) Key() Key { return Key{r.Repo, r.Tree, r.Hash, r.Env, r.KeyBase} }
 

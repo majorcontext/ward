@@ -131,6 +131,29 @@ func Run(t *testing.T, newStore func(t *testing.T) check.Store) {
 			}
 		}
 	})
+	t.Run("a request keeps its tree apart from the tree of its key", func(t *testing.T) {
+		s := newStore(t)
+		a, b := req("a", "t1"), req("b", "t2")
+		a.KeyTree, b.KeyTree = "diff:d", "diff:d"
+		if _, created, err := s.OpenRequest(ctx, a); err != nil || !created {
+			t.Fatalf("open a: created %v, err %v", created, err)
+		}
+		if got, created, err := s.OpenRequest(ctx, b); err != nil || created || got.ID != "a" || got.Tree != "t1" {
+			t.Fatalf("open b = %+v, created %v, err %v; want the open request a", got, created, err)
+		}
+		if got, ok, err := s.Request(ctx, "a"); err != nil || !ok || got.Tree != "t1" || got.Key().Tree != "diff:d" {
+			t.Fatalf("request a = %+v, %v, %v", got, ok, err)
+		}
+		if _, err := s.AddResult(ctx, res("a", "diff:d", check.StatusPass)); err != nil {
+			t.Fatal(err)
+		}
+		if got, err := s.Results(ctx, "r", "diff:d", "h", "e", ""); err != nil || len(got) != 1 {
+			t.Fatalf("results of the key = %+v, %v", got, err)
+		}
+		if _, created, err := s.OpenRequest(ctx, b); err != nil || created {
+			t.Fatalf("open b after the pass: created %v, err %v", created, err)
+		}
+	})
 	t.Run("a pass closes the other open requests of its key", func(t *testing.T) {
 		s := newStore(t)
 		if _, _, err := s.OpenRequest(ctx, req("a", "t")); err != nil {

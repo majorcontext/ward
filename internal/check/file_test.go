@@ -100,8 +100,26 @@ func TestKeyChangesTheHashOnlyWhenItIsChange(t *testing.T) {
 		}
 		return cs[0]
 	}
-	plain, tree, change := parse(""), parse(`,"key":"tree"`), parse(`,"key":"change"`)
-	if plain.Hash() != tree.Hash() || plain.Hash() == change.Hash() {
-		t.Fatalf("hashes: no key %s, tree %s, change %s", plain.Hash(), tree.Hash(), change.Hash())
+	plain, tree, change, diff := parse(""), parse(`,"key":"tree"`), parse(`,"key":"change"`), parse(`,"key":"diff"`)
+	if plain.Hash() != tree.Hash() || plain.Hash() == change.Hash() || diff.Key != check.KeyDiff || diff.Hash() == change.Hash() || diff.Hash() == plain.Hash() {
+		t.Fatalf("hashes: no key %s, tree %s, change %s, diff %s %q", plain.Hash(), tree.Hash(), change.Hash(), diff.Hash(), diff.Key)
+	}
+}
+
+func TestResultKeyOfADiffCheckFallsBackToTheChangeKeyWithoutADiffID(t *testing.T) {
+	t.Parallel()
+	diff, change, plain := check.Check{Key: check.KeyDiff}, check.Check{Key: check.KeyChange}, check.Check{}
+	for _, c := range []struct {
+		c                  check.Check
+		diffID, tree, base string
+	}{
+		{diff, "d", "diff:d", ""},
+		{diff, "", "t", "b"},
+		{change, "d", "t", "b"},
+		{plain, "d", "t", ""},
+	} {
+		if tree, base := check.ResultKey(c.c, "t", "b", c.diffID); tree != c.tree || base != c.base {
+			t.Errorf("ResultKey(%q, %q) = %q %q, want %q %q", c.c.Key, c.diffID, tree, base, c.tree, c.base)
+		}
 	}
 }

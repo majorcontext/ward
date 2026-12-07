@@ -119,7 +119,7 @@ func started(t *testing.T, wrap func(check.Store) check.Store) (*sqlite.Store, *
 	}
 	stop := func() { cancel(); m.Wait() }
 	t.Cleanup(stop)
-	if err := m.EnsureAfter(ctx, 0, "r", "tree", "commit", "", "", unit); err != nil {
+	if err := m.EnsureAfter(ctx, 0, "r", "tree", "commit", "", "", "", unit); err != nil {
 		t.Fatal(err)
 	}
 	return st, clk, ctx, stop
@@ -223,10 +223,10 @@ func TestRepeatedEnsureSignalsAgainAfterALostSignal(t *testing.T) {
 	t.Parallel()
 	d := &workflowtest.LostSignal{}
 	m := check.New(memory.New(), []check.Runner{{Repo: "r", Env: "e"}}, nil, nil, d.Factory)
-	if err := m.EnsureAfter(t.Context(), 0, "r", "tree", "commit", "", "", unit); err == nil {
+	if err := m.EnsureAfter(t.Context(), 0, "r", "tree", "commit", "", "", "", unit); err == nil {
 		t.Fatal("ensure hid the lost signal")
 	}
-	if err := m.EnsureAfter(t.Context(), 0, "r", "tree", "commit", "", "", unit); err != nil || d.Calls != 2 {
+	if err := m.EnsureAfter(t.Context(), 0, "r", "tree", "commit", "", "", "", unit); err != nil || d.Calls != 2 {
 		t.Fatalf("repeat: err = %v after %d signals, want nil after 2", err, d.Calls)
 	}
 }

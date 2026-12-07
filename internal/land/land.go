@@ -64,8 +64,9 @@ type Config struct {
 	// Refs lists the ref patterns that a land may name: a stored ref name, or a prefix that ends in *. Nil means main only.
 	Refs []string
 	// Required lists the checks that the check file must hold for a land onto a matching ref.
-	Required []Requirement
-	Waivers  []Waiver
+	Required    []Requirement
+	Waivers     []Waiver
+	DiffEntries int
 }
 
 // Requirement says that the check file that judges a land of Repo onto a ref that Ref names must have a check of each name

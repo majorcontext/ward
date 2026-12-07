@@ -454,6 +454,7 @@ type wardOpts struct {
 	observe    hook
 	parent     context.Context
 	failing    bool
+	diffMax    string
 }
 
 type wardProc struct {
@@ -531,6 +532,7 @@ func (h *harness) startWard(o wardOpts) *wardProc {
 		"WARD_HOOK_SECRET_FILE": h.writeFile("hook.secret", h.secret+"\n"), "WARD_TRUSTED_KEYS": string(trusted),
 		"WARD_MIRRORS": string(entries), "WARD_RUNNERS": runners, "WARD_GITHUB_API_URL": githubAPI, "WARD_CLONE_DISK_BUDGET": o.budget, "WARD_CLONE_IDLE_TTL": o.ttl,
 		"WARD_LAND_REFS": "main,other", "WARD_SEED_MAX_OBJECTS": o.seedObjects, "WARD_SEED_MAX_INFLATED_BYTES": o.seedInflated,
+		"WARD_DIFF_MAX_ENTRIES": o.diffMax,
 	}
 	if o.waived != "" {
 		env["WARD_WAIVED_CHECKS"] = strings.ReplaceAll(o.waived, "%s", h.repo)

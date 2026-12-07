@@ -25,7 +25,9 @@ type member struct {
 	// from is the commit that the change starts from and fromTree is its tree: the tip for the first member, the trial commit of the member before for a later one.
 	from, fromTree string
 	// checks are the required checks that judge the member: the ones of the check file of the commit that it replaces.
-	checks []check.Check
+	checks   []check.Check
+	diffID   string
+	diffRead bool
 }
 
 // runTrain judges the lands of ls as one train. It asks motte for a trial land of their changes on the tip, one on the

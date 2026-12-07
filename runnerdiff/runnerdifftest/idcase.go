@@ -1,0 +1,27 @@
+package runnerdifftest
+
+var IDCase = struct {
+	Before, After Files
+	Records       []string
+	ID            string
+}{
+	Before: Files{"keep.txt": "keep\n", "mod.txt": "old\n", "gone.txt": "gone\n", "run.sh": "echo\n", "link": "target\n", "a": "file a\n", "dir2file/x": "x\n", "dir2file/y": "y\n"},
+	After: Files{"keep.txt": "keep\n", "mod.txt": "new\n", "run.sh": "exec:echo\n", "link": "symlink:keep.txt", "a/b": "b\n", "dir2file": "now a file\n",
+		"added/one.txt": "1\n", "added/deep/two.txt": "2\n", "new\nline.txt": "lf\n", "sub": "submodule:abababababababababababababababababababab"},
+	Records: []string{
+		"a\x00100644 4ef30bbfe26431a69c3820d3a683df54d688f2ec 0 0000000000000000000000000000000000000000\n",
+		"a/b\x000 0000000000000000000000000000000000000000 100644 61780798228d17af2d34fce4cfbdf35556832472\n",
+		"added/deep/two.txt\x000 0000000000000000000000000000000000000000 100644 0cfbf08886fca9a91cb753ec8734c84fcbe52c9f\n",
+		"added/one.txt\x000 0000000000000000000000000000000000000000 100644 d00491fd7e5bb6fa28c517a0bb32b8b506539d4d\n",
+		"dir2file\x000 0000000000000000000000000000000000000000 100644 3f899ea7ab51da801dbacbf633c168b0591d7765\n",
+		"dir2file/x\x00100644 587be6b4c3f93f93c489c0111bba5596147a26cb 0 0000000000000000000000000000000000000000\n",
+		"dir2file/y\x00100644 975fbec8256d3e8a3797e7a3611380f27c49f4ac 0 0000000000000000000000000000000000000000\n",
+		"gone.txt\x00100644 286c5f5776916d7d7d5849988ca9d83e722cf9c2 0 0000000000000000000000000000000000000000\n",
+		"link\x00100644 eb5a316cbd195d26e3f768c7dd8e1b47299e17f8 120000 1764325aa997b79e6f74da850facef86261812e1\n",
+		"mod.txt\x00100644 3367afdbbf91e638efe983616377c60477cc6612 100644 3e757656cf36eca53338e520d134963a44f793f8\n",
+		"new\nline.txt\x000 0000000000000000000000000000000000000000 100644 66787acd945f2ff5c7252417e41905593a06e0fa\n",
+		"run.sh\x00100644 fa11a6a9c54797a8f68963af8ffc4d92bbffc660 100755 fa11a6a9c54797a8f68963af8ffc4d92bbffc660\n",
+		"sub\x000 0000000000000000000000000000000000000000 160000 abababababababababababababababababababab\n",
+	},
+	ID: "0cb00eb103199240ca7401b57245570d74e577cde7f796fbade3138860a0cfbb",
+}

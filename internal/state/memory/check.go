@@ -12,7 +12,7 @@ import (
 
 func (s *Store) keyHasPass(r check.Request) bool {
 	for _, res := range s.results {
-		if res.Repo == r.Repo && res.Tree == r.Tree && res.Hash == r.Hash && res.Env == r.Env && res.KeyBase == r.KeyBase && res.Status == check.StatusPass {
+		if res.Key() == r.Key() && res.Status == check.StatusPass {
 			return true
 		}
 	}
@@ -21,7 +21,7 @@ func (s *Store) keyHasPass(r check.Request) bool {
 
 func (s *Store) keyHasFailAfter(r check.Request, id int64) bool {
 	for _, res := range s.results {
-		if res.Repo == r.Repo && res.Tree == r.Tree && res.Hash == r.Hash && res.Env == r.Env && res.KeyBase == r.KeyBase && res.Status != check.StatusPass && res.ID > id {
+		if res.Key() == r.Key() && res.Status != check.StatusPass && res.ID > id {
 			return true
 		}
 	}
@@ -53,7 +53,7 @@ var errDuplicateRequest = errors.New("memory: duplicate request id")
 func (s *Store) OpenRequest(_ context.Context, r check.Request) (check.Request, bool, error) {
 	defer s.lock()()
 	for _, cur := range s.requests {
-		if cur.Open && cur.Repo == r.Repo && cur.Tree == r.Tree && cur.Hash == r.Hash && cur.Env == r.Env && cur.KeyBase == r.KeyBase {
+		if cur.Open && cur.Key() == r.Key() {
 			return clone(*cur), false, nil
 		}
 	}
@@ -132,7 +132,7 @@ func (s *Store) AddResult(_ context.Context, r check.Result) (bool, error) {
 	}
 	if r.Status == check.StatusPass {
 		for _, cur := range s.requests {
-			if cur.Repo == r.Repo && cur.Tree == r.Tree && cur.Hash == r.Hash && cur.Env == r.Env && cur.KeyBase == r.KeyBase && cur.Open {
+			if cur.Key() == r.Key() && cur.Open {
 				s.close(cur, s.now())
 			}
 		}

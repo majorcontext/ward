@@ -19,6 +19,8 @@ import (
 	"github.com/majorcontext/ward/wardapi"
 
 	"github.com/majorcontext/ward/internal/check"
+	"github.com/majorcontext/ward/internal/mottediff"
+	"github.com/majorcontext/ward/runnerdiff"
 )
 
 // errCheckEnd marks the span of a check wait that ended in a failed check or a store error.
@@ -80,6 +82,14 @@ func (s *Service) storeFailure(ctx context.Context, err error) outcome {
 	return outcome{kind: aborted, storeErr: err}
 }
 
+func (s *Service) diffID(ctx context.Context, repo, baseTree, tree string) (string, error) {
+	id, err := runnerdiff.ID(ctx, mottediff.Source{C: s.client(grant.ScopeRead, repo)}, baseTree, tree, s.cfg.DiffEntries)
+	if errors.Is(err, runnerdiff.ErrTooLarge) || errors.Is(err, runnerdiff.ErrNoBase) {
+		return "", nil
+	}
+	return id, err
+}
+
 // refusal maps an error of motte to the end of the attempt.
 func (s *Service) refusal(ctx context.Context, err error) outcome {
 	switch {
@@ -123,7 +133,14 @@ func (s *Service) judge(ctx context.Context, repo string, ms []*member) (pass in
 				m.l.Checks[ci] = st
 				continue
 			}
-			v, err := s.checks.Verdict(ctx, repo, m.item.Tree, m.fromTree, c, m.l.Mark)
+			if c.Key == check.KeyDiff && !m.diffRead {
+				id, err := s.diffID(ctx, repo, m.fromTree, m.item.Tree)
+				if err != nil {
+					return 0, s.storeFailure(ctx, err)
+				}
+				m.diffID, m.diffRead = id, true
+			}
+			v, err := s.checks.Verdict(ctx, repo, m.item.Tree, m.fromTree, m.diffID, c, m.l.Mark)
 			if err != nil {
 				return 0, s.storeFailure(ctx, err)
 			}
@@ -137,12 +154,13 @@ func (s *Service) judge(ctx context.Context, repo string, ms []*member) (pass in
 					Details: map[string]any{"check": c.Name, "summary": v.Result.Summary, "log_url": v.Result.LogURL}}}
 			case v.State == check.Pending && failAt < 0:
 				waits = true
-				key := m.item.Tree + " " + c.Hash() + " " + check.KeyBase(c, m.fromTree)
+				keyTree, keyBase := check.ResultKey(c, m.item.Tree, m.fromTree, m.diffID)
+				key := keyTree + " " + c.Hash() + " " + keyBase
 				if asked[key] {
 					continue
 				}
 				asked[key] = true
-				if err := s.checks.EnsureAfter(ctx, m.l.Mark, repo, m.item.Tree, m.item.Tip, m.from, m.fromTree, c); err != nil {
+				if err := s.checks.EnsureAfter(ctx, m.l.Mark, repo, m.item.Tree, m.item.Tip, m.from, m.fromTree, m.diffID, c); err != nil {
 					return 0, s.storeFailure(ctx, err)
 				}
 			}

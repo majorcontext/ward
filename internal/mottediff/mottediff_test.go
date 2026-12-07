@@ -1,4 +1,4 @@
-package runner_test
+package mottediff_test
 
 import (
 	"context"
@@ -10,10 +10,10 @@ import (
 	"testing"
 
 	"github.com/majorcontext/motte/api"
-	"github.com/majorcontext/ward/internal/runner"
+	"github.com/majorcontext/motte/client"
+	"github.com/majorcontext/ward/internal/mottediff"
 	"github.com/majorcontext/ward/runnerdiff"
 	"github.com/majorcontext/ward/runnerdiff/runnerdifftest"
-	"github.com/majorcontext/ward/runnerproto"
 )
 
 func TestMotteDiffMatchesTheCases(t *testing.T) {
@@ -50,6 +50,6 @@ func TestMotteDiffMatchesTheCases(t *testing.T) {
 	t.Cleanup(srv.Close)
 	grant := func(context.Context) (string, error) { return "grant", nil }
 	runnerdifftest.Run(t, func(_ *testing.T, f runnerdifftest.Files) string { return m.Store(f) }, func(ctx context.Context, base, tree string, lim runnerdiff.Limits) ([]byte, error) {
-		return runner.MotteFetcher{URL: srv.URL}.Diff(ctx, runnerproto.Request{BaseTree: base, Tree: tree}, grant, lim)
+		return runnerdiff.Diff(ctx, mottediff.Source{C: client.New(srv.URL, grant)}, base, tree, lim)
 	})
 }

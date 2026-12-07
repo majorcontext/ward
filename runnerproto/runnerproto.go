@@ -32,7 +32,8 @@ type Check struct {
 	Name           string   `json:"name"`
 	Run            []string `json:"run"`
 	TimeoutSeconds int      `json:"timeout_seconds"`
-	// Key is "change" for a check whose result key holds the base tree. It is empty for the default key, the tree alone, and then it is not part of the hash.
+	// Key is "change" for a check whose result key holds the base tree, and "diff" for a check whose result key is the diff
+	// ID of the change. It is empty for the default key, the tree alone, and then it is not part of the hash.
 	Key string `json:"key,omitempty"`
 	// Egress is true for a check that runs on the egress network of the runner. Only then is it part of the hash.
 	Egress bool `json:"egress,omitempty"`

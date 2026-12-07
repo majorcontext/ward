@@ -7,6 +7,8 @@ import (
 	"bytes"
 	"cmp"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"maps"
@@ -333,3 +335,95 @@ func newFilePatch(ch change, blobs map[string][]byte, budget time.Duration) file
 func fileType(mode string) string { return mode[:min(len(mode), 3)] }
 
 func isBinary(b []byte) bool { return bytes.IndexByte(b[:min(len(b), binaryProbe)], 0) >= 0 }
+
+func ID(ctx context.Context, src Source, baseTree, tree string, maxEntries int) (string, error) {
+	if baseTree == "" {
+		return "", ErrNoBase
+	}
+	w := idWalk{differ: differ{src: src, trees: map[string][]Entry{}, maxVisited: cmp.Or(maxEntries, Default.Entries)}}
+	if err := w.compare(ctx, baseTree, tree, ""); err != nil {
+		return "", err
+	}
+	slices.SortFunc(w.records, func(a, b record) int { return strings.Compare(a.path, b.path) })
+	h := sha256.New()
+	for _, r := range w.records {
+		h.Write([]byte(r.text))
+	}
+	return hex.EncodeToString(h.Sum(nil)), nil
+}
+
+type record struct{ path, text string }
+
+type idWalk struct {
+	differ
+	records []record
+}
+
+const zeroObject = "0000000000000000000000000000000000000000"
+
+func (w *idWalk) add(path string, from, to *Entry) {
+	side := func(e *Entry) string {
+		if e == nil {
+			return "0 " + zeroObject
+		}
+		return e.Mode + " " + e.SHA
+	}
+	w.records = append(w.records, record{path, path + "\x00" + side(from) + " " + side(to) + "\n"})
+}
+
+func (w *idWalk) compare(ctx context.Context, from, to, prefix string) error {
+	if from == to {
+		return nil
+	}
+	a, err := w.tree(ctx, from)
+	if err != nil {
+		return err
+	}
+	b, err := w.tree(ctx, to)
+	if err != nil {
+		return err
+	}
+	if w.visited += len(a) + len(b); w.visited > w.maxVisited {
+		return ErrTooLarge
+	}
+	am, bm := map[string]*Entry{}, map[string]*Entry{}
+	for i := range a {
+		am[a[i].Name] = &a[i]
+	}
+	for i := range b {
+		bm[b[i].Name] = &b[i]
+	}
+	names := slices.Collect(maps.Keys(am))
+	for n := range bm {
+		if am[n] == nil {
+			names = append(names, n)
+		}
+	}
+	for _, n := range names {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		ea, eb := am[n], bm[n]
+		var subFrom, subTo string
+		var fileFrom, fileTo *Entry
+		if ea != nil && ea.Mode == dirMode {
+			subFrom = ea.SHA
+		} else {
+			fileFrom = ea
+		}
+		if eb != nil && eb.Mode == dirMode {
+			subTo = eb.SHA
+		} else {
+			fileTo = eb
+		}
+		if (fileFrom != nil || fileTo != nil) && (fileFrom == nil || fileTo == nil || fileFrom.Mode != fileTo.Mode || fileFrom.SHA != fileTo.SHA) {
+			w.add(prefix+n, fileFrom, fileTo)
+		}
+		if subFrom != subTo {
+			if err := w.compare(ctx, subFrom, subTo, prefix+n+"/"); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}

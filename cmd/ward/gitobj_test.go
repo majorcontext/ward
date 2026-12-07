@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"compress/zlib"
 	"crypto/sha1"
+	"encoding/hex"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -41,8 +42,15 @@ func treeObjs(files map[string]string) ([]gitObj, gitObj) {
 			continue
 		}
 		mode := "100644"
+		if commit, ok := strings.CutPrefix(content, "submodule:"); ok {
+			raw, _ := hex.DecodeString(commit)
+			entries = append(entries, entry{n, "160000", n, string(raw)})
+			continue
+		}
 		if target, ok := strings.CutPrefix(content, "symlink:"); ok {
 			mode, content = "120000", target
+		} else if body, ok := strings.CutPrefix(content, "exec:"); ok {
+			mode, content = "100755", body
 		}
 		b := newObj("blob", []byte(content))
 		objs = append(objs, b)

@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"path/filepath"
 	"slices"
@@ -17,7 +18,10 @@ import (
 	_ "modernc.org/sqlite"
 
 	"github.com/majorcontext/ward/internal/check"
+	"github.com/majorcontext/ward/internal/mottediff"
 	statesqlite "github.com/majorcontext/ward/internal/state/sqlite"
+	"github.com/majorcontext/ward/runnerdiff"
+	"github.com/majorcontext/ward/runnerdiff/runnerdifftest"
 	"github.com/majorcontext/ward/runnerproto"
 )
 
@@ -255,7 +259,7 @@ func TestLandFailsWithLandInvalidWhenTheCheckFileOrTheRunnerIsMissing(t *testing
 	}{
 		"a rule of the file is broken":  {`{"checks":[{"name":"Unit","run":["x"]}]}`, true, "name must be"},
 		"the file has an unknown field": {`{"checks":[],"extra":1}`, true, "does not parse"},
-		"the key is unknown":            {`{"checks":[{"name":"a","run":["x"],"key":"branch"}]}`, true, `key must be "tree" or "change"`},
+		"the key is unknown":            {`{"checks":[{"name":"a","run":["x"],"key":"branch"}]}`, true, `key must be "tree", "change" or "diff"`},
 		"no runner for the repository":  {unitChecks, false, "no runner"},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -751,6 +755,85 @@ func TestLandReusesAChangeKeyedPassOnlyForTheSameBaseTreeAndTree(t *testing.T) {
 	h.awaitLand(p, h.postLand(p, "main", "feature/e2", nil).ID, "landed")
 	if len(run.extra()) != 0 {
 		t.Fatal("a pass for the same base tree and tree was asked for again")
+	}
+}
+
+const diffChecks = `{"checks":[{"name":"review","run":["make","review"],"timeout_seconds":60,"key":"diff"}]}`
+
+func (h *harness) diffLands(p *wardProc, run *fakeRunner, asked []bool, edits ...func(map[string]string)) {
+	h.t.Helper()
+	for i, edit := range edits {
+		tip := h.mainTip()
+		files := maps.Clone(h.hist.files[tip])
+		edit(files)
+		c := h.commitOn(tip, files, fmt.Sprint("edit ", i))
+		branch := fmt.Sprint("feature/d", i)
+		h.push(branch, c, false)
+		l := h.postLand(p, "main", branch, nil)
+		if asked[i] {
+			r := run.next()
+			if r.Tree != h.treeOf(c) || r.BaseTree != h.treeOf(tip) || r.Base != tip {
+				h.t.Fatalf("edit %d: request %+v, want the tree %s on the base %s", i, r, h.treeOf(c), tip)
+			}
+			p.answer(r, "pass", "ok")
+		} else if extra := run.extra(); len(extra) != 0 {
+			h.t.Fatalf("edit %d: requests %+v, want the pass that exists", i, extra)
+		}
+		h.awaitLand(p, l.ID, "landed")
+	}
+	if extra := run.extra(); len(extra) != 0 {
+		h.t.Fatalf("requests %+v were not expected", extra)
+	}
+}
+
+func setTo(path, content string) func(map[string]string) {
+	return func(f map[string]string) { f[path] = content }
+}
+
+func without(path string) func(map[string]string) {
+	return func(f map[string]string) { delete(f, path) }
+}
+
+func TestLandReusesADiffKeyedPassOnlyForTheSameChange(t *testing.T) {
+	h, run := newLandHarness(t), newRunner(t)
+	p := h.startWard(wardOpts{noMirror: true, runner: run})
+	h.seedChecked(diffChecks)
+	rename := func(f map[string]string) { f["h.txt"] = f["f.txt"]; delete(f, "f.txt") }
+	h.diffLands(p, run, []bool{true, true, true, false, false, true, true, true, true, true},
+		setTo("f.txt", "f\n"), setTo("a.txt", "other\n"), without("f.txt"), setTo("f.txt", "f\n"), without("f.txt"),
+		setTo("a.txt", "x\n"), setTo("a.txt", "other\n"), setTo("f.txt", "F\n"), setTo("f.txt", "exec:F\n"), rename)
+}
+
+func TestLandUsesTheChangeKeyForADiffCheckOverTheBound(t *testing.T) {
+	h, run := newLandHarness(t), newRunner(t)
+	p := h.startWard(wardOpts{noMirror: true, runner: run, diffMax: "2"})
+	h.seedChecked(diffChecks)
+	h.diffLands(p, run, []bool{true, true, true, true}, setTo("f.txt", "f\n"), setTo("a.txt", "other\n"), without("f.txt"), setTo("f.txt", "f\n"))
+}
+
+func TestLandReadsNoDiffForAWaivedDiffCheck(t *testing.T) {
+	h, run := newLandHarness(t), newRunner(t)
+	until := time.Now().Add(time.Hour).UTC().Truncate(time.Second).Format(time.RFC3339)
+	p := h.startWard(wardOpts{noMirror: true, proxied: true, runner: run, waived: fmt.Sprintf(`[{"repo":"%%s","ref":"main","checks":["review"],"until":%q}]`, until)})
+	base := h.seedChecked(`{"checks":[{"name":"review","run":["review"],"timeout_seconds":60,"key":"diff"},{"name":"unit","run":["make","test"],"timeout_seconds":60}]}`)
+	h.branchFrom(base, "feature/x", "x.txt", "x\n")
+	l := h.postLand(p, "main", "feature/x", nil)
+	p.answer(run.next(), "pass", "ok")
+	h.awaitLand(p, l.ID, "landed")
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if i := slices.IndexFunc(h.grants, func(g seenGrant) bool { return strings.Contains(g.path, "/vcs/trees") }); i >= 0 {
+		t.Fatalf("a waived diff check read %s", h.grants[i].path)
+	}
+}
+
+func TestDiffIDOfTheGoldenCaseThroughMotte(t *testing.T) {
+	h := newLandHarness(t)
+	before := h.commitOn(h.mainTip(), runnerdifftest.IDCase.Before, "before")
+	after := h.commitOn(before, runnerdifftest.IDCase.After, "after")
+	id, err := runnerdiff.ID(t.Context(), mottediff.Source{C: h.readClient()}, h.treeOf(before), h.treeOf(after), 0)
+	if err != nil || id != runnerdifftest.IDCase.ID {
+		t.Fatalf("diff ID = %q, %v, want %q", id, err, runnerdifftest.IDCase.ID)
 	}
 }
 

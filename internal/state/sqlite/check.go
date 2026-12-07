@@ -47,16 +47,19 @@ CREATE INDEX IF NOT EXISTS check_leases_request ON check_leases (request_id, seq
 
 var _ check.Store = (*Store)(nil)
 
-const requestColumns = `id, repo, tree, commit_sha, check_json, check_hash, env, accepted_at, open, base, base_tree, key_base`
+const requestColumns = `id, repo, tree, commit_sha, check_json, check_hash, env, accepted_at, open, base, base_tree, key_base, run_tree`
 
 type scanner interface{ Scan(...any) error }
 
 func scanRequest(row scanner) (check.Request, error) {
 	var r check.Request
-	var raw string
+	var raw, runTree string
 	var accepted int64
-	if err := row.Scan(&r.ID, &r.Repo, &r.Tree, &r.Commit, &raw, &r.Hash, &r.Env, &accepted, &r.Open, &r.Base, &r.BaseTree, &r.KeyBase); err != nil {
+	if err := row.Scan(&r.ID, &r.Repo, &r.Tree, &r.Commit, &raw, &r.Hash, &r.Env, &accepted, &r.Open, &r.Base, &r.BaseTree, &r.KeyBase, &runTree); err != nil {
 		return check.Request{}, err
+	}
+	if runTree != "" {
+		r.KeyTree, r.Tree = r.Tree, runTree
 	}
 	r.AcceptedAt = fromMicro(accepted)
 	return r, json.Unmarshal([]byte(raw), &r.Check)
@@ -67,8 +70,12 @@ func insertRequest(ctx context.Context, tx stmtTx, r check.Request) error {
 	if err != nil {
 		return err
 	}
-	_, err = tx.ExecContext(ctx, `INSERT INTO check_requests (`+requestColumns+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?)`,
-		r.ID, r.Repo, r.Tree, r.Commit, string(raw), r.Hash, r.Env, micro(r.AcceptedAt), r.Base, r.BaseTree, r.KeyBase)
+	runTree := ""
+	if key := r.Key().Tree; key != r.Tree {
+		runTree = r.Tree
+	}
+	_, err = tx.ExecContext(ctx, `INSERT INTO check_requests (`+requestColumns+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?)`,
+		r.ID, r.Repo, r.Key().Tree, r.Commit, string(raw), r.Hash, r.Env, micro(r.AcceptedAt), r.Base, r.BaseTree, r.KeyBase, runTree)
 	return err
 }
 
@@ -76,7 +83,7 @@ func (s *Store) OpenRequest(ctx context.Context, r check.Request) (check.Request
 	out, created := r, false
 	err := s.tx(ctx, func(tx stmtTx) error {
 		cur, err := scanRequest(tx.QueryRowContext(ctx, `SELECT `+requestColumns+` FROM check_requests
-			WHERE repo = ? AND tree = ? AND check_hash = ? AND env = ? AND key_base = ? AND open = 1 ORDER BY rowid LIMIT 1`, r.Repo, r.Tree, r.Hash, r.Env, r.KeyBase))
+			WHERE repo = ? AND tree = ? AND check_hash = ? AND env = ? AND key_base = ? AND open = 1 ORDER BY rowid LIMIT 1`, r.Repo, r.Key().Tree, r.Hash, r.Env, r.KeyBase))
 		if err == nil {
 			out = cur
 			return nil
@@ -86,13 +93,13 @@ func (s *Store) OpenRequest(ctx context.Context, r check.Request) (check.Request
 		}
 		var passed int
 		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM check_results WHERE repo = ? AND tree = ? AND check_hash = ? AND env = ? AND key_base = ? AND status = 'pass'`,
-			r.Repo, r.Tree, r.Hash, r.Env, r.KeyBase).Scan(&passed); err != nil || passed > 0 {
+			r.Repo, r.Key().Tree, r.Hash, r.Env, r.KeyBase).Scan(&passed); err != nil || passed > 0 {
 			return err
 		}
 		if r.FailedAfter != nil {
 			var failed int
 			if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM check_results WHERE repo = ? AND tree = ? AND check_hash = ? AND env = ? AND key_base = ? AND status != 'pass' AND id > ?`,
-				r.Repo, r.Tree, r.Hash, r.Env, r.KeyBase, *r.FailedAfter).Scan(&failed); err != nil || failed > 0 {
+				r.Repo, r.Key().Tree, r.Hash, r.Env, r.KeyBase, *r.FailedAfter).Scan(&failed); err != nil || failed > 0 {
 				return err
 			}
 		}

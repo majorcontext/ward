@@ -36,15 +36,21 @@ type rawCheck struct {
 	Egress         json.RawMessage `json:"egress"`
 }
 
-// KeyChange is the value of the key of a check whose result belongs to the base tree and the tree of a change.
-const KeyChange = "change"
+const (
+	// KeyChange is the value of the key of a check whose result belongs to the base tree and the tree of a change.
+	KeyChange = "change"
+	KeyDiff   = "diff"
+)
 
-// KeyBase returns the part of the result key that comes from the base tree: the base tree for a change key, else empty.
-func KeyBase(c Check, baseTree string) string {
-	if c.Key == KeyChange {
-		return baseTree
+// ResultKey gives a diff check without a diff ID the change key, so it never reuses a pass of another change.
+func ResultKey(c Check, tree, baseTree, diffID string) (keyTree, keyBase string) {
+	switch {
+	case c.Key == KeyDiff && diffID != "":
+		return "diff:" + diffID, ""
+	case c.Key == KeyChange || c.Key == KeyDiff:
+		return tree, baseTree
 	}
-	return ""
+	return tree, ""
 }
 
 // isNull reports whether raw is the JSON literal null.
@@ -120,10 +126,10 @@ func parseCheck(raw json.RawMessage) (Check, error) {
 	key := ""
 	if c.Key != nil {
 		var k string
-		if err := json.Unmarshal(c.Key, &k); err != nil || k != "tree" && k != KeyChange {
-			return Check{}, fmt.Errorf("check %q: key must be \"tree\" or \"change\"", c.Name)
+		if err := json.Unmarshal(c.Key, &k); err != nil || k != "tree" && k != KeyChange && k != KeyDiff {
+			return Check{}, fmt.Errorf("check %q: key must be \"tree\", \"change\" or \"diff\"", c.Name)
 		}
-		if k == KeyChange {
+		if k != "tree" {
 			key = k
 		}
 	}

@@ -149,6 +149,13 @@ func (c *Config) loadMirrorEnv(getenv func(string) string) error {
 		}
 		c.Mirror.IdleTTL = d
 	}
+	if v := getenv("WARD_DIFF_MAX_ENTRIES"); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n <= 0 {
+			return errors.New("WARD_DIFF_MAX_ENTRIES must be a positive number")
+		}
+		c.Land.DiffEntries = n
+	}
 	if v := getenv("WARD_SEED_MAX_OBJECTS"); v != "" {
 		n, err := strconv.Atoi(v)
 		if err != nil || n <= 0 {
