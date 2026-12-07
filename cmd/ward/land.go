@@ -252,7 +252,7 @@ func (c *landClient) send(ctx context.Context, method, path string, body []byte,
 	}
 	var out wardapi.Land
 	if json.Unmarshal(raw, &out) != nil || out.ID == "" {
-		return wardapi.Land{}, &callFailure{exit: 1, msg: fmt.Sprintf("status %d with no land", resp.StatusCode)}
+		return wardapi.Land{}, &callFailure{exit: 1, msg: fmt.Sprintf("status %d with no land", resp.StatusCode), transient: true}
 	}
 	return out, nil
 }
