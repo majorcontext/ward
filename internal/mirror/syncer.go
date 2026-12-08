@@ -2,7 +2,7 @@ package mirror
 
 import "errors"
 
-import "github.com/majorcontext/ward/internal/syncer"
+import "go.majorcontext.com/ward/internal/syncer"
 
 func ErrorClass(err error) Class {
 	var se *syncer.SourceError

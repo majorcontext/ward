@@ -3,9 +3,9 @@ package fakeremote_test
 import (
 	"testing"
 
-	"github.com/majorcontext/ward/internal/gitremote"
-	"github.com/majorcontext/ward/internal/gitremote/fakeremote"
-	"github.com/majorcontext/ward/internal/gitremote/remotetest"
+	"go.majorcontext.com/ward/internal/gitremote"
+	"go.majorcontext.com/ward/internal/gitremote/fakeremote"
+	"go.majorcontext.com/ward/internal/gitremote/remotetest"
 )
 
 func TestConformance(t *testing.T) {

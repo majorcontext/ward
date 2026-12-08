@@ -4,9 +4,9 @@ import (
 	"context"
 	"errors"
 
-	"github.com/majorcontext/ward/internal/gitcred"
-	"github.com/majorcontext/ward/internal/gitcred/forgeapp"
-	"github.com/majorcontext/ward/internal/gitcred/passwordfile"
+	"go.majorcontext.com/ward/internal/gitcred"
+	"go.majorcontext.com/ward/internal/gitcred/forgeapp"
+	"go.majorcontext.com/ward/internal/gitcred/passwordfile"
 )
 
 // GitHubApp is a GitHub App installation that supplies the remote credential.

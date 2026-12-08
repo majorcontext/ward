@@ -6,9 +6,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/majorcontext/ward/internal/workflow"
-	"github.com/majorcontext/ward/internal/workflow/manual"
-	"github.com/majorcontext/ward/internal/workflow/workflowtest"
+	"go.majorcontext.com/ward/internal/workflow"
+	"go.majorcontext.com/ward/internal/workflow/manual"
+	"go.majorcontext.com/ward/internal/workflow/workflowtest"
 )
 
 func TestConformance(t *testing.T) {

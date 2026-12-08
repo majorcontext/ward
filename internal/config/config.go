@@ -6,7 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/majorcontext/motte/signing"
+	"go.majorcontext.com/motte/signing"
 	"io"
 	"net/url"
 	"os"
@@ -15,11 +15,11 @@ import (
 	"strings"
 	"time"
 
-	"github.com/majorcontext/ward/internal/check"
-	"github.com/majorcontext/ward/internal/identity/oidc"
-	"github.com/majorcontext/ward/internal/land"
-	"github.com/majorcontext/ward/internal/mirror"
-	"github.com/majorcontext/ward/internal/token"
+	"go.majorcontext.com/ward/internal/check"
+	"go.majorcontext.com/ward/internal/identity/oidc"
+	"go.majorcontext.com/ward/internal/land"
+	"go.majorcontext.com/ward/internal/mirror"
+	"go.majorcontext.com/ward/internal/token"
 )
 
 const (

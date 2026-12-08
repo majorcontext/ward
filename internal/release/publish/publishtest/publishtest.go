@@ -7,7 +7,7 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/majorcontext/ward/internal/release/publish"
+	"go.majorcontext.com/ward/internal/release/publish"
 )
 
 const tag = "v1.2.3"

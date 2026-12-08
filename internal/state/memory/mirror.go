@@ -7,9 +7,9 @@ import (
 	"sort"
 	"time"
 
-	"github.com/majorcontext/motte/api"
+	"go.majorcontext.com/motte/api"
 
-	"github.com/majorcontext/ward/internal/mirror"
+	"go.majorcontext.com/ward/internal/mirror"
 )
 
 func (s *Store) Service(context.Context) (mirror.Service, error) {

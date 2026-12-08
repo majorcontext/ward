@@ -9,8 +9,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/majorcontext/ward/internal/keytest"
-	"github.com/majorcontext/ward/internal/runner/install"
+	"go.majorcontext.com/ward/internal/keytest"
+	"go.majorcontext.com/ward/internal/runner/install"
 )
 
 func host(missing ...string) install.Host {

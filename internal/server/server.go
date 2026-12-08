@@ -16,23 +16,23 @@ import (
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/propagation"
 
-	"github.com/majorcontext/motte/api"
+	"go.majorcontext.com/motte/api"
 
-	"github.com/majorcontext/ward/internal/check"
-	"github.com/majorcontext/ward/internal/dispatch/pull"
-	"github.com/majorcontext/ward/internal/identity"
-	"github.com/majorcontext/ward/internal/identity/bearer"
-	"github.com/majorcontext/ward/internal/identity/usertoken"
-	"github.com/majorcontext/ward/internal/land"
-	"github.com/majorcontext/ward/internal/mirror"
-	"github.com/majorcontext/ward/internal/mottegrant"
-	"github.com/majorcontext/ward/internal/token"
-	"github.com/majorcontext/ward/runnerproto"
+	"go.majorcontext.com/ward/internal/check"
+	"go.majorcontext.com/ward/internal/dispatch/pull"
+	"go.majorcontext.com/ward/internal/identity"
+	"go.majorcontext.com/ward/internal/identity/bearer"
+	"go.majorcontext.com/ward/internal/identity/usertoken"
+	"go.majorcontext.com/ward/internal/land"
+	"go.majorcontext.com/ward/internal/mirror"
+	"go.majorcontext.com/ward/internal/mottegrant"
+	"go.majorcontext.com/ward/internal/token"
+	"go.majorcontext.com/ward/runnerproto"
 )
 
 const maxHookBody = 64 << 10
 
-var tracer = otel.Tracer("github.com/majorcontext/ward/internal/server")
+var tracer = otel.Tracer("go.majorcontext.com/ward/internal/server")
 
 // Deps are what the handler needs. Engine is nil when no mirror is configured.
 type Deps struct {

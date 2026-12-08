@@ -5,11 +5,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/majorcontext/motte/signing"
-	"github.com/majorcontext/ward/internal/identity"
-	"github.com/majorcontext/ward/internal/identity/bearer"
-	"github.com/majorcontext/ward/internal/identity/identitytest"
-	"github.com/majorcontext/ward/internal/token"
+	"go.majorcontext.com/motte/signing"
+	"go.majorcontext.com/ward/internal/identity"
+	"go.majorcontext.com/ward/internal/identity/bearer"
+	"go.majorcontext.com/ward/internal/identity/identitytest"
+	"go.majorcontext.com/ward/internal/token"
 )
 
 func generate(t testing.TB) *signing.Private {

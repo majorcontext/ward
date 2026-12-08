@@ -8,9 +8,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/majorcontext/motte/api"
+	"go.majorcontext.com/motte/api"
 
-	"github.com/majorcontext/ward/internal/mirror"
+	"go.majorcontext.com/ward/internal/mirror"
 )
 
 var at = time.Unix(2_000_000, 0).UTC()

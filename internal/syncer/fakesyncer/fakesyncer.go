@@ -4,13 +4,13 @@ package fakesyncer
 import (
 	"context"
 	"fmt"
-	"github.com/majorcontext/ward/internal/syncer"
+	"go.majorcontext.com/ward/internal/syncer"
 	"sort"
 	"sync"
 
-	"github.com/majorcontext/ward/internal/gitremote"
-	"github.com/majorcontext/ward/internal/gitremote/fakeremote"
-	"github.com/majorcontext/ward/internal/mirror"
+	"go.majorcontext.com/ward/internal/gitremote"
+	"go.majorcontext.com/ward/internal/gitremote/fakeremote"
+	"go.majorcontext.com/ward/internal/mirror"
 )
 
 // World is the commits and the refs of the stores that the instances share. Each commit is one object.

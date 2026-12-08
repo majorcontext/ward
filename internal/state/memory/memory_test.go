@@ -4,14 +4,14 @@ import (
 	"testing"
 	"time"
 
-	"github.com/majorcontext/ward/internal/check"
-	"github.com/majorcontext/ward/internal/check/checktest"
-	"github.com/majorcontext/ward/internal/land"
-	"github.com/majorcontext/ward/internal/land/landtest"
-	"github.com/majorcontext/ward/internal/mirror"
-	"github.com/majorcontext/ward/internal/mirror/mirrortest"
-	"github.com/majorcontext/ward/internal/prune/prunetest"
-	"github.com/majorcontext/ward/internal/state/memory"
+	"go.majorcontext.com/ward/internal/check"
+	"go.majorcontext.com/ward/internal/check/checktest"
+	"go.majorcontext.com/ward/internal/land"
+	"go.majorcontext.com/ward/internal/land/landtest"
+	"go.majorcontext.com/ward/internal/mirror"
+	"go.majorcontext.com/ward/internal/mirror/mirrortest"
+	"go.majorcontext.com/ward/internal/prune/prunetest"
+	"go.majorcontext.com/ward/internal/state/memory"
 )
 
 func TestCheckStoreConformance(t *testing.T) {

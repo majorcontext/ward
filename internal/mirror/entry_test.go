@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/majorcontext/ward/internal/mirror"
+	"go.majorcontext.com/ward/internal/mirror"
 )
 
 func TestMatchesAndGitRef(t *testing.T) {

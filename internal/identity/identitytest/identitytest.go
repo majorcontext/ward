@@ -6,8 +6,8 @@ import (
 	"net/http"
 	"testing"
 
-	"github.com/majorcontext/ward/internal/identity"
-	"github.com/majorcontext/ward/internal/token"
+	"go.majorcontext.com/ward/internal/identity"
+	"go.majorcontext.com/ward/internal/token"
 )
 
 // Fixture is an Authenticator and the requests that it must judge. Each request func returns a new request.

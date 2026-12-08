@@ -4,9 +4,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/majorcontext/ward/internal/check"
-	"github.com/majorcontext/ward/internal/land"
-	"github.com/majorcontext/ward/internal/prune"
+	"go.majorcontext.com/ward/internal/check"
+	"go.majorcontext.com/ward/internal/land"
+	"go.majorcontext.com/ward/internal/prune"
 )
 
 type Store interface {

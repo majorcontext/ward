@@ -14,8 +14,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/majorcontext/ward/internal/identity"
-	"github.com/majorcontext/ward/internal/token"
+	"go.majorcontext.com/ward/internal/identity"
+	"go.majorcontext.com/ward/internal/token"
 )
 
 // Prefix starts every token, so that a credential of another kind never reaches the store.

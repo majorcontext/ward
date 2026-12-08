@@ -11,7 +11,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/majorcontext/ward/internal/gitremote"
+	"go.majorcontext.com/ward/internal/gitremote"
 )
 
 // Impl builds the implementation under test. New returns an empty remote and the URL that names it.

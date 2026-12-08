@@ -13,9 +13,9 @@ import (
 	"syscall"
 	"testing"
 
-	"github.com/majorcontext/motte/testserver"
+	"go.majorcontext.com/motte/testserver"
 
-	statesqlite "github.com/majorcontext/ward/internal/state/sqlite"
+	statesqlite "go.majorcontext.com/ward/internal/state/sqlite"
 )
 
 // askpassBin answers git like the ward binary does, but starts at once: compiling ward for a test costs more than the tests.

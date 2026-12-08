@@ -8,9 +8,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/majorcontext/ward/internal/check"
-	"github.com/majorcontext/ward/internal/land"
-	"github.com/majorcontext/ward/internal/mirror"
+	"go.majorcontext.com/ward/internal/check"
+	"go.majorcontext.com/ward/internal/land"
+	"go.majorcontext.com/ward/internal/mirror"
 )
 
 var (

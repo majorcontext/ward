@@ -8,7 +8,7 @@ import (
 	"math"
 	"time"
 
-	"github.com/majorcontext/ward/internal/land"
+	"go.majorcontext.com/ward/internal/land"
 )
 
 const landSchema = `

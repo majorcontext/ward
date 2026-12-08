@@ -38,7 +38,7 @@ Non-goals:
 | `internal/syncer` | The seam for the git work and the clone cache of the mirror (see Git access). `gitsyncer` runs the git binary, `fakesyncer` keeps a commit graph in memory, and `syncertest` is the suite of both. |
 | `internal/mottegrant` | Signs every grant that ward sends to motte: one minute of life, on the wall clock (see Land, step 4, and Dispatch). | W6 |
 | `internal/telemetry` | OTLP export of traces and metrics. | W2 |
-| `majorcontext/tools` (`tool` directives of `go.mod`) | Repository tooling that ward shares with other repositories and runs with `go tool`: `leaklint` (denylist scan), `testtime` (test time budget, enforced in CI's reference environment, not in the land check) and `lint` (the analyzers `wallclock` and `paralleltests`). The files `testdata/test-time-budget.txt` and `testdata/serial-tests.txt` stay in this repository. | W1 |
+| `go.majorcontext.com/tools` (`tool` directives of `go.mod`) | Repository tooling that ward shares with other repositories and runs with `go tool`: `leaklint` (denylist scan), `testtime` (test time budget, enforced in CI's reference environment, not in the land check) and `lint` (the analyzers `wallclock` and `paralleltests`). The files `testdata/test-time-budget.txt` and `testdata/serial-tests.txt` stay in this repository. | W1 |
 | `images/ward`, `charts/ward`, `.github/workflows/image.yml` | Container image, Helm chart and image release (see Release). | W3 |
 | `internal/release`, `.github/workflows/release.yml` | Release of the `ward` command-line binary (see Release). | W3 |
 | Change requests, review, merge queue, CI orchestration, import host | See Planned work. | Not built |
@@ -611,7 +611,7 @@ A run of a repository takes each mirror in configuration order: the seed if it i
 
 ## Provider seams
 
-Every external provider sits behind an interface that its consumer owns. A provider is a database, an object store, a forge, a cloud API or a remote credential source. A seam has a conformance suite that every implementation runs, and at least two implementations: a local or in-memory implementation counts. The table lists each seam. The package `seams` of `majorcontext/tools`, run by `internal/seamcheck`, checks the table against the code in CI.
+Every external provider sits behind an interface that its consumer owns. A provider is a database, an object store, a forge, a cloud API or a remote credential source. A seam has a conformance suite that every implementation runs, and at least two implementations: a local or in-memory implementation counts. The table lists each seam. The package `seams` of `go.majorcontext.com/tools`, run by `internal/seamcheck`, checks the table against the code in CI.
 
 | Seam | Interface | Suite | Implementations | Gap |
 |---|---|---|---|---|
@@ -637,7 +637,7 @@ The suite of check-store also covers `LeaseRepo`, the lease test of a runner gra
 - A seam that meets the rule has an interface, a suite and at least two implementations. A seam that does not has a reason in the Gap column, and its name is a line of `testdata/seam-gaps.txt`. The list only shrinks: CI fails a gap that the merge base does not list.
 - A package under the directory of the interface (the suite excepted), or a package that holds `var _ pkg.Interface = ...`, is an implementation. The table must list it.
 - Each implementation has a test that calls the suite function.
-- Only an implementation package, a package under `cmd/`, or a package in `testdata/provider-sdk-importers.txt` imports a provider SDK. The SDK prefixes are in `seams/providers.go` of `majorcontext/tools`.
+- Only an implementation package, a package under `cmd/`, or a package in `testdata/provider-sdk-importers.txt` imports a provider SDK. The SDK prefixes are in `seams/providers.go` of `go.majorcontext.com/tools`.
 - A provider host name (`ghcr.io`, `github.com`, `api.github.com`, `googleapis.com`, `amazonaws.com`, `r2.cloudflarestorage.com`) appears only in a Go string literal or a YAML file of `.github` or `charts` that `testdata/provider-hosts.txt` lists. The module path and import paths are not literals for this rule.
 - A change to a seam updates the table in the same diff.
 

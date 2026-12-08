@@ -9,7 +9,7 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/majorcontext/ward/internal/workflow"
+	"go.majorcontext.com/ward/internal/workflow"
 )
 
 type Shared struct {

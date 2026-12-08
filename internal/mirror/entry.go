@@ -5,7 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/majorcontext/ward/internal/gitcred/forgeapp"
+	"go.majorcontext.com/ward/internal/gitcred/forgeapp"
 	"net/url"
 	"os"
 	"path/filepath"

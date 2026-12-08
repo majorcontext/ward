@@ -2,7 +2,7 @@
 // view and the error body with its codes.
 package wardapi
 
-import "github.com/majorcontext/motte/api"
+import "go.majorcontext.com/motte/api"
 
 // Code is the code of an error. It is the same text in an error body and in the error of a failed land.
 type Code string

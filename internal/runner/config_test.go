@@ -8,9 +8,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/majorcontext/ward/internal/keytest"
-	"github.com/majorcontext/ward/internal/runner/sandbox"
-	"github.com/majorcontext/ward/runnerproto"
+	"go.majorcontext.com/ward/internal/keytest"
+	"go.majorcontext.com/ward/internal/runner/sandbox"
+	"go.majorcontext.com/ward/runnerproto"
 )
 
 func TestResolveSandboxNeverDropsToAWeakerSandbox(t *testing.T) {

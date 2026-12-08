@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/majorcontext/ward/internal/identity/usertoken"
+	"go.majorcontext.com/ward/internal/identity/usertoken"
 )
 
 var at = time.Unix(2_000_000, 0).UTC()

@@ -8,9 +8,9 @@ import (
 	"os"
 	"os/exec"
 
-	"github.com/majorcontext/ward/internal/procgroup"
-	"github.com/majorcontext/ward/internal/runner/sandbox"
-	"github.com/majorcontext/ward/runnerproto"
+	"go.majorcontext.com/ward/internal/procgroup"
+	"go.majorcontext.com/ward/internal/runner/sandbox"
+	"go.majorcontext.com/ward/runnerproto"
 )
 
 // Sandbox runs the argv with no isolation. Level is the isolation that it reports, so a test can play a runner of any level.

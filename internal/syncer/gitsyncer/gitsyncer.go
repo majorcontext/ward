@@ -5,16 +5,16 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/majorcontext/ward/internal/syncer"
+	"go.majorcontext.com/ward/internal/syncer"
 	"log/slog"
 	"slices"
 	"sort"
 	"sync"
 	"time"
 
-	"github.com/majorcontext/ward/internal/gitremote"
-	"github.com/majorcontext/ward/internal/gitremote/gitbin"
-	"github.com/majorcontext/ward/internal/mirror"
+	"go.majorcontext.com/ward/internal/gitremote"
+	"go.majorcontext.com/ward/internal/gitremote/gitbin"
+	"go.majorcontext.com/ward/internal/mirror"
 )
 
 const (

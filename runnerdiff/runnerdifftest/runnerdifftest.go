@@ -13,7 +13,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/majorcontext/ward/runnerdiff"
+	"go.majorcontext.com/ward/runnerdiff"
 )
 
 // Files maps a path to its content. A content that starts with "symlink:" is a symbolic link to the rest, "exec:" an

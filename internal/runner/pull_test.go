@@ -11,13 +11,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/majorcontext/motte/signing"
-	"github.com/majorcontext/ward/internal/runner"
-	"github.com/majorcontext/ward/internal/runner/sandbox"
-	"github.com/majorcontext/ward/internal/runner/sandbox/fake"
-	"github.com/majorcontext/ward/internal/token"
-	"github.com/majorcontext/ward/runnerdiff"
-	"github.com/majorcontext/ward/runnerproto"
+	"go.majorcontext.com/motte/signing"
+	"go.majorcontext.com/ward/internal/runner"
+	"go.majorcontext.com/ward/internal/runner/sandbox"
+	"go.majorcontext.com/ward/internal/runner/sandbox/fake"
+	"go.majorcontext.com/ward/internal/token"
+	"go.majorcontext.com/ward/runnerdiff"
+	"go.majorcontext.com/ward/runnerproto"
 )
 
 // tickClock fires every timer when the test sends on tick.

@@ -7,7 +7,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/majorcontext/ward/internal/workflow"
+	"go.majorcontext.com/ward/internal/workflow"
 )
 
 const (

@@ -5,7 +5,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/majorcontext/ward/internal/workflow"
+	"go.majorcontext.com/ward/internal/workflow"
 )
 
 type Config struct {

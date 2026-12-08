@@ -6,7 +6,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/majorcontext/ward/internal/token"
+	"go.majorcontext.com/ward/internal/token"
 )
 
 // Authenticator verifies the bearer token of the request.

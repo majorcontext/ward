@@ -9,8 +9,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/majorcontext/ward/runnerdiff"
-	"github.com/majorcontext/ward/runnerdiff/runnerdifftest"
+	"go.majorcontext.com/ward/runnerdiff"
+	"go.majorcontext.com/ward/runnerdiff/runnerdifftest"
 )
 
 func TestMemDiffMatchesTheCases(t *testing.T) {

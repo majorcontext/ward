@@ -7,7 +7,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/majorcontext/motte/client"
+	"go.majorcontext.com/motte/client"
 )
 
 // maxWalk is the most commits that the merge base walks on each side.

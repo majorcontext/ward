@@ -5,8 +5,8 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/majorcontext/motte/signing"
-	"github.com/majorcontext/ward/internal/keytest"
+	"go.majorcontext.com/motte/signing"
+	"go.majorcontext.com/ward/internal/keytest"
 	"strings"
 	"testing"
 	"time"

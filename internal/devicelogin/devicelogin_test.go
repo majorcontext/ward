@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/majorcontext/ward/internal/devicelogin"
+	"go.majorcontext.com/ward/internal/devicelogin"
 )
 
 func TestLoginPollsThroughPendingAndSlowDownAndKeepsTheTokenPrivate(t *testing.T) {

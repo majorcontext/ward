@@ -3,7 +3,7 @@ package mirror
 import (
 	"errors"
 
-	"github.com/majorcontext/ward/internal/gitremote"
+	"go.majorcontext.com/ward/internal/gitremote"
 )
 
 type gitError = gitremote.Error

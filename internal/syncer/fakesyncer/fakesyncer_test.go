@@ -2,12 +2,12 @@ package fakesyncer_test
 
 import (
 	"context"
-	"github.com/majorcontext/ward/internal/gitremote"
-	"github.com/majorcontext/ward/internal/syncer"
+	"go.majorcontext.com/ward/internal/gitremote"
+	"go.majorcontext.com/ward/internal/syncer"
 	"testing"
 
-	"github.com/majorcontext/ward/internal/syncer/fakesyncer"
-	"github.com/majorcontext/ward/internal/syncer/syncertest"
+	"go.majorcontext.com/ward/internal/syncer/fakesyncer"
+	"go.majorcontext.com/ward/internal/syncer/syncertest"
 )
 
 type world struct{ *fakesyncer.World }

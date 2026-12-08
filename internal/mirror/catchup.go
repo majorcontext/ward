@@ -4,8 +4,8 @@ import (
 	"context"
 	"errors"
 
-	"github.com/majorcontext/motte/api"
-	"github.com/majorcontext/motte/client"
+	"go.majorcontext.com/motte/api"
+	"go.majorcontext.com/motte/client"
 )
 
 const catchUpPage = 1000

@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/majorcontext/ward/internal/check"
+	"go.majorcontext.com/ward/internal/check"
 )
 
 func TestParseRunnersPullEntry(t *testing.T) {

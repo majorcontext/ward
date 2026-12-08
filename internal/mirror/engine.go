@@ -4,17 +4,17 @@ package mirror
 import (
 	"context"
 	"errors"
-	"github.com/majorcontext/ward/internal/gitcred"
-	"github.com/majorcontext/ward/internal/gitremote"
-	"github.com/majorcontext/ward/internal/mottegrant"
-	"github.com/majorcontext/ward/internal/syncer"
-	"github.com/majorcontext/ward/internal/workflow"
+	"go.majorcontext.com/ward/internal/gitcred"
+	"go.majorcontext.com/ward/internal/gitremote"
+	"go.majorcontext.com/ward/internal/mottegrant"
+	"go.majorcontext.com/ward/internal/syncer"
+	"go.majorcontext.com/ward/internal/workflow"
 	"log/slog"
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
 
-	"github.com/majorcontext/motte/client"
+	"go.majorcontext.com/motte/client"
 )
 
 const (

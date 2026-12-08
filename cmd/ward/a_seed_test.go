@@ -9,8 +9,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/majorcontext/ward/internal/mirror"
-	statesqlite "github.com/majorcontext/ward/internal/state/sqlite"
+	"go.majorcontext.com/ward/internal/mirror"
+	statesqlite "go.majorcontext.com/ward/internal/state/sqlite"
 )
 
 // fillRemote gives the remote main with n commits, a branch and an annotated tag, and returns the tip of main.

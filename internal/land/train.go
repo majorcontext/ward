@@ -9,11 +9,11 @@ import (
 
 	"go.opentelemetry.io/otel/attribute"
 
-	"github.com/majorcontext/motte/api"
-	"github.com/majorcontext/motte/client"
-	"github.com/majorcontext/motte/grant"
+	"go.majorcontext.com/motte/api"
+	"go.majorcontext.com/motte/client"
+	"go.majorcontext.com/motte/grant"
 
-	"github.com/majorcontext/ward/internal/check"
+	"go.majorcontext.com/ward/internal/check"
 )
 
 // member is a land of a train, the head that its branch had when the train began, and the result of its trial land.

@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/majorcontext/ward/internal/check"
+	"go.majorcontext.com/ward/internal/check"
 )
 
 var at = time.Unix(2_000_000, 0).UTC()

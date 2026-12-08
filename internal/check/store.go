@@ -6,7 +6,7 @@ import (
 	"errors"
 	"time"
 
-	"github.com/majorcontext/ward/runnerproto"
+	"go.majorcontext.com/ward/runnerproto"
 )
 
 // Status is the outcome that a runner reports.

@@ -11,8 +11,8 @@ import (
 	"strings"
 	"text/template"
 
-	"github.com/majorcontext/motte/signing"
-	"github.com/majorcontext/ward/internal/config"
+	"go.majorcontext.com/motte/signing"
+	"go.majorcontext.com/ward/internal/config"
 )
 
 // Options say how the runner is set up. WardURL, Kid, MotteURL and Image are required.

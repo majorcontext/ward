@@ -8,7 +8,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/majorcontext/ward/internal/identity/usertoken"
+	"go.majorcontext.com/ward/internal/identity/usertoken"
 )
 
 const userTokenSchema = `

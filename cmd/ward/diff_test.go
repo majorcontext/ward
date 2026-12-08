@@ -9,9 +9,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/majorcontext/ward/internal/runner"
-	"github.com/majorcontext/ward/runnerdiff"
-	"github.com/majorcontext/ward/runnerproto"
+	"go.majorcontext.com/ward/internal/runner"
+	"go.majorcontext.com/ward/runnerdiff"
+	"go.majorcontext.com/ward/runnerproto"
 )
 
 func TestRunnerDiffAppliesToTheBaseAndGivesTheTreeOfTheChange(t *testing.T) {

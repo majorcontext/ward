@@ -5,8 +5,8 @@ package passwordfile
 import (
 	"context"
 
-	"github.com/majorcontext/ward/internal/gitcred"
-	"github.com/majorcontext/ward/internal/gitremote"
+	"go.majorcontext.com/ward/internal/gitcred"
+	"go.majorcontext.com/ward/internal/gitremote"
 )
 
 // Credential names the user and the file of the password.

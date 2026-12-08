@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/majorcontext/ward/internal/gitcred"
+	"go.majorcontext.com/ward/internal/gitcred"
 )
 
 // Subject is a credential and what it must give.

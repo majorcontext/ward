@@ -3,10 +3,10 @@ package runner
 import (
 	"context"
 
-	"github.com/majorcontext/motte/client"
-	"github.com/majorcontext/ward/internal/mottediff"
-	"github.com/majorcontext/ward/runnerdiff"
-	"github.com/majorcontext/ward/runnerproto"
+	"go.majorcontext.com/motte/client"
+	"go.majorcontext.com/ward/internal/mottediff"
+	"go.majorcontext.com/ward/runnerdiff"
+	"go.majorcontext.com/ward/runnerproto"
 )
 
 func (m MotteFetcher) Diff(ctx context.Context, req runnerproto.Request, grant GrantFunc, lim runnerdiff.Limits) ([]byte, error) {

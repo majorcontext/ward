@@ -5,14 +5,14 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"github.com/majorcontext/motte/signing"
+	"go.majorcontext.com/motte/signing"
 	"io"
 	"net/http"
 	"net/url"
 	"strings"
 	"time"
 
-	"github.com/majorcontext/ward/internal/token"
+	"go.majorcontext.com/ward/internal/token"
 )
 
 const (

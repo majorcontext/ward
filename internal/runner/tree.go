@@ -9,9 +9,9 @@ import (
 	"os"
 	"strings"
 
-	"github.com/majorcontext/motte/api"
-	"github.com/majorcontext/motte/client"
-	"github.com/majorcontext/ward/runnerproto"
+	"go.majorcontext.com/motte/api"
+	"go.majorcontext.com/motte/client"
+	"go.majorcontext.com/ward/runnerproto"
 )
 
 const (

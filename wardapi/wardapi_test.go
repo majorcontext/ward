@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/majorcontext/ward/wardapi"
+	"go.majorcontext.com/ward/wardapi"
 )
 
 // A land that failed and an error response carry the same error with a details key, as the specification says.

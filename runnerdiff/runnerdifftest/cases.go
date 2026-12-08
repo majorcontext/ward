@@ -3,7 +3,7 @@ package runnerdifftest
 import (
 	"strings"
 
-	"github.com/majorcontext/ward/runnerdiff"
+	"go.majorcontext.com/ward/runnerdiff"
 )
 
 var long = strings.Repeat("line\n", 5)

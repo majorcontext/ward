@@ -14,9 +14,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/majorcontext/ward/internal/gitcred"
-	"github.com/majorcontext/ward/internal/gitcred/credtest"
-	"github.com/majorcontext/ward/internal/gitcred/forgeapp"
+	"go.majorcontext.com/ward/internal/gitcred"
+	"go.majorcontext.com/ward/internal/gitcred/credtest"
+	"go.majorcontext.com/ward/internal/gitcred/forgeapp"
 )
 
 type fixedClock struct{ now time.Time }

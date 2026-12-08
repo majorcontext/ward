@@ -19,14 +19,14 @@ import (
 	"go.opentelemetry.io/otel/codes"
 	"go.opentelemetry.io/otel/trace"
 
-	"github.com/majorcontext/motte/api"
-	"github.com/majorcontext/motte/client"
-	"github.com/majorcontext/motte/grant"
-	"github.com/majorcontext/motte/signing"
+	"go.majorcontext.com/motte/api"
+	"go.majorcontext.com/motte/client"
+	"go.majorcontext.com/motte/grant"
+	"go.majorcontext.com/motte/signing"
 
-	"github.com/majorcontext/ward/internal/check"
-	"github.com/majorcontext/ward/internal/mottegrant"
-	"github.com/majorcontext/ward/internal/workflow"
+	"go.majorcontext.com/ward/internal/check"
+	"go.majorcontext.com/ward/internal/mottegrant"
+	"go.majorcontext.com/ward/internal/workflow"
 )
 
 const (
@@ -39,7 +39,7 @@ const (
 	trainMax = 8
 )
 
-var tracer = otel.Tracer("github.com/majorcontext/ward/internal/land")
+var tracer = otel.Tracer("go.majorcontext.com/ward/internal/land")
 
 // span starts a child span of ctx. The function that it returns ends the span with err and attrs.
 func span(ctx context.Context, name string, attrs ...attribute.KeyValue) (context.Context, func(err error, attrs ...attribute.KeyValue)) {

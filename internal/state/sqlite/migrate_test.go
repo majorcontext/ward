@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/majorcontext/ward/internal/land"
+	"go.majorcontext.com/ward/internal/land"
 )
 
 // A file that an earlier release made has the tables and no schema_migrations. Open must keep its rows and bring it to the

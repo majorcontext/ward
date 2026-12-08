@@ -6,7 +6,7 @@ import (
 	"slices"
 	"time"
 
-	"github.com/majorcontext/ward/internal/land"
+	"go.majorcontext.com/ward/internal/land"
 )
 
 func (s *Store) InsertLand(_ context.Context, l land.Land) error {

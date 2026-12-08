@@ -18,10 +18,10 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/majorcontext/ward/internal/check"
-	"github.com/majorcontext/ward/internal/runner/sandbox"
-	"github.com/majorcontext/ward/runnerdiff"
-	"github.com/majorcontext/ward/runnerproto"
+	"go.majorcontext.com/ward/internal/check"
+	"go.majorcontext.com/ward/internal/runner/sandbox"
+	"go.majorcontext.com/ward/runnerdiff"
+	"go.majorcontext.com/ward/runnerproto"
 )
 
 const (

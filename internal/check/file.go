@@ -9,8 +9,8 @@ import (
 	"io"
 	"regexp"
 
-	"github.com/majorcontext/ward/runnerproto"
 	"github.com/tailscale/hujson"
+	"go.majorcontext.com/ward/runnerproto"
 )
 
 const (

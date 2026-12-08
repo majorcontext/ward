@@ -5,8 +5,8 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/majorcontext/ward/internal/gitcred/credtest"
-	"github.com/majorcontext/ward/internal/gitcred/passwordfile"
+	"go.majorcontext.com/ward/internal/gitcred/credtest"
+	"go.majorcontext.com/ward/internal/gitcred/passwordfile"
 )
 
 func TestConformance(t *testing.T) {

@@ -6,7 +6,7 @@ import (
 	"errors"
 	"time"
 
-	"github.com/majorcontext/ward/internal/mirror"
+	"go.majorcontext.com/ward/internal/mirror"
 )
 
 func (s *Store) Wants(ctx context.Context) ([]mirror.Want, error) {

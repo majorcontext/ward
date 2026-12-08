@@ -9,8 +9,8 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/majorcontext/ward/internal/mirror"
-	"github.com/majorcontext/ward/internal/server"
+	"go.majorcontext.com/ward/internal/mirror"
+	"go.majorcontext.com/ward/internal/server"
 )
 
 // pipeListener serves in-memory connections, which a synctest bubble can wait on and advance the clock for.

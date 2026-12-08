@@ -9,7 +9,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/majorcontext/motte/signing"
+	"go.majorcontext.com/motte/signing"
 )
 
 // ErrToken is the one error of a rejected token. It never says why.

@@ -14,15 +14,15 @@ import (
 	"testing"
 	"time"
 
-	"github.com/majorcontext/motte/client"
+	"go.majorcontext.com/motte/client"
 	_ "modernc.org/sqlite"
 
-	"github.com/majorcontext/ward/internal/check"
-	"github.com/majorcontext/ward/internal/mottediff"
-	statesqlite "github.com/majorcontext/ward/internal/state/sqlite"
-	"github.com/majorcontext/ward/runnerdiff"
-	"github.com/majorcontext/ward/runnerdiff/runnerdifftest"
-	"github.com/majorcontext/ward/runnerproto"
+	"go.majorcontext.com/ward/internal/check"
+	"go.majorcontext.com/ward/internal/mottediff"
+	statesqlite "go.majorcontext.com/ward/internal/state/sqlite"
+	"go.majorcontext.com/ward/runnerdiff"
+	"go.majorcontext.com/ward/runnerdiff/runnerdifftest"
+	"go.majorcontext.com/ward/runnerproto"
 )
 
 func TestLandWaitsForAPassAndThenLandsTheCheckedTree(t *testing.T) {

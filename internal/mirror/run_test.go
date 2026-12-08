@@ -10,14 +10,14 @@ import (
 	"testing"
 	"time"
 
-	"github.com/majorcontext/motte/signing"
+	"go.majorcontext.com/motte/signing"
 
-	"github.com/majorcontext/ward/internal/gitcred"
-	"github.com/majorcontext/ward/internal/gitcred/passwordfile"
-	"github.com/majorcontext/ward/internal/gitremote"
-	"github.com/majorcontext/ward/internal/gitremote/fakeremote"
-	"github.com/majorcontext/ward/internal/mottegrant"
-	"github.com/majorcontext/ward/internal/syncer"
+	"go.majorcontext.com/ward/internal/gitcred"
+	"go.majorcontext.com/ward/internal/gitcred/passwordfile"
+	"go.majorcontext.com/ward/internal/gitremote"
+	"go.majorcontext.com/ward/internal/gitremote/fakeremote"
+	"go.majorcontext.com/ward/internal/mottegrant"
+	"go.majorcontext.com/ward/internal/syncer"
 )
 
 type recordStore struct {

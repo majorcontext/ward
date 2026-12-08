@@ -21,8 +21,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/majorcontext/ward/internal/gitcred"
-	"github.com/majorcontext/ward/internal/gitremote"
+	"go.majorcontext.com/ward/internal/gitcred"
+	"go.majorcontext.com/ward/internal/gitremote"
 )
 
 const (

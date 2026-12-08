@@ -8,7 +8,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/majorcontext/ward/internal/gitremote/gitbin"
+	"go.majorcontext.com/ward/internal/gitremote/gitbin"
 )
 
 // revRange is the stdin of rev-list: the tip, then each excluded commit.

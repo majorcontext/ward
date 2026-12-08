@@ -12,9 +12,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/majorcontext/motte/api"
-	"github.com/majorcontext/ward/internal/runner"
-	"github.com/majorcontext/ward/runnerproto"
+	"go.majorcontext.com/motte/api"
+	"go.majorcontext.com/ward/internal/runner"
+	"go.majorcontext.com/ward/runnerproto"
 )
 
 func entry(name, mode, sha string) api.TreeEntry {

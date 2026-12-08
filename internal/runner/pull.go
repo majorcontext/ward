@@ -6,7 +6,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/majorcontext/ward/runnerproto"
+	"go.majorcontext.com/ward/runnerproto"
 )
 
 const (

@@ -2,7 +2,7 @@
 package dir
 
 import (
-	"github.com/majorcontext/ward/internal/release/publish"
+	"go.majorcontext.com/ward/internal/release/publish"
 	"os"
 	"path/filepath"
 )

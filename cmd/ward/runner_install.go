@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"io"
 
-	"github.com/majorcontext/ward/internal/runner/install"
+	"go.majorcontext.com/ward/internal/runner/install"
 )
 
 // runRunnerInstall is `ward runner install`. It returns 0 when the host is ready, 1 when something is missing and 2 on a usage or write error.

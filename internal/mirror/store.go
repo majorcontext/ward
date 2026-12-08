@@ -4,7 +4,7 @@ import (
 	"context"
 	"time"
 
-	"github.com/majorcontext/motte/api"
+	"go.majorcontext.com/motte/api"
 )
 
 // Class is the class of a failed action.

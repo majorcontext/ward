@@ -6,7 +6,7 @@ package gitcred
 import (
 	"context"
 
-	"github.com/majorcontext/ward/internal/gitremote"
+	"go.majorcontext.com/ward/internal/gitremote"
 )
 
 // Kind says why a credential could not be had.

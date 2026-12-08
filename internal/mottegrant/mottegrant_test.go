@@ -4,9 +4,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/majorcontext/motte/grant"
-	"github.com/majorcontext/motte/signing"
-	"github.com/majorcontext/ward/internal/mottegrant"
+	"go.majorcontext.com/motte/grant"
+	"go.majorcontext.com/motte/signing"
+	"go.majorcontext.com/ward/internal/mottegrant"
 )
 
 func TestCacheReusesAGrantOnlyForItsFirstSeconds(t *testing.T) {

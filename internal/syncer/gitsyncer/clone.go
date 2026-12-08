@@ -5,7 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
-	"github.com/majorcontext/ward/internal/syncer"
+	"go.majorcontext.com/ward/internal/syncer"
 	"io/fs"
 	"os"
 	"path/filepath"

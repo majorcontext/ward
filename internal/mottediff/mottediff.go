@@ -6,8 +6,8 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/majorcontext/motte/client"
-	"github.com/majorcontext/ward/runnerdiff"
+	"go.majorcontext.com/motte/client"
+	"go.majorcontext.com/ward/runnerdiff"
 )
 
 const (

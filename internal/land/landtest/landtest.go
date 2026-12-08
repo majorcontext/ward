@@ -8,7 +8,7 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/majorcontext/ward/internal/land"
+	"go.majorcontext.com/ward/internal/land"
 )
 
 func ids(ls []land.Land) []string {

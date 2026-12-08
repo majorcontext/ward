@@ -14,13 +14,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/majorcontext/motte/client"
+	"go.majorcontext.com/motte/client"
 
-	"github.com/majorcontext/ward/internal/identity/identitytest"
-	"github.com/majorcontext/ward/internal/keytest"
-	"github.com/majorcontext/ward/internal/token"
-	"github.com/majorcontext/ward/internal/workflow"
-	"github.com/majorcontext/ward/internal/workflow/local"
+	"go.majorcontext.com/ward/internal/identity/identitytest"
+	"go.majorcontext.com/ward/internal/keytest"
+	"go.majorcontext.com/ward/internal/token"
+	"go.majorcontext.com/ward/internal/workflow"
+	"go.majorcontext.com/ward/internal/workflow/local"
 )
 
 // branchFrom commits file on top of base and pushes it as ref.

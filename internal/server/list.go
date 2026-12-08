@@ -10,9 +10,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/majorcontext/ward/internal/check"
-	"github.com/majorcontext/ward/internal/land"
-	"github.com/majorcontext/ward/wardapi"
+	"go.majorcontext.com/ward/internal/check"
+	"go.majorcontext.com/ward/internal/land"
+	"go.majorcontext.com/ward/wardapi"
 )
 
 const (

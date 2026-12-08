@@ -4,7 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 
-	"github.com/majorcontext/ward/wardapi"
+	"go.majorcontext.com/ward/wardapi"
 )
 
 type code = wardapi.Code

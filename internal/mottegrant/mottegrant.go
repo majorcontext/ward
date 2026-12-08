@@ -6,8 +6,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/majorcontext/motte/grant"
-	"github.com/majorcontext/motte/signing"
+	"go.majorcontext.com/motte/grant"
+	"go.majorcontext.com/motte/signing"
 )
 
 // Reuse is how long a Cache gives a grant again after it signs it. A grant lives grant.ShortLife on the clock of ward, and

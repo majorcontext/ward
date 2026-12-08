@@ -9,7 +9,7 @@ import (
 	"errors"
 	"strings"
 
-	"github.com/majorcontext/motte/api"
+	"go.majorcontext.com/motte/api"
 )
 
 var (

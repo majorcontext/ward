@@ -7,8 +7,8 @@ import (
 	"io"
 	"net/http"
 
-	"github.com/majorcontext/ward/internal/check"
-	"github.com/majorcontext/ward/internal/token"
+	"go.majorcontext.com/ward/internal/check"
+	"go.majorcontext.com/ward/internal/token"
 )
 
 const maxResultBody = 64 << 10

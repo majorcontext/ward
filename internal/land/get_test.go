@@ -6,11 +6,11 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/majorcontext/ward/internal/check"
-	"github.com/majorcontext/ward/internal/land"
-	"github.com/majorcontext/ward/internal/state/memory"
-	"github.com/majorcontext/ward/internal/workflow/local"
-	"github.com/majorcontext/ward/internal/workflow/workflowtest"
+	"go.majorcontext.com/ward/internal/check"
+	"go.majorcontext.com/ward/internal/land"
+	"go.majorcontext.com/ward/internal/state/memory"
+	"go.majorcontext.com/ward/internal/workflow/local"
+	"go.majorcontext.com/ward/internal/workflow/workflowtest"
 )
 
 type quietStore struct{ land.Store }

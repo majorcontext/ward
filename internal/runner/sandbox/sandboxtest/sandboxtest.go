@@ -11,8 +11,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/majorcontext/ward/internal/runner/sandbox"
-	"github.com/majorcontext/ward/runnerproto"
+	"go.majorcontext.com/ward/internal/runner/sandbox"
+	"go.majorcontext.com/ward/runnerproto"
 )
 
 // Impl describes the implementation under test. Commands use only sh, cat, sleep and test.

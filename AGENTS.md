@@ -10,7 +10,7 @@ Read `docs/architecture.md` before you change behavior. It is the contract. A di
 
 This repository is public. No file, commit message, branch name, pull request title or body, or comment may name an internal project, host, address, bucket, person or product of a caller. Name motte, which is public. Use "a control plane" or "a compute service" for any other caller or dependency.
 
-The CI job `leak` runs `leaklint` of `majorcontext/tools` against the secret `LEAK_DENYLIST`. The job fails when the secret is unset. Never commit denylist content.
+The CI job `leak` runs `leaklint` of `go.majorcontext.com/tools` against the secret `LEAK_DENYLIST`. The job fails when the secret is unset. Never commit denylist content.
 
 ## Tests
 
@@ -18,10 +18,10 @@ The CI job `leak` runs `leaklint` of `majorcontext/tools` against the secret `LE
 - Write a unit test only for pure code: codecs, the token, ref pattern matching.
 - Name the failure a test catches before you write it.
 - Added test lines stay at or below added code lines, except the failing-first proof of a fix, which has no line limit.
-- No wall-clock waits in tests: `time.Sleep` and `time.After` only inside a `synctest.Test` bubble; otherwise use channels. A wait that no bubble can hold, such as a cross-process wait, carries a `//lint:allow wallclock REASON` comment on its line. The analyzer `wallclock` of `majorcontext/tools` enforces this.
+- No wall-clock waits in tests: `time.Sleep` and `time.After` only inside a `synctest.Test` bubble; otherwise use channels. A wait that no bubble can hold, such as a cross-process wait, carries a `//lint:allow wallclock REASON` comment on its line. The analyzer `wallclock` of `go.majorcontext.com/tools` enforces this.
 - Every top-level `TestXxx` calls `t.Parallel()`, or `testdata/serial-tests.txt` lists it as `package TestName reason`. The analyzer `paralleltests` enforces this.
 - Run Go tests with `-race`.
-- A test is at most 10 s and a package at most 10 s, unless `testdata/test-time-budget.txt` says more. Make a slow test fast; raise a budget only with a stated reason in the same change. `testtime` of `majorcontext/tools` enforces the budget in CI only, in its reference environment, where each package runs alone (`go test -p 1`) and a package time is its own cost. The land check `test` runs every test with `-race` and checks correctness, not time.
+- A test is at most 10 s and a package at most 10 s, unless `testdata/test-time-budget.txt` says more. Make a slow test fast; raise a budget only with a stated reason in the same change. `testtime` of `go.majorcontext.com/tools` enforces the budget in CI only, in its reference environment, where each package runs alone (`go test -p 1`) and a package time is its own cost. The land check `test` runs every test with `-race` and checks correctness, not time.
 
 ## Provider seams
 
@@ -31,7 +31,7 @@ The CI job `leak` runs `leaklint` of `majorcontext/tools` against the secret `LE
 - Name a provider host only in a file of `testdata/provider-hosts.txt`.
 - Update the seams table in the same diff as a change to a seam.
 - A seam that does not meet the rule is a gap row in the table and a line of `testdata/seam-gaps.txt`. The list only shrinks.
-- The package `seams` of `majorcontext/tools` enforces these rules in `go test`, through `internal/seamcheck`.
+- The package `seams` of `go.majorcontext.com/tools` enforces these rules in `go test`, through `internal/seamcheck`.
 
 ## Comments
 

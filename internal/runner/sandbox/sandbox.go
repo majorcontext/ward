@@ -7,7 +7,7 @@ import (
 	"io"
 	"time"
 
-	"github.com/majorcontext/ward/runnerproto"
+	"go.majorcontext.com/ward/runnerproto"
 )
 
 // Spec is one run.

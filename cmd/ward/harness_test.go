@@ -28,18 +28,18 @@ import (
 	"testing"
 	"time"
 
-	"github.com/majorcontext/motte/api"
-	"github.com/majorcontext/motte/client"
-	"github.com/majorcontext/motte/grant"
-	"github.com/majorcontext/motte/testserver"
+	"go.majorcontext.com/motte/api"
+	"go.majorcontext.com/motte/client"
+	"go.majorcontext.com/motte/grant"
+	"go.majorcontext.com/motte/testserver"
 
-	"github.com/majorcontext/motte/signing"
-	"github.com/majorcontext/ward/internal/check"
-	"github.com/majorcontext/ward/internal/config"
-	"github.com/majorcontext/ward/internal/identity/identitytest"
-	"github.com/majorcontext/ward/internal/mirror"
-	"github.com/majorcontext/ward/internal/token"
-	"github.com/majorcontext/ward/internal/workflow"
+	"go.majorcontext.com/motte/signing"
+	"go.majorcontext.com/ward/internal/check"
+	"go.majorcontext.com/ward/internal/config"
+	"go.majorcontext.com/ward/internal/identity/identitytest"
+	"go.majorcontext.com/ward/internal/mirror"
+	"go.majorcontext.com/ward/internal/token"
+	"go.majorcontext.com/ward/internal/workflow"
 )
 
 const (

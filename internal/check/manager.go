@@ -11,9 +11,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/majorcontext/ward/internal/workflow"
-	"github.com/majorcontext/ward/runnerproto"
-	"github.com/majorcontext/ward/wardapi"
+	"go.majorcontext.com/ward/internal/workflow"
+	"go.majorcontext.com/ward/runnerproto"
+	"go.majorcontext.com/ward/wardapi"
 )
 
 const (

@@ -14,9 +14,9 @@ import (
 	"text/tabwriter"
 	"time"
 
-	"github.com/majorcontext/ward/internal/devicelogin"
-	"github.com/majorcontext/ward/internal/token"
-	"github.com/majorcontext/ward/wardapi"
+	"go.majorcontext.com/ward/internal/devicelogin"
+	"go.majorcontext.com/ward/internal/token"
+	"go.majorcontext.com/ward/wardapi"
 )
 
 const maxTokenAnswer = 16 << 20

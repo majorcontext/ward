@@ -4,10 +4,10 @@ package syncertest
 import (
 	"context"
 	"errors"
-	"github.com/majorcontext/ward/internal/syncer"
+	"go.majorcontext.com/ward/internal/syncer"
 	"testing"
 
-	"github.com/majorcontext/ward/internal/gitremote"
+	"go.majorcontext.com/ward/internal/gitremote"
 )
 
 // World is the stores that a Syncer talks to: a source of commits, a remote, and a place that makes commits.

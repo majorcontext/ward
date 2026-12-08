@@ -7,7 +7,7 @@ import (
 	"log/slog"
 	"os"
 
-	"github.com/majorcontext/ward/internal/runner"
+	"go.majorcontext.com/ward/internal/runner"
 )
 
 // runRunner is `ward runner`. It leases and runs checks until ctx ends and returns the exit code.

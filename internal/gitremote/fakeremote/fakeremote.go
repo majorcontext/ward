@@ -7,7 +7,7 @@ import (
 	"errors"
 	"sync"
 
-	"github.com/majorcontext/ward/internal/gitremote"
+	"go.majorcontext.com/ward/internal/gitremote"
 )
 
 // Remote holds the refs of each URL.

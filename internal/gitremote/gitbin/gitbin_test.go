@@ -11,9 +11,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/majorcontext/ward/internal/gitremote"
-	"github.com/majorcontext/ward/internal/gitremote/gitbin"
-	"github.com/majorcontext/ward/internal/gitremote/remotetest"
+	"go.majorcontext.com/ward/internal/gitremote"
+	"go.majorcontext.com/ward/internal/gitremote/gitbin"
+	"go.majorcontext.com/ward/internal/gitremote/remotetest"
 )
 
 func TestConformance(t *testing.T) {

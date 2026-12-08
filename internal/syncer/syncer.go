@@ -5,7 +5,7 @@ package syncer
 import (
 	"context"
 
-	"github.com/majorcontext/ward/internal/gitremote"
+	"go.majorcontext.com/ward/internal/gitremote"
 )
 
 type Endpoint struct {

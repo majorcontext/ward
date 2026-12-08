@@ -4,15 +4,15 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/majorcontext/ward/internal/check"
-	"github.com/majorcontext/ward/internal/check/checktest"
-	"github.com/majorcontext/ward/internal/identity/usertoken"
-	"github.com/majorcontext/ward/internal/land"
-	"github.com/majorcontext/ward/internal/land/landtest"
-	"github.com/majorcontext/ward/internal/mirror"
-	"github.com/majorcontext/ward/internal/mirror/mirrortest"
-	"github.com/majorcontext/ward/internal/state/sqlite"
-	"github.com/majorcontext/ward/internal/usertokentest"
+	"go.majorcontext.com/ward/internal/check"
+	"go.majorcontext.com/ward/internal/check/checktest"
+	"go.majorcontext.com/ward/internal/identity/usertoken"
+	"go.majorcontext.com/ward/internal/land"
+	"go.majorcontext.com/ward/internal/land/landtest"
+	"go.majorcontext.com/ward/internal/mirror"
+	"go.majorcontext.com/ward/internal/mirror/mirrortest"
+	"go.majorcontext.com/ward/internal/state/sqlite"
+	"go.majorcontext.com/ward/internal/usertokentest"
 )
 
 func open(t *testing.T) *sqlite.Store {

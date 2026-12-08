@@ -3,8 +3,8 @@ package usertokentest_test
 import (
 	"testing"
 
-	"github.com/majorcontext/ward/internal/identity/usertoken"
-	"github.com/majorcontext/ward/internal/usertokentest"
+	"go.majorcontext.com/ward/internal/identity/usertoken"
+	"go.majorcontext.com/ward/internal/usertokentest"
 )
 
 func TestMem(t *testing.T) {

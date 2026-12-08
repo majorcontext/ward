@@ -4,11 +4,11 @@ import (
 	"os"
 	"testing"
 
-	"github.com/majorcontext/ward/internal/runner/sandbox"
-	"github.com/majorcontext/ward/internal/runner/sandbox/container"
-	"github.com/majorcontext/ward/internal/runner/sandbox/gvisor"
-	"github.com/majorcontext/ward/internal/runner/sandbox/sandboxtest"
-	"github.com/majorcontext/ward/runnerproto"
+	"go.majorcontext.com/ward/internal/runner/sandbox"
+	"go.majorcontext.com/ward/internal/runner/sandbox/container"
+	"go.majorcontext.com/ward/internal/runner/sandbox/gvisor"
+	"go.majorcontext.com/ward/internal/runner/sandbox/sandboxtest"
+	"go.majorcontext.com/ward/runnerproto"
 )
 
 func TestConformance(t *testing.T) {

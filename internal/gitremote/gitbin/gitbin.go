@@ -11,7 +11,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/majorcontext/ward/internal/gitremote"
+	"go.majorcontext.com/ward/internal/gitremote"
 )
 
 // Runner runs git. Home is the HOME of every run, Askpass is the program that git runs for a password, and Timeout bounds one

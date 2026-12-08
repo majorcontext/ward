@@ -5,11 +5,11 @@ import (
 	"strings"
 	"time"
 
-	"github.com/majorcontext/motte/client"
-	"github.com/majorcontext/motte/grant"
-	"github.com/majorcontext/motte/signing"
+	"go.majorcontext.com/motte/client"
+	"go.majorcontext.com/motte/grant"
+	"go.majorcontext.com/motte/signing"
 
-	"github.com/majorcontext/ward/internal/mottegrant"
+	"go.majorcontext.com/ward/internal/mottegrant"
 )
 
 const callBudget = 30 * time.Second

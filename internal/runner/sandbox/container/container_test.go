@@ -5,10 +5,10 @@ import (
 	"os/exec"
 	"testing"
 
-	"github.com/majorcontext/ward/internal/runner/sandbox"
-	"github.com/majorcontext/ward/internal/runner/sandbox/container"
-	"github.com/majorcontext/ward/internal/runner/sandbox/sandboxtest"
-	"github.com/majorcontext/ward/runnerproto"
+	"go.majorcontext.com/ward/internal/runner/sandbox"
+	"go.majorcontext.com/ward/internal/runner/sandbox/container"
+	"go.majorcontext.com/ward/internal/runner/sandbox/sandboxtest"
+	"go.majorcontext.com/ward/runnerproto"
 )
 
 func engine(t *testing.T) string {

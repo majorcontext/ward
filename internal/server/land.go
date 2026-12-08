@@ -9,11 +9,11 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/majorcontext/motte/api"
+	"go.majorcontext.com/motte/api"
 
-	"github.com/majorcontext/ward/internal/land"
-	"github.com/majorcontext/ward/internal/token"
-	"github.com/majorcontext/ward/wardapi"
+	"go.majorcontext.com/ward/internal/land"
+	"go.majorcontext.com/ward/internal/token"
+	"go.majorcontext.com/ward/wardapi"
 )
 
 const (

@@ -4,9 +4,9 @@ import (
 	"context"
 	"errors"
 
-	"github.com/majorcontext/motte/client"
+	"go.majorcontext.com/motte/client"
 
-	"github.com/majorcontext/ward/internal/check"
+	"go.majorcontext.com/ward/internal/check"
 )
 
 // fileError is a problem with the check file. It fails the land with land_invalid.

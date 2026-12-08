@@ -13,7 +13,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/majorcontext/ward/internal/check"
+	"go.majorcontext.com/ward/internal/check"
 )
 
 const localCheckHelp = `usage: ward check [--dir PATH] [--only NAME]

@@ -6,7 +6,7 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/majorcontext/ward/runnerproto"
+	"go.majorcontext.com/ward/runnerproto"
 )
 
 // ModePull is the one dispatch mode. An entry may name it, so a list written for an earlier version still loads.

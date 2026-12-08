@@ -7,7 +7,7 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/majorcontext/ward/internal/token"
+	"go.majorcontext.com/ward/internal/token"
 )
 
 type listPage struct {

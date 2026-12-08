@@ -14,9 +14,9 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/majorcontext/ward/internal/release/publish"
-	dirpub "github.com/majorcontext/ward/internal/release/publish/dir"
-	"github.com/majorcontext/ward/internal/release/publish/github"
+	"go.majorcontext.com/ward/internal/release/publish"
+	dirpub "go.majorcontext.com/ward/internal/release/publish/dir"
+	"go.majorcontext.com/ward/internal/release/publish/github"
 )
 
 var arches = []string{"amd64", "arm64"}

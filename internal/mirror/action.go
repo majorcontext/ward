@@ -3,12 +3,12 @@ package mirror
 import (
 	"context"
 	"errors"
-	"github.com/majorcontext/ward/internal/gitremote"
-	"github.com/majorcontext/ward/internal/syncer"
+	"go.majorcontext.com/ward/internal/gitremote"
+	"go.majorcontext.com/ward/internal/syncer"
 
 	"go.opentelemetry.io/otel"
 
-	"github.com/majorcontext/motte/client"
+	"go.majorcontext.com/motte/client"
 )
 
 // target is what a worker will make true on the remote for one dirty ref. An empty commit means delete.

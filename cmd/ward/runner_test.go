@@ -10,8 +10,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/majorcontext/ward/internal/token"
-	"github.com/majorcontext/ward/runnerproto"
+	"go.majorcontext.com/ward/internal/token"
+	"go.majorcontext.com/ward/runnerproto"
 )
 
 const (

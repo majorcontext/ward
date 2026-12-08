@@ -1,15 +1,15 @@
-module github.com/majorcontext/ward
+module go.majorcontext.com/ward
 
 go 1.27.4
 
 require (
 	github.com/go-git/go-billy/v5 v5.9.2
 	github.com/go-git/go-git/v5 v5.19.3
-	github.com/majorcontext/motte v0.52.0
-	github.com/majorcontext/tools v0.3.1-0.20261207054621-42494e452710
 	github.com/prometheus/client_golang v1.25.0
 	github.com/sergi/go-diff v1.3.2-0.20230802210424-5b0b94c5c0d3
 	github.com/tailscale/hujson v0.0.0-20260727124030-b80ff77dac4f
+	go.majorcontext.com/motte v0.55.0
+	go.majorcontext.com/tools v0.3.1-0.20261208181447-768c4f722092
 	go.opentelemetry.io/contrib/bridges/prometheus v0.72.0
 	go.opentelemetry.io/otel v1.47.0
 	go.opentelemetry.io/otel/exporters/otlp/otlpmetric/otlpmetrichttp v1.47.0
@@ -33,6 +33,7 @@ require (
 	github.com/go-git/gcfg v1.5.1-0.20230307220236-3a3c6141e376 // indirect
 	github.com/go-logr/logr v1.4.4 // indirect
 	github.com/go-logr/stdr v1.2.2 // indirect
+	github.com/google/codesearch v1.2.0 // indirect
 	github.com/google/uuid v1.6.0 // indirect
 	github.com/grpc-ecosystem/grpc-gateway/v2 v2.30.0 // indirect
 	github.com/jackc/pgpassfile v1.0.0 // indirect
@@ -72,7 +73,7 @@ require (
 )
 
 tool (
-	github.com/majorcontext/tools/cmd/leaklint
-	github.com/majorcontext/tools/cmd/lint
-	github.com/majorcontext/tools/cmd/testtime
+	go.majorcontext.com/tools/cmd/leaklint
+	go.majorcontext.com/tools/cmd/lint
+	go.majorcontext.com/tools/cmd/testtime
 )

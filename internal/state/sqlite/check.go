@@ -9,7 +9,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/majorcontext/ward/internal/check"
+	"go.majorcontext.com/ward/internal/check"
 )
 
 const checkSchema = `

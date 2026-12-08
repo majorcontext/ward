@@ -3,7 +3,7 @@ package gitbin
 import (
 	"strings"
 
-	"github.com/majorcontext/ward/internal/gitremote"
+	"go.majorcontext.com/ward/internal/gitremote"
 )
 
 var (

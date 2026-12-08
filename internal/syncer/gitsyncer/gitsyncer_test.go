@@ -3,15 +3,15 @@ package gitsyncer_test
 import (
 	"bytes"
 	"fmt"
-	"github.com/majorcontext/ward/internal/syncer"
+	"go.majorcontext.com/ward/internal/syncer"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
 
-	"github.com/majorcontext/ward/internal/syncer/gitsyncer"
-	"github.com/majorcontext/ward/internal/syncer/syncertest"
+	"go.majorcontext.com/ward/internal/syncer/gitsyncer"
+	"go.majorcontext.com/ward/internal/syncer/syncertest"
 )
 
 type world struct {

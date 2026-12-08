@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/majorcontext/ward/internal/state/sqlite"
+	"go.majorcontext.com/ward/internal/state/sqlite"
 )
 
 func TestCloseDuringTransactionsAndDirectQueriesEnds(t *testing.T) {

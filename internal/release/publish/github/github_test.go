@@ -6,8 +6,8 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/majorcontext/ward/internal/release/publish"
-	"github.com/majorcontext/ward/internal/release/publish/publishtest"
+	"go.majorcontext.com/ward/internal/release/publish"
+	"go.majorcontext.com/ward/internal/release/publish/publishtest"
 )
 
 // fakeGH is a gh that keeps releases and their assets in memory.

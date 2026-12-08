@@ -14,9 +14,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/majorcontext/ward/internal/identity"
-	"github.com/majorcontext/ward/internal/identity/identitytest"
-	"github.com/majorcontext/ward/internal/identity/oidc"
+	"go.majorcontext.com/ward/internal/identity"
+	"go.majorcontext.com/ward/internal/identity/identitytest"
+	"go.majorcontext.com/ward/internal/identity/oidc"
 )
 
 var _ identity.Authenticator = (*oidc.Authenticator)(nil)

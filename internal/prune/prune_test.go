@@ -5,8 +5,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/majorcontext/ward/internal/prune"
-	"github.com/majorcontext/ward/internal/workflow/manual"
+	"go.majorcontext.com/ward/internal/prune"
+	"go.majorcontext.com/ward/internal/workflow/manual"
 )
 
 type recorder struct{ cutoffs []time.Time }

@@ -10,10 +10,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/majorcontext/motte/meta"
+	"go.majorcontext.com/motte/meta"
 
-	"github.com/majorcontext/ward/internal/mirror"
-	"github.com/majorcontext/ward/internal/token"
+	"go.majorcontext.com/ward/internal/mirror"
+	"go.majorcontext.com/ward/internal/token"
 )
 
 func (h *harness) waitTip(ref, want string) {

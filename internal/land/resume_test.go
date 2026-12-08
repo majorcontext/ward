@@ -11,13 +11,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/majorcontext/motte/api"
-	"github.com/majorcontext/motte/signing"
+	"go.majorcontext.com/motte/api"
+	"go.majorcontext.com/motte/signing"
 
-	"github.com/majorcontext/ward/internal/check"
-	"github.com/majorcontext/ward/internal/land"
-	"github.com/majorcontext/ward/internal/state/memory"
-	"github.com/majorcontext/ward/internal/workflow/local"
+	"go.majorcontext.com/ward/internal/check"
+	"go.majorcontext.com/ward/internal/land"
+	"go.majorcontext.com/ward/internal/state/memory"
+	"go.majorcontext.com/ward/internal/workflow/local"
 )
 
 func TestAFailedStoredCallSetsTheCheckingLandsAfterItBackToTheQueue(t *testing.T) {

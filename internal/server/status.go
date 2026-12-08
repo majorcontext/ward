@@ -6,8 +6,8 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/majorcontext/ward/internal/mirror"
-	"github.com/majorcontext/ward/internal/token"
+	"go.majorcontext.com/ward/internal/mirror"
+	"go.majorcontext.com/ward/internal/token"
 )
 
 const maxRefs = 1000

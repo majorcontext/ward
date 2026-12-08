@@ -7,11 +7,11 @@ import (
 	"io"
 	"net/http"
 
-	"github.com/majorcontext/motte/grant"
+	"go.majorcontext.com/motte/grant"
 
-	"github.com/majorcontext/ward/internal/dispatch/pull"
-	"github.com/majorcontext/ward/internal/token"
-	"github.com/majorcontext/ward/runnerproto"
+	"go.majorcontext.com/ward/internal/dispatch/pull"
+	"go.majorcontext.com/ward/internal/token"
+	"go.majorcontext.com/ward/runnerproto"
 )
 
 const maxLeaseBody = 4 << 10

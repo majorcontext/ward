@@ -8,10 +8,10 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/majorcontext/ward/internal/check"
-	"github.com/majorcontext/ward/internal/dispatch/pull"
-	"github.com/majorcontext/ward/internal/state/sqlite"
-	"github.com/majorcontext/ward/runnerproto"
+	"go.majorcontext.com/ward/internal/check"
+	"go.majorcontext.com/ward/internal/dispatch/pull"
+	"go.majorcontext.com/ward/internal/state/sqlite"
+	"go.majorcontext.com/ward/runnerproto"
 )
 
 func newQueue(t *testing.T) (*pull.Queue, check.Store) {

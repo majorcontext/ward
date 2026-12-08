@@ -4,7 +4,7 @@ package identity
 import (
 	"net/http"
 
-	"github.com/majorcontext/ward/internal/token"
+	"go.majorcontext.com/ward/internal/token"
 )
 
 // Authenticator reads the credential of r and returns the claims that it gives. repo is the repository text that

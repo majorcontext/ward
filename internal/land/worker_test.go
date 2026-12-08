@@ -11,9 +11,9 @@ import (
 	"testing"
 	"testing/synctest"
 
-	"github.com/majorcontext/motte/client"
+	"go.majorcontext.com/motte/client"
 
-	"github.com/majorcontext/ward/internal/workflow/local"
+	"go.majorcontext.com/ward/internal/workflow/local"
 )
 
 func TestNoAnswerClass(t *testing.T) {

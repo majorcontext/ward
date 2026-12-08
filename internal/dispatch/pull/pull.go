@@ -10,8 +10,8 @@ import (
 	"slices"
 	"time"
 
-	"github.com/majorcontext/ward/internal/check"
-	"github.com/majorcontext/ward/runnerproto"
+	"go.majorcontext.com/ward/internal/check"
+	"go.majorcontext.com/ward/runnerproto"
 )
 
 const (

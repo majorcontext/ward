@@ -6,7 +6,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/majorcontext/ward/internal/token"
+	"go.majorcontext.com/ward/internal/token"
 )
 
 // Rule gives the scope land on Repos to Principals. A principal is a subject text, or @domain for every email of the domain.

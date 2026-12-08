@@ -11,9 +11,9 @@ import (
 
 	_ "modernc.org/sqlite"
 
-	"github.com/majorcontext/motte/api"
+	"go.majorcontext.com/motte/api"
 
-	"github.com/majorcontext/ward/internal/mirror"
+	"go.majorcontext.com/ward/internal/mirror"
 )
 
 // Store is the state of ward on one SQLite file: the mirror, the check requests and results, the lands and the user tokens.

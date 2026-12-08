@@ -18,8 +18,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/majorcontext/ward/internal/identity"
-	"github.com/majorcontext/ward/internal/token"
+	"go.majorcontext.com/ward/internal/identity"
+	"go.majorcontext.com/ward/internal/token"
 )
 
 const (

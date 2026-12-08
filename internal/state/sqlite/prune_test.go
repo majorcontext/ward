@@ -5,8 +5,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/majorcontext/ward/internal/prune/prunetest"
-	"github.com/majorcontext/ward/internal/state/sqlite"
+	"go.majorcontext.com/ward/internal/prune/prunetest"
+	"go.majorcontext.com/ward/internal/state/sqlite"
 )
 
 func TestPruneStoreConformance(t *testing.T) {

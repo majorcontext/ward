@@ -5,9 +5,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/majorcontext/ward/internal/identity/identitytest"
-	"github.com/majorcontext/ward/internal/identity/usertoken"
-	"github.com/majorcontext/ward/internal/usertokentest"
+	"go.majorcontext.com/ward/internal/identity/identitytest"
+	"go.majorcontext.com/ward/internal/identity/usertoken"
+	"go.majorcontext.com/ward/internal/usertokentest"
 )
 
 func TestConformance(t *testing.T) {

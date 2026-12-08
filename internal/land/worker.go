@@ -12,15 +12,15 @@ import (
 
 	"go.opentelemetry.io/otel/attribute"
 
-	"github.com/majorcontext/motte/api"
-	"github.com/majorcontext/motte/client"
-	"github.com/majorcontext/motte/grant"
+	"go.majorcontext.com/motte/api"
+	"go.majorcontext.com/motte/client"
+	"go.majorcontext.com/motte/grant"
 
-	"github.com/majorcontext/ward/wardapi"
+	"go.majorcontext.com/ward/wardapi"
 
-	"github.com/majorcontext/ward/internal/check"
-	"github.com/majorcontext/ward/internal/mottediff"
-	"github.com/majorcontext/ward/runnerdiff"
+	"go.majorcontext.com/ward/internal/check"
+	"go.majorcontext.com/ward/internal/mottediff"
+	"go.majorcontext.com/ward/runnerdiff"
 )
 
 // errCheckEnd marks the span of a check wait that ended in a failed check or a store error.
