@@ -1,7 +1,6 @@
 package token_test
 
 import (
-	"crypto/ed25519"
 	"encoding/base64"
 	"strings"
 	"testing"
@@ -22,15 +21,12 @@ func generate(t testing.TB) *signing.Private {
 
 func TestVerify(t *testing.T) {
 	t.Parallel()
-	key, otherKey := generate(t), generate(t)
-	_, edKey, _ := ed25519.GenerateKey(nil)
-	edTok := func(c string) string {
-		p := base64.RawURLEncoding.EncodeToString([]byte(c))
-		return "wd1." + p + "." + base64.RawURLEncoding.EncodeToString(ed25519.Sign(edKey, []byte(p)))
-	}
+	key, otherKey, legacyKey := generate(t), generate(t), generate(t)
 	pub := key.Public()
 	now := time.Unix(1000, 0)
-	v := token.NewVerifier(token.Key{Kid: "k", Public: pub, Scopes: []token.Scope{token.ScopeRead}})
+	scopes := []token.Scope{token.ScopeRead}
+	v := token.NewVerifier(token.Key{Kid: "k", Public: pub, Scopes: scopes})
+	withLegacy := v.AcceptWD1(token.Key{Kid: "old", Public: legacyKey.Public(), Scopes: scopes})
 	mint := func(s token.Signer, c token.Claims) string {
 		tok, err := s.Mint(c)
 		if err != nil {
@@ -38,25 +34,45 @@ func TestVerify(t *testing.T) {
 		}
 		return tok
 	}
+	signAs := func(k *signing.Private, prefix, ctx, claims string) string {
+		p := base64.RawURLEncoding.EncodeToString([]byte(claims))
+		sig, err := k.Sign(ctx, []byte(p))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return prefix + p + "." + base64.RawURLEncoding.EncodeToString(sig)
+	}
 	good := token.Signer{Kid: "k", Key: key}
 	valid := mint(good, token.Claims{Scope: token.ScopeRead, Repo: "native:r", Exp: 2000})
+	legacy := signAs(legacyKey, "wd1.", "ward-token-v1", `{"kid":"old","scope":"read","repo":"r","exp":2000}`)
+	parts := strings.SplitN(valid, ".", 3)
 	tests := []struct {
 		name string
+		v    *token.Verifier
 		tok  string
 		ok   bool
 	}{
-		{"valid", valid, true},
-		{"expired at exp", mint(good, token.Claims{Scope: token.ScopeRead, Repo: "r", Exp: 1000}), false},
-		{"scope the key may not sign", mint(good, token.Claims{Scope: token.ScopeOperator, Exp: 2000}), false},
-		{"other key", mint(token.Signer{Kid: "k", Key: otherKey}, token.Claims{Scope: token.ScopeRead, Repo: "r", Exp: 2000}), false},
-		{"Ed25519 signature", edTok(`{"kid":"k","scope":"read","repo":"r","exp":2000}`), false},
-		{"unknown kid", mint(token.Signer{Kid: "x", Key: key}, token.Claims{Scope: token.ScopeRead, Repo: "r", Exp: 2000}), false},
-		{"tampered payload", "wd1.e30." + strings.SplitN(valid, ".", 3)[2], false},
-		{"no prefix", strings.TrimPrefix(valid, "wd1."), false},
+		{"valid", v, valid, true},
+		{"documented prefix and context", v, signAs(key, "wd2.", "ward-token-v2", `{"kid":"k","scope":"read","repo":"r","exp":2000}`), true},
+		{"expired at exp", v, mint(good, token.Claims{Scope: token.ScopeRead, Repo: "r", Exp: 1000}), false},
+		{"scope the key may not sign", v, mint(good, token.Claims{Scope: token.ScopeOperator, Exp: 2000}), false},
+		{"other key", v, mint(token.Signer{Kid: "k", Key: otherKey}, token.Claims{Scope: token.ScopeRead, Repo: "r", Exp: 2000}), false},
+		{"unknown kid", v, mint(token.Signer{Kid: "x", Key: key}, token.Claims{Scope: token.ScopeRead, Repo: "r", Exp: 2000}), false},
+		{"wrong context", v, signAs(key, "wd2.", "ward-token-v1", `{"kid":"k","scope":"read","repo":"r","exp":2000}`), false},
+		{"tampered payload", v, "wd2." + base64.RawURLEncoding.EncodeToString([]byte(`{"kid":"k","scope":"read","repo":"other","exp":2000}`)) + "." + parts[2], false},
+		{"tampered signature", v, parts[0] + "." + parts[1] + "." + parts[2][:len(parts[2])-4] + "AAAA", false},
+		{"no prefix", v, strings.TrimPrefix(valid, "wd2."), false},
+		{"wrong prefix", v, "wd3." + parts[1] + "." + parts[2], false},
+		{"wd1 refused when not accepted", v, legacy, false},
+		{"wd1 accepted from a wd1 key", withLegacy, legacy, true},
+		{"expired wd1", withLegacy, signAs(legacyKey, "wd1.", "ward-token-v1", `{"kid":"old","scope":"read","repo":"r","exp":1000}`), false},
+		{"wd1 scope the key may not sign", withLegacy, signAs(legacyKey, "wd1.", "ward-token-v1", `{"kid":"old","scope":"operator","exp":2000}`), false},
+		{"wd1 key does not sign wd2", withLegacy, mint(token.Signer{Kid: "old", Key: legacyKey}, token.Claims{Scope: token.ScopeRead, Repo: "r", Exp: 2000}), false},
+		{"wd2 key does not sign wd1", withLegacy, signAs(key, "wd1.", "ward-token-v1", `{"kid":"k","scope":"read","repo":"r","exp":2000}`), false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			_, err := v.Verify(tt.tok, now)
+			_, err := tt.v.Verify(tt.tok, now)
 			if (err == nil) != tt.ok {
 				t.Fatalf("Verify err = %v, want ok = %v", err, tt.ok)
 			}
@@ -78,7 +94,7 @@ func TestAnMLDSATokenBindsItsContextAndSize(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		return "wd1." + payload + "." + base64.RawURLEncoding.EncodeToString(sig)
+		return "wd2." + payload + "." + base64.RawURLEncoding.EncodeToString(sig)
 	}
 	payload := base64.RawURLEncoding.EncodeToString([]byte(`{"kid":"k","scope":"operator","exp":2000}`))
 	if _, err := v.Verify(sign(token.Context, payload), time.Unix(1000, 0)); err != nil {

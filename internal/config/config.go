@@ -35,10 +35,12 @@ type Config struct {
 	Land        land.Config
 	Runners     []check.Runner
 	TrustedKeys []token.Key
-	OIDC        *oidc.Config
-	TLSCert     string
-	TLSKey      string
-	OTLP        bool
+	// TrustedKeysWD1 holds the keys of wd1 tokens; it is empty when WARD_ACCEPT_WD1 is 0.
+	TrustedKeysWD1 []token.Key
+	OIDC           *oidc.Config
+	TLSCert        string
+	TLSKey         string
+	OTLP           bool
 }
 
 // Load reads the configuration from getenv. It refuses a value that the specification calls an error.
@@ -96,6 +98,9 @@ func Load(getenv func(string) string) (Config, error) {
 	}
 	if c.TrustedKeys, err = parseTrustedKeys(getenv("WARD_TRUSTED_KEYS")); err != nil {
 		return c, fmt.Errorf("WARD_TRUSTED_KEYS: %w", err)
+	}
+	if err := c.loadWD1(getenv); err != nil {
+		return c, err
 	}
 	if c.OIDC, err = loadOIDC(getenv); err != nil {
 		return c, err
@@ -269,6 +274,21 @@ func parseWaivers(raw []byte, now time.Time) (active, ended []land.Waiver, err e
 		}
 	}
 	return active, ended, nil
+}
+
+func (c *Config) loadWD1(getenv func(string) string) error {
+	switch getenv("WARD_ACCEPT_WD1") {
+	case "", "1":
+		keys, err := parseTrustedKeys(getenv("WARD_TRUSTED_KEYS_WD1"))
+		if err != nil {
+			return fmt.Errorf("WARD_TRUSTED_KEYS_WD1: %w", err)
+		}
+		c.TrustedKeysWD1 = keys
+	case "0":
+	default:
+		return errors.New("WARD_ACCEPT_WD1 must be 0 or 1")
+	}
+	return nil
 }
 
 func parseTrustedKeys(raw string) ([]token.Key, error) {

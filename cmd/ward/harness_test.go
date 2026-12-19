@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -416,6 +417,7 @@ func (pollClock) After(d time.Duration) <-chan time.Time {
 }
 
 type wardOpts struct {
+	env map[string]string
 	// required is the WARD_REQUIRED_CHECKS text with %s for the repository, or empty.
 	required string
 	waived   string
@@ -480,7 +482,7 @@ func (h *harness) startWard(o wardOpts) *wardProc {
 	if o.refs == nil {
 		o.refs = []string{"feature/*"}
 	}
-	seed := pemOf(h.t, h.motte.Operator.Key)
+	seed := pemOf(h.t, h.motte.Operator.Key.(*signing.Private))
 	var keys []map[string]any
 	for _, kid := range []string{"c", "c2", "c3"} {
 		keys = append(keys, map[string]any{"kid": kid, "key": h.callerPK.String(), "scopes": []string{"read", "operator", "land", "check", "runner"}})
@@ -537,6 +539,7 @@ func (h *harness) startWard(o wardOpts) *wardProc {
 	if o.waived != "" {
 		env["WARD_WAIVED_CHECKS"] = strings.ReplaceAll(o.waived, "%s", h.repo)
 	}
+	maps.Copy(env, o.env)
 	if o.required != "" {
 		env["WARD_REQUIRED_CHECKS"] = strings.ReplaceAll(o.required, "%s", h.repo)
 	}

@@ -1,11 +1,13 @@
 package main
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -487,6 +489,25 @@ func TestServiceAnswersWithTheErrorEnvelopeAndChecksTokens(t *testing.T) {
 		t.Errorf("rejections differ: %s vs %s", a, b)
 	}
 	h.waitFor("the reset", func() bool { return h.count("reset") > 0 })
+}
+
+func TestServiceAcceptsWD1TokensOnlyWhileTheCutoverIsOpen(t *testing.T) {
+	h := newHarness(t)
+	old := mustGenerate(t)
+	payload := base64.RawURLEncoding.EncodeToString([]byte(`{"kid":"old","scope":"operator","exp":` + strconv.FormatInt(time.Now().Add(time.Hour).Unix(), 10) + `}`))
+	sig, err := old.Sign("ward-token-v1", []byte(payload))
+	if err != nil {
+		t.Fatal(err)
+	}
+	wd1 := "wd1." + payload + "." + base64.RawURLEncoding.EncodeToString(sig)
+	legacy := `[{"kid":"old","key":"` + old.Public().String() + `","scopes":["operator"]}]`
+	for accept, want := range map[string]int{"1": 200, "0": 401} {
+		p := h.startWard(wardOpts{env: map[string]string{"WARD_TRUSTED_KEYS_WD1": legacy, "WARD_ACCEPT_WD1": accept}})
+		if code, body := p.do("GET", "/v1/mirrors", wd1, nil, nil); code != want {
+			t.Errorf("WARD_ACCEPT_WD1=%s: %d %s, want %d", accept, code, body, want)
+		}
+		p.stop()
+	}
 }
 
 func TestConfigRefusesWhatTheSpecificationRefuses(t *testing.T) {

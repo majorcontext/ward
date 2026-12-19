@@ -34,7 +34,7 @@ func TestParseRequired(t *testing.T) {
 	}
 }
 
-func TestLoadRefusesAKeyThatIsNotMLDSA65(t *testing.T) {
+func TestLoadReadsOnlyMLDSA65KeysOfAnAcceptedGeneration(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
 	good, _ := signing.Generate()
@@ -43,14 +43,25 @@ func TestLoadRefusesAKeyThatIsNotMLDSA65(t *testing.T) {
 	if err := os.WriteFile(goodFile, pemText, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	raw := base64.StdEncoding.EncodeToString(make([]byte, 32))
-	for _, c := range []struct{ key, trusted, err string }{
-		{keytest.WriteEd25519PEM(t, filepath.Join(dir, "ed.key")), "", "WARD_MOTTE_KEY_FILE: not an ML-DSA-65 private key in PKCS#8 PEM; make one with `ward keygen`"},
-		{goodFile, `[{"kid":"old","key":"` + raw + `"}]`, "WARD_TRUSTED_KEYS: key \"old\" is not the standard base64 of a 1952-byte ML-DSA-65 public key; make one with `motte keygen`"},
+	short := `[{"kid":"old","key":"` + base64.StdEncoding.EncodeToString(make([]byte, 32)) + `"}]`
+	entry := `[{"kid":"old","key":"` + good.Public().String() + `","scopes":["read"]}]`
+	const notKey = "key \"old\" is not the standard base64 of a 1952-byte ML-DSA-65 public key; make one with `motte keygen`"
+	for _, c := range []struct {
+		key, trusted, accept, wd1, err string
+		n                              int
+	}{
+		{keytest.WriteEd25519PEM(t, filepath.Join(dir, "ed.key")), "", "", "", "WARD_MOTTE_KEY_FILE: not an ML-DSA-65 private key in PKCS#8 PEM; make one with `ward keygen`", 0},
+		{goodFile, short, "", "", "WARD_TRUSTED_KEYS: " + notKey, 0},
+		{goodFile, "", "", entry, "", 1},
+		{goodFile, "", "1", short, "WARD_TRUSTED_KEYS_WD1: " + notKey, 0},
+		{goodFile, "", "0", entry, "", 0},
+		{goodFile, "", "0", short, "", 0},
+		{goodFile, "", "2", entry, "WARD_ACCEPT_WD1 must be 0 or 1", 0},
 	} {
-		env := map[string]string{"WARD_DATA_DIR": dir, "WARD_MOTTE_URL": "http://m", "WARD_MOTTE_KID": "k", "WARD_MOTTE_KEY_FILE": c.key, "WARD_TRUSTED_KEYS": c.trusted}
-		if _, err := Load(func(k string) string { return env[k] }); err == nil || err.Error() != c.err {
-			t.Errorf("err = %v, want %q", err, c.err)
+		env := map[string]string{"WARD_DATA_DIR": dir, "WARD_MOTTE_URL": "http://m", "WARD_MOTTE_KID": "k", "WARD_MOTTE_KEY_FILE": c.key, "WARD_TRUSTED_KEYS": c.trusted, "WARD_ACCEPT_WD1": c.accept, "WARD_TRUSTED_KEYS_WD1": c.wd1}
+		cfg, err := Load(func(k string) string { return env[k] })
+		if c.err == "" && err != nil || c.err != "" && (err == nil || err.Error() != c.err) || len(cfg.TrustedKeysWD1) != c.n {
+			t.Errorf("err = %v and %d wd1 keys, want %q and %d", err, len(cfg.TrustedKeysWD1), c.err, c.n)
 		}
 	}
 }

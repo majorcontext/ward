@@ -113,10 +113,10 @@ github.com/tailscale/hujson v0.0.0-20260727124030-b80ff77dac4f h1:9hiVElpCmKzsBK
 github.com/tailscale/hujson v0.0.0-20260727124030-b80ff77dac4f/go.mod h1:8/zr1Tv0+cKpVtGCEB/7YfRXr2TszsMxMXLaT8YuBgU=
 github.com/xanzy/ssh-agent v0.3.3 h1:+/15pJfg/RsTxqYcX6fHqOXZwwMP+2VyYWJeWM2qQFM=
 github.com/xanzy/ssh-agent v0.3.3/go.mod h1:6dzNDKs0J9rVPHPhaGCukekBHKqfl+L3KghI1Bc68Uw=
-go.majorcontext.com/motte v0.55.0 h1:+r4JuDIzW4plab/KDFeVFOqI5VxZfSrGGaHPLD+vgZk=
-go.majorcontext.com/motte v0.55.0/go.mod h1:Rc9GiDenW6z+Czcyrb5Axw3qdZn47cuVInNXbt984xU=
-go.majorcontext.com/tools v0.3.1-0.20261208181447-768c4f722092 h1:Yf5qnOhQnyM1wX4Ktkv+pRanaCZQoHTJgByTmqcc7kQ=
-go.majorcontext.com/tools v0.3.1-0.20261208181447-768c4f722092/go.mod h1:Mbz8simenGXoUrNDWw6E+B+FkCmRzs5ENj5APgvzH2A=
+go.majorcontext.com/motte v0.74.1-0.20261222185421-e3c15145a352 h1:gAtOqPrXoJ0pFejk5qNC+iXccYt3eTnQDqz7ErJTu20=
+go.majorcontext.com/motte v0.74.1-0.20261222185421-e3c15145a352/go.mod h1:ZoSWY2vMkfIQZhod8rjHVR+1awb3tnhbI5lY+ficdtE=
+go.majorcontext.com/tools v0.3.1-0.20261210140724-33cf21cc6f7b h1:9UF8dUedTtx5JriC/GRSiB+x2ENP+qolPQvF3M5IrPo=
+go.majorcontext.com/tools v0.3.1-0.20261210140724-33cf21cc6f7b/go.mod h1:Mbz8simenGXoUrNDWw6E+B+FkCmRzs5ENj5APgvzH2A=
 go.opentelemetry.io/auto/sdk v1.2.1 h1:jXsnJ4Lmnqd11kwkBV2LgLoFMZKizbCi5fNZ/ipaZ64=
 go.opentelemetry.io/auto/sdk v1.2.1/go.mod h1:KRTj+aOaElaLi+wW1kO/DZRXwkF4C5xPbEe3ZiIhN7Y=
 go.opentelemetry.io/contrib/bridges/prometheus v0.72.0 h1:OUIUu7ovHCEvG4IE5LQd2PNBH2eVYh50w/1ROwHEM7M=

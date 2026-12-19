@@ -43,6 +43,9 @@ trustedKeys: []
 trustedKeysSecret:
   name: ""
   key: trusted-keys.json
+# acceptWD1 keeps the verification of wd1 tokens for the keys of trustedKeysWD1 (same entry format as trustedKeys). New tokens are wd2. Before an upgrade, copy the entries of trustedKeys that still sign wd1 tokens here, because an empty list refuses them.
+acceptWD1: true
+trustedKeysWD1: []
 
 # mirrors lists the mirrors. Each has name, repo, remote, refs, pruneUnknown, seed, username, and exactly one credential:
 #   credential: {secret: NAME, key: KEY}                       a file with the password or token of the remote

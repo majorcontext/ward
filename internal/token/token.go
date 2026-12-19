@@ -26,9 +26,11 @@ const (
 )
 
 const (
-	prefix = "wd1."
+	prefix       = "wd2."
+	legacyPrefix = "wd1."
 	// Context separates a token signature from every other signature of the same key.
-	Context = "ward-token-v1"
+	Context       = "ward-token-v2"
+	legacyContext = "ward-token-v1"
 	// MaxTokenBytes is the longest token that Mint makes and Verify reads.
 	MaxTokenBytes = 32 << 10
 )
@@ -55,7 +57,7 @@ func (c Claims) valid() bool {
 // Signer mints tokens with a private key.
 type Signer struct {
 	Kid string
-	Key *signing.Private
+	Key signing.Signer
 }
 
 // Mint signs c under the kid of the signer.
@@ -89,7 +91,8 @@ type Key struct {
 
 // Verifier accepts tokens that one of its keys signed.
 type Verifier struct {
-	keys map[string]Key
+	keys   map[string]Key
+	legacy map[string]Key
 }
 
 func NewVerifier(keys ...Key) *Verifier {
@@ -100,13 +103,28 @@ func NewVerifier(keys ...Key) *Verifier {
 	return v
 }
 
+// AcceptWD1 returns a verifier that looks up the kid of a wd1 token in keys alone, and of a wd2 token in the keys of v
+// alone. A second call replaces keys.
+func (v *Verifier) AcceptWD1(keys ...Key) *Verifier {
+	n := &Verifier{keys: v.keys, legacy: make(map[string]Key, len(keys))}
+	for _, k := range keys {
+		n.legacy[k.Kid] = k
+	}
+	return n
+}
+
 // Verify returns the claims of tok when a known key signed it, the key may sign the scope,
 // the claims are complete and now is before Exp.
 func (v *Verifier) Verify(tok string, now time.Time) (Claims, error) {
 	if len(tok) > MaxTokenBytes {
 		return Claims{}, ErrToken
 	}
+	keys, ctx := v.keys, Context
 	rest, ok := strings.CutPrefix(tok, prefix)
+	if !ok {
+		keys, ctx = v.legacy, legacyContext
+		rest, ok = strings.CutPrefix(tok, legacyPrefix)
+	}
 	payload, sigText, found := strings.Cut(rest, ".")
 	if !ok || !found {
 		return Claims{}, ErrToken
@@ -119,9 +137,9 @@ func (v *Verifier) Verify(tok string, now time.Time) (Claims, error) {
 	if json.Unmarshal(body, &c) != nil {
 		return Claims{}, ErrToken
 	}
-	key, ok := v.keys[c.Kid]
+	key, ok := keys[c.Kid]
 	sig, err := base64.RawURLEncoding.DecodeString(sigText)
-	if !ok || err != nil || !key.Public.Verify(Context, []byte(payload), sig) {
+	if !ok || err != nil || !key.Public.Verify(ctx, []byte(payload), sig) {
 		return Claims{}, ErrToken
 	}
 	if !slices.Contains(key.Scopes, c.Scope) || now.Unix() >= c.Exp || !c.valid() {

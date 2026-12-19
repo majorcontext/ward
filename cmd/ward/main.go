@@ -177,7 +177,7 @@ func run(ctx context.Context, getenv func(string) string, ln net.Listener, opts 
 			return lands.Start(ctx)
 		}, stop: func() { lands.Wait() }},
 		component{name: "http", start: func(ctx context.Context) error {
-			deps := server.Deps{Store: store, Verifier: token.NewVerifier(cfg.TrustedKeys...), Logger: opts.Logger, Land: lands, Checks: checks, UserTokens: store, Now: time.Now}
+			deps := server.Deps{Store: store, Verifier: token.NewVerifier(cfg.TrustedKeys...).AcceptWD1(cfg.TrustedKeysWD1...), Logger: opts.Logger, Land: lands, Checks: checks, UserTokens: store, Now: time.Now}
 			var viaOIDC identity.Authenticator
 			if cfg.OIDC != nil {
 				var err error

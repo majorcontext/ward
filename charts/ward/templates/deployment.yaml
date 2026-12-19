@@ -82,6 +82,12 @@ spec:
             - name: WARD_TRUSTED_KEYS
               value: {{ toJson .Values.trustedKeys | quote }}
             {{- end }}
+            {{- if .Values.trustedKeysWD1 }}
+            - name: WARD_TRUSTED_KEYS_WD1
+              value: {{ toJson .Values.trustedKeysWD1 | quote }}
+            {{- end }}
+            - name: WARD_ACCEPT_WD1
+              value: {{ ternary "1" "0" .Values.acceptWD1 | quote }}
             {{- if .Values.runners }}
             - name: WARD_RUNNERS
               value: {{ include "ward.runners" . | quote }}

@@ -8,8 +8,8 @@ require (
 	github.com/prometheus/client_golang v1.25.0
 	github.com/sergi/go-diff v1.3.2-0.20230802210424-5b0b94c5c0d3
 	github.com/tailscale/hujson v0.0.0-20260727124030-b80ff77dac4f
-	go.majorcontext.com/motte v0.55.0
-	go.majorcontext.com/tools v0.3.1-0.20261208181447-768c4f722092
+	go.majorcontext.com/motte v0.74.1-0.20261222185421-e3c15145a352
+	go.majorcontext.com/tools v0.3.1-0.20261210140724-33cf21cc6f7b
 	go.opentelemetry.io/contrib/bridges/prometheus v0.72.0
 	go.opentelemetry.io/otel v1.47.0
 	go.opentelemetry.io/otel/exporters/otlp/otlpmetric/otlpmetrichttp v1.47.0
