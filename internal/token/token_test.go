@@ -19,6 +19,22 @@ func generate(t testing.TB) *signing.Private {
 	return k
 }
 
+// A lookup can wait for a registry read, and a token must not outlive its expiry by that wait.
+func TestVerifyWithReadsTheClockAfterTheLookup(t *testing.T) {
+	t.Parallel()
+	key, now := generate(t), int64(1999)
+	tok, err := token.Signer{Kid: "k", Key: key}.Mint(token.Claims{Scope: token.ScopeRead, Repo: "r", Exp: 2000})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := token.VerifyWith(tok, func() time.Time { return time.Unix(now, 0) }, func(string) (token.Key, bool) {
+		now = 2000
+		return token.Key{Public: key.Public(), Scopes: []token.Scope{token.ScopeRead}}, true
+	}); err == nil {
+		t.Error("accepted a token that expired during the lookup")
+	}
+}
+
 func TestVerify(t *testing.T) {
 	t.Parallel()
 	key, otherKey, legacyKey := generate(t), generate(t), generate(t)

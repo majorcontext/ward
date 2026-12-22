@@ -73,7 +73,7 @@ func (s scope) page(w http.ResponseWriter, r *http.Request) (before int64, n int
 func (s *Server) listLands(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	repo := q.Get("repo")
-	c, ok := s.landClaims(w, r, func() string { return repo })
+	c, ok := s.landClaims(w, r, s.d.Human, func() string { return repo })
 	if !ok {
 		return
 	}
@@ -126,7 +126,7 @@ func (s *Server) listLandChecks(w http.ResponseWriter, r *http.Request) {
 			l, found, err = s.d.Land.Get(r.Context(), r.PathValue("id"), 0, "")
 		}
 	}
-	c, ok := s.landClaims(w, r, func() string {
+	c, ok := s.landClaims(w, r, s.d.Human, func() string {
 		if load(); err != nil || !found {
 			return ""
 		}
@@ -159,7 +159,7 @@ func (s *Server) listLandChecks(w http.ResponseWriter, r *http.Request) {
 func (s *Server) listChecks(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	repo := q.Get("repo")
-	c, ok := s.landClaims(w, r, func() string { return repo })
+	c, ok := s.landClaims(w, r, s.d.Human, func() string { return repo })
 	if !ok {
 		return
 	}

@@ -21,6 +21,7 @@ const (
 	CodeLandIDInUse      Code = "land_id_in_use"
 	CodeLandTimeout      Code = "land_timeout"
 	CodeLeaseLost        Code = "lease_lost"
+	CodeKeyExists        Code = "key_exists"
 	CodeCheckFailed      Code = "check_failed"
 	CodeLandStale        Code = "land_stale"
 )

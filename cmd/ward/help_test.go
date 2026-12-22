@@ -18,6 +18,9 @@ func TestHelpExitsZeroAndBadFlagExitsTwo(t *testing.T) {
 		"token": func(a []string, o, e io.Writer) int {
 			return runToken(context.Background(), append([]string{"create"}, a...), env, time.Now, o, e)
 		},
+		"key": func(a []string, o, e io.Writer) int {
+			return runKey(context.Background(), append([]string{"add"}, a...), env, time.Now, strings.NewReader(""), o, e)
+		},
 		"login":  func(a []string, o, e io.Writer) int { return runLogin(context.Background(), a, env, time.Now, o, e) },
 		"check":  func(a []string, o, e io.Writer) int { return runLocalCheck(context.Background(), a, time.Now, o, e) },
 		"runner": func(a []string, o, e io.Writer) int { return runRunnerInstall(a, o, e) },

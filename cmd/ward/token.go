@@ -19,7 +19,10 @@ import (
 	"go.majorcontext.com/ward/wardapi"
 )
 
-const maxTokenAnswer = 16 << 20
+const (
+	maxTokenAnswer = 16 << 20
+	maxTokenTTL    = 24 * time.Hour
+)
 
 const tokenUsage = "WARD_URL=... ward token create --principal P [--scope land] --repo R [--repo R]... [--ttl D] | list | revoke ID"
 
@@ -42,14 +45,14 @@ func runToken(ctx context.Context, args []string, getenv func(string) string, no
 	fs := flag.NewFlagSet("token "+args[0], flag.ContinueOnError)
 	principal := fs.String("principal", "", "who the token is for, such as an email")
 	scope := fs.String("scope", "land", "land")
-	ttl := fs.Duration("ttl", 0, "lifetime, 0 for none")
+	ttl := fs.Duration("ttl", 0, "lifetime, 1s to 24h; 0 means 24h")
 	var repos repoList
 	fs.Var(&repos, "repo", "repository text such as native:repo_X (repeatable)")
 	want, known := map[string]int{"create": 0, "list": 0, "revoke": 1}[args[0]]
 	if code, done := parseFlags(fs, args[1:], tokenUsage, stdout, stderr); done {
 		return code
 	}
-	if !known || fs.NArg() != want || getenv("WARD_URL") == "" {
+	if !known || fs.NArg() != want || getenv("WARD_URL") == "" || *ttl != 0 && (*ttl < time.Second || *ttl > maxTokenTTL) {
 		fmt.Fprintln(stderr, "usage: "+tokenUsage)
 		return 2
 	}

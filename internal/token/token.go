@@ -35,13 +35,21 @@ const (
 	MaxTokenBytes = 32 << 10
 )
 
-// Claims name what a bearer may do. Subject is for logs and traces and grants nothing.
+// Claims name what a bearer may do. Subject is for logs and traces and grants nothing. Actor is never part of a token:
+// the service sets it when a registered key signed the request, and it is zero for every other credential.
 type Claims struct {
 	Kid     string `json:"kid"`
 	Scope   Scope  `json:"scope"`
 	Repo    string `json:"repo,omitempty"`
 	Subject string `json:"subject,omitempty"`
 	Exp     int64  `json:"exp"`
+	Actor   Actor  `json:"-"`
+}
+
+// Actor names the registered key that signed a request for the principal in Subject: the kid of the device key, its
+// class, and the kid of the agent key and the label that the device gave the agent, empty when the device itself signed.
+type Actor struct {
+	Device, Class, Agent, Label string
 }
 
 func (c Claims) valid() bool {
@@ -116,15 +124,24 @@ func (v *Verifier) AcceptWD1(keys ...Key) *Verifier {
 // Verify returns the claims of tok when a known key signed it, the key may sign the scope,
 // the claims are complete and now is before Exp.
 func (v *Verifier) Verify(tok string, now time.Time) (Claims, error) {
+	at := func() time.Time { return now }
+	if strings.HasPrefix(tok, legacyPrefix) {
+		return verify(tok, legacyPrefix, legacyContext, at, func(kid string) (Key, bool) { k, ok := v.legacy[kid]; return k, ok })
+	}
+	return VerifyWith(tok, at, func(kid string) (Key, bool) { k, ok := v.keys[kid]; return k, ok })
+}
+
+// VerifyWith is Verify of a wd2 token for a key that the caller finds by the kid of the token. lookup may block, so the
+// expiry is checked against the clock after it returns.
+func VerifyWith(tok string, now func() time.Time, lookup func(kid string) (Key, bool)) (Claims, error) {
+	return verify(tok, prefix, Context, now, lookup)
+}
+
+func verify(tok, prefix, ctx string, now func() time.Time, lookup func(kid string) (Key, bool)) (Claims, error) {
 	if len(tok) > MaxTokenBytes {
 		return Claims{}, ErrToken
 	}
-	keys, ctx := v.keys, Context
 	rest, ok := strings.CutPrefix(tok, prefix)
-	if !ok {
-		keys, ctx = v.legacy, legacyContext
-		rest, ok = strings.CutPrefix(tok, legacyPrefix)
-	}
 	payload, sigText, found := strings.Cut(rest, ".")
 	if !ok || !found {
 		return Claims{}, ErrToken
@@ -137,12 +154,12 @@ func (v *Verifier) Verify(tok string, now time.Time) (Claims, error) {
 	if json.Unmarshal(body, &c) != nil {
 		return Claims{}, ErrToken
 	}
-	key, ok := keys[c.Kid]
+	key, ok := lookup(c.Kid)
 	sig, err := base64.RawURLEncoding.DecodeString(sigText)
 	if !ok || err != nil || !key.Public.Verify(ctx, []byte(payload), sig) {
 		return Claims{}, ErrToken
 	}
-	if !slices.Contains(key.Scopes, c.Scope) || now.Unix() >= c.Exp || !c.valid() {
+	if !slices.Contains(key.Scopes, c.Scope) || now().Unix() >= c.Exp || !c.valid() {
 		return Claims{}, ErrToken
 	}
 	return c, nil

@@ -16,7 +16,7 @@ import (
 	"go.majorcontext.com/ward/internal/mirror"
 )
 
-// Store is the state of ward on one SQLite file: the mirror, the check requests and results, the lands and the user tokens.
+// Store is the state of ward on one SQLite file: the mirror, the check requests and results, the lands, the user tokens and the device keys.
 type Store struct {
 	db  *sql.DB
 	q   *stmts

@@ -22,6 +22,7 @@ const (
 	codeLandIDInUse      = wardapi.CodeLandIDInUse
 	codeLandTimeout      = wardapi.CodeLandTimeout
 	codeLeaseLost        = wardapi.CodeLeaseLost
+	codeKeyExists        = wardapi.CodeKeyExists
 )
 
 var statuses = map[code]int{
@@ -37,6 +38,7 @@ var statuses = map[code]int{
 	codeLandIDInUse:      http.StatusConflict,
 	codeLandTimeout:      http.StatusGatewayTimeout,
 	codeLeaseLost:        http.StatusGone,
+	codeKeyExists:        http.StatusConflict,
 }
 
 // writeError is the only writer of an error body.

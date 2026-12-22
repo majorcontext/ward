@@ -11,6 +11,7 @@ import (
 
 	"go.majorcontext.com/motte/api"
 
+	"go.majorcontext.com/ward/internal/identity"
 	"go.majorcontext.com/ward/internal/land"
 	"go.majorcontext.com/ward/internal/token"
 	"go.majorcontext.com/ward/wardapi"
@@ -36,12 +37,12 @@ func viewOf(l land.Land) wardapi.Land {
 	return v
 }
 
-// landClaims returns the claims of a land token, or of a human identity for the repository that repo names, or
-// writes the refusal and returns false. repo runs only when the human identity is tried.
-func (s *Server) landClaims(w http.ResponseWriter, r *http.Request, repo func() string) (token.Claims, bool) {
+// landClaims returns the claims of a land token, or those that person gives for the repository that repo names, or
+// writes the refusal and returns false. repo runs only when person is tried.
+func (s *Server) landClaims(w http.ResponseWriter, r *http.Request, person identity.Authenticator, repo func() string) (token.Claims, bool) {
 	c, err := s.bearer.Authenticate(r, "")
-	if err != nil && s.d.Human != nil {
-		c, err = s.d.Human.Authenticate(r, repo())
+	if err != nil && person != nil {
+		c, err = person.Authenticate(r, repo())
 	}
 	switch {
 	case err != nil:
@@ -71,7 +72,7 @@ func (s *Server) land(w http.ResponseWriter, r *http.Request) {
 			bodyErr = err
 		}
 	}
-	c, ok := s.landClaims(w, r, func() string { load(); return req.Repo })
+	c, ok := s.landClaims(w, r, s.lander, func() string { load(); return req.Repo })
 	if !ok {
 		return
 	}
@@ -126,7 +127,11 @@ func (s *Server) getLand(w http.ResponseWriter, r *http.Request) {
 		}
 		return l.Repo
 	}
-	c, ok := s.landClaims(w, r, repo)
+	person := s.lander
+	if r.Method != http.MethodGet {
+		person = s.d.Human
+	}
+	c, ok := s.landClaims(w, r, person, repo)
 	if !ok {
 		return
 	}

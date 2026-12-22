@@ -6,6 +6,8 @@ import (
 
 	"go.majorcontext.com/ward/internal/check"
 	"go.majorcontext.com/ward/internal/check/checktest"
+	"go.majorcontext.com/ward/internal/devicekeytest"
+	"go.majorcontext.com/ward/internal/identity/devicekey"
 	"go.majorcontext.com/ward/internal/identity/usertoken"
 	"go.majorcontext.com/ward/internal/land"
 	"go.majorcontext.com/ward/internal/land/landtest"
@@ -42,4 +44,9 @@ func TestMirrorStoreConformance(t *testing.T) {
 func TestUserTokenStoreConformance(t *testing.T) {
 	t.Parallel()
 	usertokentest.Run(t, func(t *testing.T) usertoken.Store { return open(t) })
+}
+
+func TestKeyStoreConformance(t *testing.T) {
+	t.Parallel()
+	devicekeytest.Run(t, func(t *testing.T) devicekey.Store { return open(t) })
 }

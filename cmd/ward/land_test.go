@@ -555,13 +555,25 @@ func TestOperatorIssuesAUserTokenThatLandsUntilRevoked(t *testing.T) {
 	if code, _ := create(op, map[string]any{"principal": "dev@example.test", "scope": "operator", "repos": []string{h.repo}}); code != http.StatusBadRequest {
 		t.Errorf("a token with the scope operator: status = %d, want 400", code)
 	}
+	for _, ttl := range []int{-1, 86401} {
+		if code, _ := create(op, map[string]any{"principal": "dev@example.test", "scope": "land", "repos": []string{h.repo}, "ttl_seconds": ttl}); code != http.StatusBadRequest {
+			t.Errorf("a token with ttl_seconds %d: status = %d, want 400", ttl, code)
+		}
+	}
 	code, body := create(op, grant)
 	var made struct {
-		Token     string              `json:"token"`
-		UserToken struct{ ID string } `json:"user_token"`
+		Token     string `json:"token"`
+		UserToken struct {
+			ID      string
+			Created time.Time `json:"created_at"`
+			Expires time.Time `json:"expires_at"`
+		} `json:"user_token"`
 	}
 	if code != http.StatusCreated || json.Unmarshal(body, &made) != nil || made.Token == "" {
 		t.Fatalf("issue = %d %s", code, body)
+	}
+	if life := made.UserToken.Expires.Sub(made.UserToken.Created); life != 24*time.Hour {
+		t.Errorf("a token with no ttl_seconds lives %v, want 24h", life)
 	}
 	if code, _ := create(made.Token, grant); code != http.StatusUnauthorized {
 		t.Errorf("issue with a user token: status = %d, want 401", code)
@@ -585,6 +597,9 @@ func TestOperatorIssuesAUserTokenThatLandsUntilRevoked(t *testing.T) {
 	var out, errOut bytes.Buffer
 	if code := runToken(t.Context(), []string{"create", "--principal", "dev@example.test", "--repo", h.repo}, func(k string) string { return env[k] }, time.Now, &out, &errOut); code != 0 || !strings.HasPrefix(out.String(), "wdu_") {
 		t.Errorf("ward token create: exit %d, stdout %q, stderr %q", code, out.String(), errOut.String())
+	}
+	if code := runToken(t.Context(), []string{"create", "--principal", "dev@example.test", "--repo", h.repo, "--ttl", "25h"}, func(k string) string { return env[k] }, time.Now, &out, &errOut); code != 2 {
+		t.Errorf("ward token create --ttl 25h: exit %d, want 2", code)
 	}
 }
 

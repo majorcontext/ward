@@ -1,0 +1,152 @@
+package main
+
+import (
+	"bytes"
+	"encoding/base64"
+	"encoding/json"
+	"net/http"
+	"strings"
+	"testing"
+	"time"
+
+	"go.majorcontext.com/motte/grant"
+	"go.majorcontext.com/motte/signing"
+
+	"go.majorcontext.com/ward/internal/token"
+)
+
+func TestDeviceAndAgentKeysLandOnTheirRepositoryUntilRevoked(t *testing.T) {
+	h := newLandHarness(t)
+	p := h.startWard(wardOpts{noMirror: true})
+	h.branchFrom(h.seedMain(), "feature/x", "c.txt", "c\n")
+	op, device, agent := h.token(token.ScopeOperator, ""), mustGenerate(t), mustGenerate(t)
+	dk, ak := signing.KeyID("dk_", device.Public()), signing.KeyID("ak_", agent.Public())
+	const other, second, id = "native:other", "native:second", "device-0001"
+	own, land := []string{h.repo, second}, []string{"land"}
+	for _, c := range []struct {
+		name, tok     string
+		scopes, repos []string
+		want          int
+	}{
+		{"with a land token", h.landToken(h.repo), land, own, http.StatusForbidden},
+		{"with no token", "", land, own, http.StatusUnauthorized},
+		{"scope read", op, []string{"land", "read"}, own, http.StatusBadRequest},
+		{"scope operator", op, []string{"operator"}, own, http.StatusBadRequest},
+		{"no scope", op, nil, own, http.StatusBadRequest},
+		{"no repository", op, land, nil, http.StatusBadRequest},
+		{"a valid key", op, land, own, http.StatusCreated},
+		{"a repeat", op, land, own, http.StatusConflict},
+	} {
+		body, _ := json.Marshal(map[string]any{"principal": "dev@example.test", "public_key": base64.StdEncoding.EncodeToString(device.Public().Raw()), "class": "file", "scopes": c.scopes, "repos": c.repos})
+		for _, tail := range []string{"{}", strings.Repeat(" ", 16<<10)} {
+			if code, _ := p.do("POST", "/v1/keys", op, append(bytes.Clone(body), tail...), nil); code != http.StatusBadRequest {
+				t.Errorf("register %s with %d bytes after the value = %d, want 400", c.name, len(tail), code)
+			}
+		}
+		if code, out := p.do("POST", "/v1/keys", c.tok, body, nil); code != c.want || code == http.StatusCreated && !strings.Contains(string(out), `"kid":"`+dk+`"`) {
+			t.Errorf("register %s = %d %s, want %d", c.name, code, out, c.want)
+		}
+	}
+
+	now := time.Now()
+	sign := func(k *signing.Private, kid string, scope token.Scope, repo string, life time.Duration) string {
+		tok, err := token.Signer{Kid: kid, Key: k}.Mint(token.Claims{Scope: scope, Repo: repo, Exp: now.Add(life).Unix()})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return tok
+	}
+	delegate := func(scope, repo string) string {
+		d, err := grant.MintDelegation(device, grant.Delegation{Kid: dk, AgentKey: base64.StdEncoding.EncodeToString(agent.Public().Raw()), AgentKid: ak,
+			Principal: "dev@example.test", Scopes: []string{scope}, Repos: []string{repo}, Label: "bot", Iat: now.Unix(), Exp: now.Add(time.Hour).Unix()})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return d
+	}
+	motteGrant, err := grant.Signer{Kid: dk, Key: device}.Mint(grant.Claims{Scope: grant.ScopeWrite, Repo: h.repo, Exp: now.Add(time.Minute).Unix()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	byDevice, byAgent := sign(device, dk, token.ScopeLand, h.repo, time.Minute), sign(agent, ak, token.ScopeLand, h.repo, time.Minute)
+	delegated := delegate("land", h.repo)
+	mine, theirs := h.landBody("feature/x", map[string]any{"id": id}), h.landBody("feature/x", map[string]any{"id": id, "repo": other})
+	for _, c := range []struct {
+		name, method, path, tok, delegation string
+		body                                []byte
+		want                                int
+	}{
+		{"device land", "POST", "/v1/lands", byDevice, "", mine, http.StatusAccepted},
+		{"device reads its land", "GET", "/v1/lands/" + id, byDevice, "", nil, http.StatusOK},
+		{"device reads an unknown land", "GET", "/v1/lands/nope", byDevice, "", nil, http.StatusUnauthorized},
+		{"agent land with the header", "POST", "/v1/lands", byAgent, delegated, mine, http.StatusAccepted},
+		{"agent land with the delegation in the credential", "POST", "/v1/lands", byAgent + " " + delegated, "", mine, http.StatusAccepted},
+		{"agent with no delegation", "POST", "/v1/lands", byAgent, "", mine, http.StatusUnauthorized},
+		{"delegation beyond the repositories", "POST", "/v1/lands", sign(agent, ak, token.ScopeLand, other, time.Minute), delegate("land", other), theirs, http.StatusUnauthorized},
+		{"delegation beyond the scopes", "POST", "/v1/lands", byAgent, delegate("write", h.repo), mine, http.StatusUnauthorized},
+		{"token of an unlisted repository", "POST", "/v1/lands", sign(device, dk, token.ScopeLand, other, time.Minute), "", theirs, http.StatusUnauthorized},
+		{"body of a listed repository that the token does not name", "POST", "/v1/lands", byDevice, "", h.landBody("feature/x", map[string]any{"id": id, "repo": second}), http.StatusUnauthorized},
+		{"agent on a repository of the device that the delegation does not name", "POST", "/v1/lands", sign(agent, ak, token.ScopeLand, second, time.Minute), delegated, h.landBody("feature/x", map[string]any{"id": id, "repo": second}), http.StatusUnauthorized},
+		{"HEAD of its land", "HEAD", "/v1/lands/" + id, byDevice, "", nil, http.StatusUnauthorized},
+		{"scope operator", "POST", "/v1/lands", sign(device, dk, token.ScopeOperator, h.repo, time.Minute), "", mine, http.StatusUnauthorized},
+		{"ten minutes of life", "POST", "/v1/lands", sign(device, dk, token.ScopeLand, h.repo, 10*time.Minute), "", mine, http.StatusUnauthorized},
+		{"motte grant", "POST", "/v1/lands", motteGrant, "", mine, http.StatusUnauthorized},
+		{"list of lands", "GET", "/v1/lands?repo=" + h.repo, byDevice, "", nil, http.StatusUnauthorized},
+		{"checks of a land", "GET", "/v1/lands/" + id + "/checks", byDevice, "", nil, http.StatusUnauthorized},
+		{"list of checks", "GET", "/v1/checks?repo=" + h.repo, byDevice, "", nil, http.StatusUnauthorized},
+		{"key registry", "GET", "/v1/keys", byDevice, "", nil, http.StatusUnauthorized},
+		{"token issue", "POST", "/v1/tokens", byDevice, "", mine, http.StatusUnauthorized},
+	} {
+		if code, out := p.do(c.method, c.path, c.tok, c.body, map[string]string{"Motte-Delegation": c.delegation}); code != c.want {
+			t.Errorf("%s: %s %s = %d %s, want %d", c.name, c.method, c.path, code, out, c.want)
+		}
+	}
+
+	for _, c := range []struct {
+		kid                   string
+		revoke, device, agent int
+	}{
+		{"dk_unknown", http.StatusNotFound, http.StatusAccepted, http.StatusAccepted},
+		{ak, http.StatusNoContent, http.StatusAccepted, http.StatusUnauthorized},
+		{dk, http.StatusNoContent, http.StatusUnauthorized, http.StatusUnauthorized},
+	} {
+		if code, out := p.do("DELETE", "/v1/keys/"+c.kid, op, nil, nil); code != c.revoke {
+			t.Errorf("revoke %s = %d %s, want %d", c.kid, code, out, c.revoke)
+		}
+		d, _ := p.do("POST", "/v1/lands", byDevice, mine, nil)
+		a, _ := p.do("POST", "/v1/lands", byAgent, mine, map[string]string{"Motte-Delegation": delegated})
+		if d != c.device || a != c.agent {
+			t.Errorf("after the revoke of %s: device = %d, agent = %d, want %d and %d", c.kid, d, a, c.device, c.agent)
+		}
+	}
+	if code, out := p.do("GET", "/v1/keys", op, nil, nil); code != http.StatusOK || strings.Count(string(out), `"revoked_at"`) != 2 {
+		t.Errorf("list = %d %s, want both keys revoked", code, out)
+	}
+}
+
+func TestKeyCommandAddsListsAndRevokesAKey(t *testing.T) {
+	h := newLandHarness(t)
+	env := map[string]string{"WARD_URL": h.startWard(wardOpts{noMirror: true}).URL, "WARD_TOKEN": h.token(token.ScopeOperator, "")}
+	pub := mustGenerate(t).Public()
+	kid := signing.KeyID("dk_", pub)
+	add := []string{"add", "--principal", "dev@example.test", "--public-key", "-", "--class", "enclave", "--repo", h.repo}
+	for _, c := range []struct {
+		args  []string
+		stdin string
+		code  int
+		out   string
+	}{
+		{add, "not a key", 1, ""},
+		{add, pub.String() + "\n", 0, kid + "\n"},
+		{add, pub.String(), 1, ""},
+		{[]string{"list"}, "", 0, kid + "  dev@example.test  enclave  land  " + h.repo + "  active\n"},
+		{[]string{"revoke", kid}, "", 0, ""},
+		{[]string{"list"}, "", 0, kid + "  dev@example.test  enclave  land  " + h.repo + "  revoked "},
+	} {
+		var out, errOut bytes.Buffer
+		code := runKey(t.Context(), c.args, func(k string) string { return env[k] }, time.Now, strings.NewReader(c.stdin), &out, &errOut)
+		if code != c.code || !strings.HasPrefix(out.String(), c.out) || c.out == "" && out.Len() > 0 {
+			t.Errorf("ward key %s: exit %d, stdout %q, stderr %q, want exit %d and %q", c.args[0], code, out.String(), errOut.String(), c.code, c.out)
+		}
+	}
+}

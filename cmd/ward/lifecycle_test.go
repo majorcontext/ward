@@ -32,9 +32,9 @@ func TestEveryStartStepThatFailsOrIsCancelledStopsWhatStartedInReverse(t *testin
 	t.Parallel()
 	errInjected := errors.New("injected")
 	for _, mirror := range []bool{false, true} {
-		names := []string{"traces", "store", "prune", "checks", "lands", "http"}
+		names := []string{"traces", "store", "keys", "prune", "checks", "lands", "http"}
 		if mirror {
-			names = []string{"traces", "store", "engine", "prune", "checks", "lands", "http"}
+			names = []string{"traces", "store", "keys", "engine", "prune", "checks", "lands", "http"}
 		}
 		for i, name := range names {
 			for _, mode := range []string{"error", "cancel"} {

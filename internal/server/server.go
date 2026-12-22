@@ -17,11 +17,13 @@ import (
 	"go.opentelemetry.io/otel/propagation"
 
 	"go.majorcontext.com/motte/api"
+	registry "go.majorcontext.com/motte/identity/devicekey"
 
 	"go.majorcontext.com/ward/internal/check"
 	"go.majorcontext.com/ward/internal/dispatch/pull"
 	"go.majorcontext.com/ward/internal/identity"
 	"go.majorcontext.com/ward/internal/identity/bearer"
+	"go.majorcontext.com/ward/internal/identity/devicekey"
 	"go.majorcontext.com/ward/internal/identity/usertoken"
 	"go.majorcontext.com/ward/internal/land"
 	"go.majorcontext.com/ward/internal/mirror"
@@ -45,8 +47,12 @@ type Deps struct {
 	Grants   mottegrant.Signer
 	Store    mirror.Store
 	Verifier *token.Verifier
-	// Human, when set, also authenticates the land routes. A caller token is tried first.
+	// Human, when set, also authenticates the land routes and the lists. A caller token is tried first.
 	Human identity.Authenticator
+	// Keys and KeyVerifier are set together. Keys serves the administration of device keys to an operator token.
+	// KeyVerifier reads Keys, and authenticates POST /v1/lands and GET /v1/lands/{id} before Human.
+	Keys        devicekey.Store
+	KeyVerifier *registry.Verifier
 	// UserTokens, when set, serves the administration of per-user tokens to an operator token.
 	UserTokens usertoken.Store
 	Registry   *prometheus.Registry
@@ -58,6 +64,7 @@ type Deps struct {
 type Server struct {
 	d        Deps
 	bearer   bearer.Authenticator
+	lander   identity.Authenticator
 	mux      *http.ServeMux
 	requests *prometheus.CounterVec
 }
@@ -73,7 +80,7 @@ func New(d Deps) *Server {
 	if d.Registry == nil {
 		d.Registry = prometheus.NewRegistry()
 	}
-	s := &Server{d: d, mux: http.NewServeMux(), bearer: bearer.Authenticator{Verifier: d.Verifier, Now: d.Now}}
+	s := &Server{d: d, mux: http.NewServeMux(), bearer: bearer.Authenticator{Verifier: d.Verifier, Now: d.Now}, lander: d.Human}
 	s.requests = prometheus.NewCounterVec(prometheus.CounterOpts{Name: "ward_http_requests_total", Help: "Requests by route."}, []string{"route"})
 	d.Registry.MustRegister(s.requests)
 	s.mux.HandleFunc("GET /health", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
@@ -93,6 +100,12 @@ func New(d Deps) *Server {
 	s.mux.HandleFunc("POST /v1/tokens", s.createUserToken)
 	s.mux.HandleFunc("GET /v1/tokens", s.listUserTokens)
 	s.mux.HandleFunc("DELETE /v1/tokens/{id}", s.revokeUserToken)
+	if d.Keys != nil {
+		s.lander = identity.Chain(devicekey.Authenticator{Keys: d.KeyVerifier, Now: d.Now}, d.Human)
+		s.mux.HandleFunc("POST /v1/keys", s.createKey)
+		s.mux.HandleFunc("GET /v1/keys", s.listKeys)
+		s.mux.HandleFunc("DELETE /v1/keys/{kid}", s.revokeKey)
+	}
 	s.mux.HandleFunc("POST "+runnerproto.LeasesPath, s.lease)
 	s.mux.HandleFunc("POST "+runnerproto.LeasesPath+"/{id}/renew", s.renew)
 	s.mux.HandleFunc("POST "+runnerproto.LeasesPath+"/{id}/grant", s.motteGrant)

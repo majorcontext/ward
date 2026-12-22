@@ -13,6 +13,8 @@ import (
 	"syscall"
 	"time"
 
+	registry "go.majorcontext.com/motte/identity/devicekey"
+
 	"go.majorcontext.com/ward/internal/check"
 	"go.majorcontext.com/ward/internal/config"
 	"go.majorcontext.com/ward/internal/dispatch/pull"
@@ -35,7 +37,7 @@ import (
 // version is set at build time with -ldflags "-X main.version=...".
 var version = "dev"
 
-const rootUsage = "usage: ward [version | runner [install FLAGS] | land [--ref REF] [--delete-branch=false] REPO BRANCH | token create|list|revoke | login [--print] | keygen --public FILE | check [--dir PATH] [--only NAME]]"
+const rootUsage = "usage: ward [version | runner [install FLAGS] | land [--ref REF] [--delete-branch=false] REPO BRANCH | token create|list|revoke | key add|list|revoke | login [--print] | keygen --public FILE | check [--dir PATH] [--only NAME]]"
 
 const shutdownGrace = 10 * time.Second
 
@@ -66,6 +68,13 @@ func main() {
 			run = runLogin
 		}
 		code := run(ctx, os.Args[2:], os.Getenv, time.Now, os.Stdout, os.Stderr)
+		stop()
+		os.Exit(code)
+	}
+	if len(os.Args) > 1 && os.Args[1] == "key" {
+		ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+		defer stop()
+		code := runKey(ctx, os.Args[2:], os.Getenv, time.Now, os.Stdin, os.Stdout, os.Stderr)
 		stop()
 		os.Exit(code)
 	}
@@ -139,6 +148,8 @@ func run(ctx context.Context, getenv func(string) string, ln net.Listener, opts 
 		checks         *check.Manager
 		lands          *land.Service
 		srv            *http.Server
+		keys           *registry.Verifier
+		keysDone       = make(chan struct{})
 		shutdownTraces func(context.Context) error
 		shutdownMetric func(context.Context) error
 	)
@@ -155,6 +166,14 @@ func run(ctx context.Context, getenv func(string) string, ln net.Listener, opts 
 			store, err = statesqlite.Open(ctx, cfg.StateFile)
 			return err
 		}, stop: func() { _ = store.Close() }},
+		{name: "keys", start: func(ctx context.Context) error {
+			keys = &registry.Verifier{Keys: store}
+			go func() {
+				defer close(keysDone)
+				keys.Run(ctx)
+			}()
+			return nil
+		}, stop: func() { <-keysDone }},
 	}
 	if len(cfg.Mirror.Mirrors) > 0 {
 		steps = append(steps, component{name: "engine", start: func(ctx context.Context) error {
@@ -177,7 +196,7 @@ func run(ctx context.Context, getenv func(string) string, ln net.Listener, opts 
 			return lands.Start(ctx)
 		}, stop: func() { lands.Wait() }},
 		component{name: "http", start: func(ctx context.Context) error {
-			deps := server.Deps{Store: store, Verifier: token.NewVerifier(cfg.TrustedKeys...).AcceptWD1(cfg.TrustedKeysWD1...), Logger: opts.Logger, Land: lands, Checks: checks, UserTokens: store, Now: time.Now}
+			deps := server.Deps{Store: store, Verifier: token.NewVerifier(cfg.TrustedKeys...).AcceptWD1(cfg.TrustedKeysWD1...), Logger: opts.Logger, Land: lands, Checks: checks, UserTokens: store, Keys: store, KeyVerifier: keys, Now: time.Now}
 			var viaOIDC identity.Authenticator
 			if cfg.OIDC != nil {
 				var err error
