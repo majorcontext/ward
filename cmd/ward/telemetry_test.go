@@ -1,7 +1,9 @@
 package main
 
 import (
+	"context"
 	"sync"
+	"sync/atomic"
 
 	"go.opentelemetry.io/otel"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
@@ -11,15 +13,32 @@ import (
 var (
 	landSpans = tracetest.NewInMemoryExporter()
 	traceOnce sync.Once
+	// spanEnded runs after the exporter holds a span that ended: ward reports the end of a land before the span of its run ends.
+	spanEnded atomic.Pointer[func()]
 )
 
+type signalExporter struct{ *tracetest.InMemoryExporter }
+
+func (e signalExporter) ExportSpans(ctx context.Context, spans []sdktrace.ReadOnlySpan) error {
+	err := e.InMemoryExporter.ExportSpans(ctx, spans)
+	if f := spanEnded.Load(); f != nil {
+		(*f)()
+	}
+	return err
+}
+
 func traceInMemory() {
-	traceOnce.Do(func() { otel.SetTracerProvider(sdktrace.NewTracerProvider(sdktrace.WithSyncer(landSpans))) })
+	traceOnce.Do(func() {
+		otel.SetTracerProvider(sdktrace.NewTracerProvider(sdktrace.WithSyncer(signalExporter{landSpans})))
+	})
 }
 
 // checkLandSpans fails the test unless the land with id l recorded its request, queue and step spans.
 func (h *harness) checkLandSpans(l string) {
 	h.t.Helper()
+	wake := func() { h.note("span", "") }
+	spanEnded.Store(&wake)
+	defer spanEnded.Store(nil)
 	h.waitFor("the span of the run", func() bool {
 		for _, s := range landSpans.GetSpans() {
 			for _, kv := range s.Attributes {

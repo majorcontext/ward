@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
-	"os/exec"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -79,7 +78,18 @@ func (h *harness) histBase(branch, ref string) string {
 	return ""
 }
 
-// landBody makes the body of a land request, with the base that git finds for the branch and the ref.
+func (h *harness) motteBase(branch, ref string) string {
+	a, err := h.readClient().Ref(h.t.Context(), branch)
+	b, err2 := h.readClient().Ref(h.t.Context(), ref)
+	if err != nil || err2 != nil {
+		return ""
+	}
+	if bases, err := h.readClient().MergeBase(h.t.Context(), a.Commit, b.Commit); err == nil && len(bases) > 0 {
+		return bases[0]
+	}
+	return ""
+}
+
 func (h *harness) landBody(branch string, extra map[string]any) []byte {
 	m := map[string]any{"repo": h.repo, "branch": branch}
 	for k, v := range extra {
@@ -93,10 +103,7 @@ func (h *harness) landBody(branch string, extra map[string]any) []byte {
 		if base := h.histBase(branch, ref); base != "" {
 			m["base"] = base
 		} else {
-			h.fetchAll()
-			if out, err := exec.Command("git", "-C", h.work, "merge-base", "refs/remotes/origin/"+branch, "refs/remotes/origin/"+ref).Output(); err == nil {
-				m["base"] = strings.TrimSpace(string(out))
-			}
+			m["base"] = h.motteBase(branch, ref)
 		}
 	}
 	b, _ := json.Marshal(m)

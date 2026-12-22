@@ -127,7 +127,7 @@ func TestLandChecksTheNewCandidateWhenAnotherWriterMovesTheRefDuringTheChecks(t 
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := h.motte.Client(h.motte.MergeGrant(t, h.repo)).SwapRef(t.Context(), "main", cur.Generation, moved); err != nil {
+	if _, err := h.mergeClient().SwapRef(t.Context(), "main", cur.Generation, moved); err != nil {
 		t.Fatal(err)
 	}
 
@@ -141,8 +141,7 @@ func TestLandChecksTheNewCandidateWhenAnotherWriterMovesTheRefDuringTheChecks(t 
 	}
 	p.answer(second, "pass", "ok")
 	done := h.awaitLand(p, l.ID, "landed")
-	h.git("fetch", "-q", "origin", "main")
-	if h.treeOf(h.mainTip()) != second.Tree || done.Tree != second.Tree || h.git("show", "FETCH_HEAD:b.txt") != "b" || h.git("show", "FETCH_HEAD:c.txt") != "c" {
+	if h.treeOf(h.mainTip()) != second.Tree || done.Tree != second.Tree || h.mainFile("b.txt") != "b" || h.mainFile("c.txt") != "c" {
 		t.Fatalf("land = %+v, main tree %s, checked tree %s", done, h.treeOf(h.mainTip()), second.Tree)
 	}
 }
@@ -159,8 +158,7 @@ func TestLandLandsTheTrialledHeadWhenItsBranchMovesDuringTheChecks(t *testing.T)
 
 	p.answer(req, "pass", "ok")
 	done := h.awaitLand(p, l.ID, "landed")
-	h.git("fetch", "-q", "origin", "main")
-	if done.Tree != req.Tree || h.treeOf(h.mainTip()) != req.Tree || h.git("show", "FETCH_HEAD:c.txt") != "c" || len(run.extra()) != 0 {
+	if done.Tree != req.Tree || h.treeOf(h.mainTip()) != req.Tree || h.mainFile("c.txt") != "c" || len(run.extra()) != 0 {
 		t.Fatalf("land = %+v, main tree %s, checked tree %s, extra requests %v: the land must land the head that the checks judged", done, h.treeOf(h.mainTip()), req.Tree, run.extra())
 	}
 }
@@ -209,9 +207,8 @@ func TestLandChangesNothingWhenTheWriteThatEndsOneLandAndRequeuesTheNextFails(t 
 	p.answer(alone, "pass", "ok")
 	h.awaitLand(p, queued[0].ID, "failed")
 	landed := h.awaitLand(p, queued[1].ID, "landed")
-	h.git("fetch", "-q", "origin", "main")
-	if tree := h.git("ls-tree", "-r", "--name-only", "FETCH_HEAD"); strings.Contains(tree, "b.txt") || !strings.Contains(tree, "c.txt") || landed.Tree != alone.Tree || alone.Tree == reqs[1].Tree {
-		t.Fatalf("main holds %q, c = %+v: the land after a failed land must be judged again without it", tree, landed)
+	if lacksB, c := h.mainLacks("b.txt"), h.mainFile("c.txt"); !lacksB || c != "c" || landed.Tree != alone.Tree || alone.Tree == reqs[1].Tree {
+		t.Fatalf("main lacks b.txt = %t and holds c.txt %q, c = %+v: the land after a failed land must be judged again without it", lacksB, c, landed)
 	}
 }
 
@@ -603,7 +600,6 @@ func TestLandsQueuedBehindACheckLandInOneTrainAsOneLandEach(t *testing.T) {
 	h.waitFor("the pause before the repeat", func() bool { return clk.hasTimer(2 * time.Second) })
 	clk.advance(2 * time.Second)
 	b, c := h.awaitLand(p, queued[0].ID, "landed"), h.awaitLand(p, queued[1].ID, "landed")
-	h.git("fetch", "-q", "origin", "main")
 	h.mu.Lock()
 	var forB, forC []string
 	for _, body := range h.landBodies {
@@ -619,7 +615,7 @@ func TestLandsQueuedBehindACheckLandInOneTrainAsOneLandEach(t *testing.T) {
 		t.Fatalf("land calls for b = %q, for c = %q: each land has its own call, and the repeat of b carries the same id and values", forB, forC)
 	}
 	if len(run.extra()) != 0 || reqs[0].Tree == reqs[1].Tree || h.treeOf(h.mainTip()) != reqs[1].Tree || c.Tip != h.mainTip() || b.Tip == c.Tip ||
-		b.Generation >= c.Generation || h.git("show", "FETCH_HEAD:b.txt") != "b" || h.git("show", "FETCH_HEAD:c.txt") != "c" {
+		b.Generation >= c.Generation || h.mainFile("b.txt") != "b" || h.mainFile("c.txt") != "c" {
 		t.Fatalf("b = %+v, c = %+v, trees %s and %s, main tree %s", b, c, reqs[0].Tree, reqs[1].Tree, h.treeOf(h.mainTip()))
 	}
 }
@@ -640,10 +636,9 @@ func TestLandFailsOnlyTheChangeThatBreaksTheTrainAndLandsTheRest(t *testing.T) {
 	alone := run.next()
 	p.answer(alone, "pass", "ok")
 	d := h.awaitLand(p, queued[2].ID, "landed")
-	h.git("fetch", "-q", "origin", "main")
 	if c.Error.Code != "check_failed" || c.Error.Details["summary"] != "c breaks it" || c.Checks[0].State != "fail" || b.Checks[0].State != "pass" ||
-		alone.Tree == reqs[2].Tree || h.git("show", "FETCH_HEAD:b.txt") != "b" || h.git("show", "FETCH_HEAD:d.txt") != "d" || d.Tip != h.mainTip() ||
-		gitErr(h.work, "cat-file", "-e", "FETCH_HEAD:c.txt") == nil || len(run.extra()) != 0 {
+		alone.Tree == reqs[2].Tree || h.mainFile("b.txt") != "b" || h.mainFile("d.txt") != "d" || d.Tip != h.mainTip() ||
+		!h.mainLacks("c.txt") || len(run.extra()) != 0 {
 		t.Fatalf("b = %+v, c = %+v, d = %+v", b, c, d)
 	}
 }
@@ -712,8 +707,7 @@ func TestLandFailsAFirstLandThatConflictsAndStillLandsTheRestOfTheTrain(t *testi
 	answerAll(p, run, 2, "pass")
 	h.awaitLand(p, queued[1].ID, "landed")
 	h.awaitLand(p, queued[2].ID, "landed")
-	h.git("fetch", "-q", "origin", "main")
-	if conflict.Error.Code != "land_conflict" || h.git("show", "FETCH_HEAD:b.txt") != "b" || h.git("show", "FETCH_HEAD:c.txt") != "c" || len(run.extra()) != 0 {
+	if conflict.Error.Code != "land_conflict" || h.mainFile("b.txt") != "b" || h.mainFile("c.txt") != "c" || len(run.extra()) != 0 {
 		t.Fatalf("conflicting land = %+v", conflict)
 	}
 }
@@ -976,8 +970,7 @@ func TestLandEndsATrainBeforeALaterLandThatLeavesABrokenCheckFile(t *testing.T) 
 	}
 	p.answer(run.next(), "pass", "ok")
 	h.awaitLand(p, d.ID, "landed")
-	h.git("fetch", "-q", "origin", "main")
-	if h.git("show", "FETCH_HEAD:.ward/checks.json") != unitChecks || h.git("show", "FETCH_HEAD:d.txt") != "d" {
+	if h.mainFile(".ward/checks.json") != unitChecks || h.mainFile("d.txt") != "d" {
 		t.Fatal("main does not hold the check file of the tip and the change of d")
 	}
 }

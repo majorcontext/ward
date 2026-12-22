@@ -3,12 +3,15 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"go.majorcontext.com/motte/client"
 
 	"go.majorcontext.com/ward/internal/token"
 	"go.majorcontext.com/ward/runnerproto"
@@ -42,10 +45,13 @@ func (r *fakeRunner) attach(h *harness, url string) {
 }
 
 func (r *fakeRunner) poll(ctx context.Context) (*runnerproto.Lease, error) {
-	tok, err := runnerproto.MintRunnerToken(runnerKid, r.h.callerSK, "fake", time.Now().Add(time.Minute))
-	if err != nil {
-		return nil, err
-	}
+	tok := r.h.cached("runner", func() string {
+		tok, err := runnerproto.MintRunnerToken(runnerKid, r.h.callerSK, "fake", time.Now().Add(time.Hour))
+		if err != nil {
+			r.t.Error(err)
+		}
+		return tok
+	})
 	return runnerproto.PollLease(ctx, http.DefaultClient, r.url.Load().(string), tok, runnerproto.IsolationGVisor)
 }
 
@@ -165,6 +171,24 @@ func (h *harness) treeOf(commit string) string {
 		h.t.Fatal(err)
 	}
 	return c.Tree
+}
+
+func (h *harness) mainFile(name string) string {
+	h.t.Helper()
+	data, err := h.readClient().File(h.t.Context(), h.repo, h.mainTip(), name)
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	return strings.TrimSpace(string(data))
+}
+
+func (h *harness) mainLacks(name string) bool {
+	h.t.Helper()
+	_, err := h.readClient().File(h.t.Context(), h.repo, h.mainTip(), name)
+	if err != nil && !errors.Is(err, client.ErrPathNotFound) {
+		h.t.Fatal(err)
+	}
+	return err != nil
 }
 
 func (h *harness) mainTip() string {

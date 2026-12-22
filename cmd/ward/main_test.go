@@ -115,8 +115,9 @@ func TestMain(m *testing.M) {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
-	// Each test spawns many git processes. A crowd of them makes every test slow, so few run at once.
-	_ = flag.Set("test.parallel", strconv.Itoa(min(runtime.NumCPU(), 8)))
+	// A test waits for leases, polls and git for a good part of its time, so two run for each processor. A larger crowd of
+	// git processes makes every test slow.
+	_ = flag.Set("test.parallel", strconv.Itoa(min(2*runtime.NumCPU(), 8)))
 	code := m.Run()
 	_ = os.RemoveAll(dir)
 	os.Exit(code)

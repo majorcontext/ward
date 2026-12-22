@@ -266,7 +266,7 @@ func buildHarness(t *testing.T, motte *testserver.Server, rem *remote) *harness 
 	t.Parallel()
 	h := &harness{t: t, motte: motte, remote: rem, dataDir: t.TempDir(), files: t.TempDir(),
 		secret: strings.Repeat("h", 32), notes: make(chan string, 4096), counts: map[string]int{}, landRecord: make(chan struct{}, 4)}
-	h.callerSK = mustGenerate(t)
+	h.callerSK = callerKey()
 	h.callerPK = h.callerSK.Public()
 	if err := os.WriteFile(filepath.Join(h.dataDir, "state.db"), stateTemplate, 0o644); err != nil {
 		t.Fatal(err)
@@ -366,7 +366,7 @@ func (h *harness) push(ref, commit string, force bool) {
 
 func (h *harness) deleteRef(ref string) {
 	h.t.Helper()
-	mc := h.motte.Client(h.motte.MergeGrant(h.t, h.repo))
+	mc := h.mergeClient()
 	cur, err := mc.Ref(h.t.Context(), ref)
 	if err != nil {
 		h.t.Fatal(err)
@@ -388,6 +388,10 @@ func (h *harness) readClient() *client.Client {
 	return h.motte.Client(h.cached("read", func() string { return h.motte.ReadGrant(h.t, h.repo) }))
 }
 
+func (h *harness) mergeClient() *client.Client {
+	return h.motte.Client(h.cached("merge", func() string { return h.motte.MergeGrant(h.t, h.repo) }))
+}
+
 func (h *harness) operatorClient() *client.Client {
 	return h.motte.Client(h.cached("operator", func() string { return h.motte.OperatorGrant(h.t) }))
 }
@@ -403,6 +407,15 @@ func (h *harness) tokenAs(kid string, scope token.Scope, repo string) string {
 		return tok
 	})
 }
+
+// callerKey is the one caller key of the package: the tests tell callers apart by kid and scope, never by this key.
+var callerKey = sync.OnceValue(func() *signing.Private {
+	k, err := signing.Generate()
+	if err != nil {
+		panic(err)
+	}
+	return k
+})
 
 // pollClock is the wall clock with a short bound for a long poll, so a test does not wait up to a bound to see a change.
 type pollClock struct{}

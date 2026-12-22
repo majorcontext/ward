@@ -162,12 +162,13 @@ func (h *harness) chainOn(parent string, files map[string]string, n int) string 
 		for _, o := range objs {
 			put = append(put, client.Object{Type: o.kind, Data: o.data})
 		}
-		parent = objs[len(objs)-1].id
+		id := objs[len(objs)-1].id
+		h.hist.files[id], h.hist.parent[id] = files, parent
+		parent = id
 	}
 	if _, err := h.hist.node.PutObjects(h.t.Context(), put); err != nil {
 		h.t.Fatal(err)
 	}
-	h.hist.files[parent], h.hist.parent[parent] = files, parent
 	return parent
 }
 
@@ -200,7 +201,7 @@ func (h *harness) amend(msg string) string {
 // swap points a ref of motte at a commit of the history. The ref moves by any step, as a force push does.
 func (h *harness) swap(ref, commit string) {
 	h.t.Helper()
-	mc := h.motte.Client(h.motte.MergeGrant(h.t, h.repo))
+	mc := h.mergeClient()
 	var gen int64
 	if cur, err := mc.Ref(h.t.Context(), ref); err == nil {
 		gen = cur.Generation
