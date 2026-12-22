@@ -77,6 +77,21 @@ ALTER TABLE mirrors ADD COLUMN reset_epoch INTEGER NOT NULL DEFAULT 0;`,
 	created_at INTEGER NOT NULL,
 	revoked_at INTEGER NOT NULL DEFAULT 0
 );`,
+	`CREATE TABLE audit (
+	id TEXT PRIMARY KEY,
+	at INTEGER NOT NULL,
+	route TEXT NOT NULL,
+	repo TEXT NOT NULL,
+	ref TEXT NOT NULL,
+	result TEXT NOT NULL,
+	principal TEXT NOT NULL,
+	device TEXT NOT NULL,
+	agent TEXT NOT NULL,
+	label TEXT NOT NULL,
+	class TEXT NOT NULL,
+	request_id TEXT NOT NULL
+) WITHOUT ROWID;
+CREATE INDEX audit_at ON audit (at DESC, id DESC);`,
 }
 
 func migrate(ctx context.Context, db *sql.DB, now time.Time) error {

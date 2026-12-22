@@ -37,7 +37,7 @@ import (
 // version is set at build time with -ldflags "-X main.version=...".
 var version = "dev"
 
-const rootUsage = "usage: ward [version | runner [install FLAGS] | land [--ref REF] [--delete-branch=false] REPO BRANCH | token create|list|revoke | key add|list|revoke | login [--print] | keygen --public FILE | check [--dir PATH] [--only NAME]]"
+const rootUsage = "usage: ward [version | runner [install FLAGS] | land [--ref REF] [--delete-branch=false] REPO BRANCH | token create|list|revoke | key add|list|revoke | login [--print] | audit [FLAGS] | keygen --public FILE | check [--dir PATH] [--only NAME]]"
 
 const shutdownGrace = 10 * time.Second
 
@@ -60,12 +60,15 @@ func main() {
 		stop()
 		os.Exit(code)
 	}
-	if len(os.Args) > 1 && (os.Args[1] == "token" || os.Args[1] == "login") {
+	if len(os.Args) > 1 && (os.Args[1] == "token" || os.Args[1] == "login" || os.Args[1] == "audit") {
 		ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 		defer stop()
 		run := runToken
-		if os.Args[1] == "login" {
+		switch os.Args[1] {
+		case "login":
 			run = runLogin
+		case "audit":
+			run = runAudit
 		}
 		code := run(ctx, os.Args[2:], os.Getenv, time.Now, os.Stdout, os.Stderr)
 		stop()
@@ -196,7 +199,7 @@ func run(ctx context.Context, getenv func(string) string, ln net.Listener, opts 
 			return lands.Start(ctx)
 		}, stop: func() { lands.Wait() }},
 		component{name: "http", start: func(ctx context.Context) error {
-			deps := server.Deps{Store: store, Verifier: token.NewVerifier(cfg.TrustedKeys...).AcceptWD1(cfg.TrustedKeysWD1...), Logger: opts.Logger, Land: lands, Checks: checks, UserTokens: store, Keys: store, KeyVerifier: keys, Now: time.Now}
+			deps := server.Deps{Store: store, Verifier: token.NewVerifier(cfg.TrustedKeys...).AcceptWD1(cfg.TrustedKeysWD1...), Logger: opts.Logger, Land: lands, Checks: checks, UserTokens: store, Keys: store, KeyVerifier: keys, Audit: store, Now: time.Now}
 			var viaOIDC identity.Authenticator
 			if cfg.OIDC != nil {
 				var err error

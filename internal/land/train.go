@@ -79,7 +79,7 @@ func (s *Service) runTrain(ctx context.Context, k Key, ls []Land) error {
 			return s.conclude(ctx, ms[0].l, s.storeFailure(ctx, err))
 		}
 	}
-	return s.judgeAndLand(ctx, merger, ms)
+	return s.judgeAndLand(ctx, ms)
 }
 
 func (s *Service) resume(ctx context.Context, k Key, ls []Land) error {
@@ -112,16 +112,15 @@ func (s *Service) resume(ctx context.Context, k Key, ls []Land) error {
 			break
 		}
 	}
-	merger := s.client(grant.ScopeMerge, k.Repo, k.Ref)
 	if _, ok := s.checks.Runner(k.Repo); !ok {
 		switch i := slices.IndexFunc(ms, func(m *member) bool { return len(m.checks) > 0 }); {
 		case i == 0:
 			return s.conclude(ctx, ms[0].l, s.refusal(ctx, check.ErrNoRunner), append(lands(ms[1:]), after...)...)
 		case i > 0:
-			return s.judgeAndLand(ctx, merger, ms[:i], append(lands(ms[i:]), after...)...)
+			return s.judgeAndLand(ctx, ms[:i], append(lands(ms[i:]), after...)...)
 		}
 	}
-	return s.judgeAndLand(ctx, merger, ms, after...)
+	return s.judgeAndLand(ctx, ms, after...)
 }
 
 func requiredMissing(name string) outcome {
@@ -132,7 +131,7 @@ func missingIn(whose, name string) outcome {
 	return outcome{kind: failed, err: &Error{Code: CodeRequired, Message: fmt.Sprintf("the check file of the %s has no check %q", whose, name), Details: map[string]any{"check": name}}}
 }
 
-func (s *Service) judgeAndLand(ctx context.Context, merger *client.Client, ms []*member, after ...*Land) error {
+func (s *Service) judgeAndLand(ctx context.Context, ms []*member, after ...*Land) error {
 	repo := ms[0].l.Repo
 	pass, out := len(ms), outcome{}
 	if slices.ContainsFunc(ms, func(m *member) bool { return len(m.checks) > 0 }) {
@@ -151,7 +150,7 @@ func (s *Service) judgeAndLand(ctx context.Context, merger *client.Client, ms []
 	}
 	for i := range ms[:pass] {
 		ms[i].l.Tree = ms[i].item.Tree
-		if err := s.conclude(ctx, ms[i].l, s.land(ctx, merger, ms[i].l, ms[i].base, ms[i].head, ms[i].gen), append(lands(ms[i+1:pass]), after...)...); err != nil {
+		if err := s.conclude(ctx, ms[i].l, s.land(ctx, ms[i].l, ms[i].base, ms[i].head, ms[i].gen), append(lands(ms[i+1:pass]), after...)...); err != nil {
 			return err
 		}
 		if ms[i].l.State != Landed {

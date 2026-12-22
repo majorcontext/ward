@@ -7,9 +7,7 @@ import (
 	"go.majorcontext.com/ward/internal/check"
 	"go.majorcontext.com/ward/internal/check/checktest"
 	"go.majorcontext.com/ward/internal/devicekeytest"
-	"go.majorcontext.com/ward/internal/identity/devicekey"
 	"go.majorcontext.com/ward/internal/identity/usertoken"
-	"go.majorcontext.com/ward/internal/land"
 	"go.majorcontext.com/ward/internal/land/landtest"
 	"go.majorcontext.com/ward/internal/mirror"
 	"go.majorcontext.com/ward/internal/mirror/mirrortest"
@@ -17,8 +15,8 @@ import (
 	"go.majorcontext.com/ward/internal/usertokentest"
 )
 
-func open(t *testing.T) *sqlite.Store {
-	s, err := sqlite.Open(t.Context(), filepath.Join(t.TempDir(), "state.db"))
+func open(t *testing.T, opts ...sqlite.Option) *sqlite.Store {
+	s, err := sqlite.Open(t.Context(), filepath.Join(t.TempDir(), "state.db"), opts...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -33,7 +31,7 @@ func TestCheckStoreConformance(t *testing.T) {
 
 func TestLandStoreConformance(t *testing.T) {
 	t.Parallel()
-	landtest.Run(t, func(t *testing.T) land.Store { return open(t) })
+	landtest.Run(t, func(t *testing.T) landtest.Store { return open(t) })
 }
 
 func TestMirrorStoreConformance(t *testing.T) {
@@ -48,5 +46,5 @@ func TestUserTokenStoreConformance(t *testing.T) {
 
 func TestKeyStoreConformance(t *testing.T) {
 	t.Parallel()
-	devicekeytest.Run(t, func(t *testing.T) devicekey.Store { return open(t) })
+	devicekeytest.Run(t, func(t *testing.T) devicekeytest.Store { return open(t) })
 }

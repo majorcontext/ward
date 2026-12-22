@@ -2,7 +2,7 @@ package mottegrant
 
 import (
 	"context"
-	"strings"
+	"encoding/json"
 	"sync"
 	"time"
 
@@ -22,12 +22,13 @@ type Signer struct {
 
 // The expiry is on the wall clock, because motte checks it on its own clock, so an injected clock must not move it.
 func (s Signer) Mint(scope grant.Scope, repo, subject string, refs ...string) (string, time.Time, error) {
-	return s.mint(time.Now(), scope, repo, subject, refs...)
+	return s.mint(time.Now(), grant.Claims{Scope: scope, Repo: repo, Refs: refs, Subject: subject})
 }
 
-func (s Signer) mint(now time.Time, scope grant.Scope, repo, subject string, refs ...string) (string, time.Time, error) {
+func (s Signer) mint(now time.Time, c grant.Claims) (string, time.Time, error) {
 	exp := now.Add(grant.ShortLife)
-	tok, err := grant.Signer{Kid: s.Kid, Key: s.Key}.Mint(grant.Claims{Scope: scope, Repo: repo, Refs: refs, Subject: subject, Exp: exp.Unix()})
+	c.Exp = exp.Unix()
+	tok, err := grant.Signer{Kid: s.Kid, Key: s.Key}.Mint(c)
 	return tok, exp, err
 }
 
@@ -46,8 +47,22 @@ type cached struct {
 }
 
 func (c *Cache) Source(scope grant.Scope, repo, subject string, refs ...string) func(context.Context) (string, error) {
-	key := strings.Join(append([]string{string(scope), repo, subject}, refs...), "\x00")
+	return c.source(grant.Claims{Scope: scope, Repo: repo, Refs: refs, Subject: subject})
+}
+
+// MergeSource names no person when by is nil.
+func (c *Cache) MergeSource(repo, subject string, by *grant.OnBehalf, refs ...string) func(context.Context) (string, error) {
+	return c.source(grant.Claims{Scope: grant.ScopeMerge, Repo: repo, Refs: refs, Subject: subject, OnBehalf: by})
+}
+
+// source keys the cache by every claim but the expiry, so a grant that names one person is never given for another.
+func (c *Cache) source(claims grant.Claims) func(context.Context) (string, error) {
 	return func(context.Context) (string, error) {
+		raw, err := json.Marshal(claims)
+		if err != nil {
+			return "", err
+		}
+		key := string(raw)
 		c.mu.Lock()
 		defer c.mu.Unlock()
 		now := time.Now()
@@ -57,7 +72,7 @@ func (c *Cache) Source(scope grant.Scope, repo, subject string, refs ...string) 
 		if g, ok := c.grants[key]; ok && now.Sub(g.signed) <= Reuse {
 			return g.tok, nil
 		}
-		tok, _, err := c.Signer.mint(now, scope, repo, subject, refs...)
+		tok, _, err := c.Signer.mint(now, claims)
 		if err != nil {
 			return "", err
 		}

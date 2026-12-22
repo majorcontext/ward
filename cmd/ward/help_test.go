@@ -22,6 +22,7 @@ func TestHelpExitsZeroAndBadFlagExitsTwo(t *testing.T) {
 			return runKey(context.Background(), append([]string{"add"}, a...), env, time.Now, strings.NewReader(""), o, e)
 		},
 		"login":  func(a []string, o, e io.Writer) int { return runLogin(context.Background(), a, env, time.Now, o, e) },
+		"audit":  func(a []string, o, e io.Writer) int { return runAudit(context.Background(), a, env, time.Now, o, e) },
 		"check":  func(a []string, o, e io.Writer) int { return runLocalCheck(context.Background(), a, time.Now, o, e) },
 		"runner": func(a []string, o, e io.Writer) int { return runRunnerInstall(a, o, e) },
 		"keygen": runKeygen,

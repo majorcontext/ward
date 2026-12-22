@@ -34,8 +34,18 @@ func insertKey(ctx context.Context, tx stmtTx, k meta.Key) error {
 	return meta.ErrExists
 }
 
-func (s *Store) CreateKey(ctx context.Context, k meta.Key) error {
-	return s.tx(ctx, func(tx stmtTx) error { return insertKey(ctx, tx, k) })
+func auditKey(ctx context.Context, tx stmtTx, at time.Time, e meta.AuditEntry) error {
+	e.At = at
+	return insertAudit(ctx, tx, e)
+}
+
+func (s *Store) CreateKey(ctx context.Context, k meta.Key, actor meta.Actor) error {
+	return s.tx(ctx, func(tx stmtTx) error {
+		if err := insertKey(ctx, tx, k); err != nil {
+			return err
+		}
+		return auditKey(ctx, tx, k.CreatedAt, meta.KeyAudit(meta.KeyAddRoute, meta.KeyAdded, k.Kid, actor))
+	})
 }
 
 func (s *Store) Keys(ctx context.Context) ([]meta.Key, error) {
@@ -61,18 +71,22 @@ func (s *Store) Keys(ctx context.Context) ([]meta.Key, error) {
 	return out, rows.Err()
 }
 
-func (s *Store) RevokeKey(ctx context.Context, kid string, at time.Time) error {
+func (s *Store) RevokeKey(ctx context.Context, kid string, at time.Time, actor meta.Actor) error {
 	return s.tx(ctx, func(tx stmtTx) error {
 		res, err := tx.ExecContext(ctx, `UPDATE keys SET revoked_at = CASE WHEN revoked_at = 0 THEN ? ELSE revoked_at END WHERE kid = ?`, micro(at), kid)
 		if err != nil {
 			return err
 		}
-		if n, err := res.RowsAffected(); err != nil || n > 0 {
+		n, err := res.RowsAffected()
+		if err == nil && n == 0 {
+			if !meta.IsAgentKid(kid) {
+				return meta.ErrNotFound
+			}
+			err = insertKey(ctx, tx, meta.Key{Kid: kid, Class: meta.KeyAgent, CreatedAt: at, RevokedAt: at})
+		}
+		if err != nil {
 			return err
 		}
-		if !meta.IsAgentKid(kid) {
-			return meta.ErrNotFound
-		}
-		return insertKey(ctx, tx, meta.Key{Kid: kid, Class: meta.KeyAgent, CreatedAt: at, RevokedAt: at})
+		return auditKey(ctx, tx, at, meta.KeyAudit(meta.KeyRevokeRoute, meta.KeyRevoked, kid, actor))
 	})
 }

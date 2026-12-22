@@ -20,6 +20,7 @@ import (
 	"go.majorcontext.com/ward/internal/check"
 	"go.majorcontext.com/ward/internal/mottediff"
 	statesqlite "go.majorcontext.com/ward/internal/state/sqlite"
+	"go.majorcontext.com/ward/internal/token"
 	"go.majorcontext.com/ward/runnerdiff"
 	"go.majorcontext.com/ward/runnerdiff/runnerdifftest"
 	"go.majorcontext.com/ward/runnerproto"
@@ -288,12 +289,23 @@ func TestLandResumesAfterARestartWithoutAskingAgain(t *testing.T) {
 	req := run.next()
 	h.awaitLand(p, l.ID, "checking")
 	p.stop()
+	db, err := sql.Open("sqlite", "file:"+filepath.Join(h.dataDir, "state.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = db.ExecContext(t.Context(), `UPDATE lands SET body = json_remove(body, '$.actor')`)
+	if err = errors.Join(err, db.Close()); err != nil {
+		t.Fatal(err)
+	}
 
 	p = h.startWard(wardOpts{noMirror: true, runner: run})
 	p.answer(req, "pass", "ok")
 	done := h.awaitLand(p, l.ID, "landed")
 	if h.treeOf(h.mainTip()) != req.Tree || done.Tree != req.Tree {
 		t.Fatalf("land = %+v", done)
+	}
+	if code, out := p.do("GET", "/v1/audit", h.token(token.ScopeOperator, ""), nil, nil); code != http.StatusOK || !strings.Contains(string(out), `"result":"landed","principal":"",`) {
+		t.Errorf("audit of a land that an earlier release stored = %d %s, want one row with no principal", code, out)
 	}
 	for _, again := range run.extra() {
 		if again.RequestID != req.RequestID {

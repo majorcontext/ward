@@ -185,21 +185,21 @@ func (s *Service) judge(ctx context.Context, repo string, ms []*member) (pass in
 }
 
 // land is step 5. It stores the call before it sends it, so that a restart repeats the same call.
-func (s *Service) land(ctx context.Context, merger *client.Client, l *Land, base, head string, branchGen int64) outcome {
+func (s *Service) land(ctx context.Context, l *Land, base, head string, branchGen int64) outcome {
 	l.Attempt++
 	l.Call = &Call{Base: base, Head: head, Tree: l.Tree, BranchGen: branchGen}
 	if err := s.save(ctx, l, Landing); err != nil {
 		return s.storeFailure(ctx, err)
 	}
-	return s.send(ctx, merger, l)
+	return s.send(ctx, l)
 }
 
 // send is the land call of motte. Motte moves the ref only when the tree of the land is the tree that the checks judged,
 // and it answers a repeat of the same id with the first result.
-func (s *Service) send(ctx context.Context, merger *client.Client, l *Land) outcome {
+func (s *Service) send(ctx context.Context, l *Land) outcome {
 	c := l.Call
 	ctx, end := span(ctx, "ward.land.send", attribute.Int("attempt", l.Attempt))
-	res, err := merger.Land(ctx, l.Repo, api.LandRequest{ID: fmt.Sprintf("%s-%d", l.ID, l.Attempt), Ref: l.Ref, Base: c.Base, Head: c.Head, ExpectTree: c.Tree})
+	res, err := s.merger(l, l.Ref).Land(ctx, l.Repo, api.LandRequest{ID: fmt.Sprintf("%s-%d", l.ID, l.Attempt), Ref: l.Ref, Base: c.Base, Head: c.Head, ExpectTree: c.Tree})
 	end(err)
 	if err != nil && ctx.Err() == nil && noAnswer(err) {
 		return outcome{kind: retry, retryCode: CodeTimeout, keepCall: true}
@@ -256,14 +256,13 @@ func (s *Service) deletable(ctx context.Context, l *Land) bool {
 // finish deletes the branch of a landed land, and records the end. After a failed land it sets the lands of rest back to the
 // queue in the same transaction.
 func (s *Service) finish(ctx context.Context, l *Land, out outcome, rest ...*Land) error {
-	merger := s.client(grant.ScopeMerge, l.Repo, l.Branch)
 	if out.kind == landed {
 		l.Tip, l.Generation, l.FastForward, l.Commits = out.landed.Tip, out.landed.Generation, out.landed.FastForward, out.landed.Commits
 		if l.Commits == nil {
 			l.Commits = []api.LandedCommit{}
 		}
 		if l.DeleteBranch && s.deletable(ctx, l) {
-			err := merger.DeleteRef(ctx, l.Branch, out.branchGen)
+			err := s.merger(l, l.Branch).DeleteRef(ctx, l.Branch, out.branchGen)
 			if l.BranchDeleted = err == nil; err != nil {
 				s.log.Warn("land: the branch stays", "land", l.ID, "branch", l.Branch, "error", err.Error())
 			}

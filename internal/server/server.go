@@ -19,6 +19,7 @@ import (
 	"go.majorcontext.com/motte/api"
 	registry "go.majorcontext.com/motte/identity/devicekey"
 
+	"go.majorcontext.com/ward/internal/audit"
 	"go.majorcontext.com/ward/internal/check"
 	"go.majorcontext.com/ward/internal/dispatch/pull"
 	"go.majorcontext.com/ward/internal/identity"
@@ -49,10 +50,11 @@ type Deps struct {
 	Verifier *token.Verifier
 	// Human, when set, also authenticates the land routes and the lists. A caller token is tried first.
 	Human identity.Authenticator
-	// Keys and KeyVerifier are set together. Keys serves the administration of device keys to an operator token.
+	// Keys, KeyVerifier and Audit are set together. Keys serves the administration of device keys to an operator token.
 	// KeyVerifier reads Keys, and authenticates POST /v1/lands and GET /v1/lands/{id} before Human.
 	Keys        devicekey.Store
 	KeyVerifier *registry.Verifier
+	Audit       audit.Store
 	// UserTokens, when set, serves the administration of per-user tokens to an operator token.
 	UserTokens usertoken.Store
 	Registry   *prometheus.Registry
@@ -105,6 +107,7 @@ func New(d Deps) *Server {
 		s.mux.HandleFunc("POST /v1/keys", s.createKey)
 		s.mux.HandleFunc("GET /v1/keys", s.listKeys)
 		s.mux.HandleFunc("DELETE /v1/keys/{kid}", s.revokeKey)
+		s.mux.HandleFunc("GET /v1/audit", s.listAudit)
 	}
 	s.mux.HandleFunc("POST "+runnerproto.LeasesPath, s.lease)
 	s.mux.HandleFunc("POST "+runnerproto.LeasesPath+"/{id}/renew", s.renew)
@@ -225,12 +228,17 @@ func (s *Server) authenticate(w http.ResponseWriter, r *http.Request) (token.Cla
 
 // operator returns true when the caller holds an operator token. Else it has written the answer.
 func (s *Server) operator(w http.ResponseWriter, r *http.Request) bool {
+	_, ok := s.operatorClaims(w, r)
+	return ok
+}
+
+func (s *Server) operatorClaims(w http.ResponseWriter, r *http.Request) (token.Claims, bool) {
 	c, ok := s.authenticate(w, r)
 	if ok && c.Scope != token.ScopeOperator {
 		writeError(w, codeForbidden, "forbidden")
-		return false
+		return c, false
 	}
-	return ok
+	return c, ok
 }
 
 func (s *Server) reset(w http.ResponseWriter, r *http.Request) {

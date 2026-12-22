@@ -4,6 +4,9 @@ import (
 	"testing"
 	"time"
 
+	"go.majorcontext.com/motte/meta"
+
+	"go.majorcontext.com/ward/internal/audit"
 	"go.majorcontext.com/ward/internal/check"
 	"go.majorcontext.com/ward/internal/land"
 	"go.majorcontext.com/ward/internal/prune"
@@ -13,10 +16,11 @@ type Store interface {
 	prune.Store
 	check.Store
 	land.Store
+	audit.Store
 }
 
-// Run checks that Prune drops what ended before the cutoff and keeps what is open or ended later: dropping an open request
-// loses work. newStore gets the clock that stamps the end of a land and the close of a request.
+// Run checks that Prune drops what ended before the cutoff and keeps what is open or ended later, and every audit row: dropping an
+// open request loses work. newStore gets the clock that stamps the end of a land and the close of a request.
 func Run(t *testing.T, newStore func(t *testing.T, now func() time.Time) Store) {
 	t.Helper()
 	ctx := t.Context()
@@ -81,6 +85,9 @@ func Run(t *testing.T, newStore func(t *testing.T, now func() time.Time) Store) 
 	}
 	if _, err := s.Prune(ctx, time.Unix(3000, 0)); err != nil {
 		t.Fatal(err)
+	}
+	if rows, _, err := s.Audit(ctx, meta.AuditFilter{}, "", 0); err != nil || len(rows) != 3 {
+		t.Errorf("audit after the prune of every land that ended = %+v, %v, want the 3 rows", rows, err)
 	}
 	if _, _, err := s.OpenRequest(ctx, check.Request{ID: "after", Repo: "r", Tree: "after", Hash: "h", Env: "e", Open: true}); err != nil {
 		t.Fatal(err)

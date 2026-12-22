@@ -65,7 +65,9 @@ func (s *Store) SaveLands(_ context.Context, ls ...land.Land) error {
 		for _, have := range s.lands {
 			if have.ID == l.ID {
 				if l.State.Ended() && !have.State.Ended() {
-					s.endedAt[l.ID] = s.now()
+					now := s.now()
+					s.endedAt[l.ID] = now
+					s.audit = append(s.audit, l.AuditEntry(now))
 				}
 				*have = l
 			}

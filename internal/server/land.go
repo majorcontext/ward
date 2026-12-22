@@ -85,6 +85,10 @@ func (s *Server) land(w http.ResponseWriter, r *http.Request) {
 		writeError(w, codeForbidden, "forbidden")
 		return
 	}
+	if len(c.Subject) > maxPrincipal {
+		writeError(w, codeInvalidBody, "the subject of the token is longer than 256 bytes")
+		return
+	}
 	if req.Ref == "" {
 		req.Ref = "main"
 	}
@@ -92,8 +96,9 @@ func (s *Server) land(w http.ResponseWriter, r *http.Request) {
 		writeError(w, codeInvalidBody, "id is 8 to 48 characters of a-z, A-Z, 0-9, _ and -, and begins with a letter or a digit")
 		return
 	}
+	asked := land.Request{ID: req.ID, Repo: req.Repo, Ref: req.Ref, Branch: req.Branch, Base: req.Base, DeleteBranch: req.DeleteBranch, Actor: actorOf(c)}
 	if req.ID != "" {
-		if l, ok, err := s.d.Land.Repeat(r.Context(), land.Request{ID: req.ID, Repo: req.Repo, Ref: req.Ref, Branch: req.Branch, Base: req.Base, DeleteBranch: req.DeleteBranch}); err != nil {
+		if l, ok, err := s.d.Land.Repeat(r.Context(), asked); err != nil {
 			s.landEnqueueError(w, err)
 			return
 		} else if ok {
@@ -110,7 +115,7 @@ func (s *Server) land(w http.ResponseWriter, r *http.Request) {
 		writeError(w, codeRefNotAllowed, "no pattern of the land configuration names the ref")
 		return
 	}
-	l, err := s.d.Land.Enqueue(r.Context(), land.Request{ID: req.ID, Repo: req.Repo, Ref: req.Ref, Branch: req.Branch, Base: req.Base, DeleteBranch: req.DeleteBranch})
+	l, err := s.d.Land.Enqueue(r.Context(), asked)
 	if err != nil {
 		s.landEnqueueError(w, err)
 		return

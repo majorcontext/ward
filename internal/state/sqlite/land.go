@@ -72,13 +72,18 @@ func (s *Store) SaveLands(ctx context.Context, ls ...land.Land) error {
 		return err
 	}
 	return s.tx(ctx, func(tx stmtTx) error {
+		now := s.now()
 		for _, l := range ls {
 			var key land.Key
-			err := tx.QueryRowContext(ctx, `SELECT repo, ref FROM lands WHERE id = ?`, l.ID).Scan(&key.Repo, &key.Ref)
+			var ended bool
+			err := tx.QueryRowContext(ctx, `SELECT repo, ref, ended FROM lands WHERE id = ?`, l.ID).Scan(&key.Repo, &key.Ref, &ended)
 			if err == nil && key != (land.Key{Repo: l.Repo, Ref: l.Ref}) {
 				return land.ErrKeyChanged
 			}
-			if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			if errors.Is(err, sql.ErrNoRows) {
+				continue
+			}
+			if err != nil {
 				return err
 			}
 			raw, err := json.Marshal(l)
@@ -86,8 +91,13 @@ func (s *Store) SaveLands(ctx context.Context, ls ...land.Land) error {
 				return err
 			}
 			if _, err := tx.ExecContext(ctx, `UPDATE lands SET ended = ?, ended_at = CASE WHEN ended = 0 AND ? = 1 THEN ? ELSE ended_at END, body = ? WHERE id = ?`,
-				l.State.Ended(), l.State.Ended(), micro(s.now()), string(raw), l.ID); err != nil {
+				l.State.Ended(), l.State.Ended(), micro(now), string(raw), l.ID); err != nil {
 				return err
+			}
+			if l.State.Ended() && !ended {
+				if err := insertAudit(ctx, tx, l.AuditEntry(now)); err != nil {
+					return err
+				}
 			}
 		}
 		return nil

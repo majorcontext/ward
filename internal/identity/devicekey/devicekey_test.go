@@ -11,9 +11,9 @@ import (
 	"go.majorcontext.com/motte/meta"
 	"go.majorcontext.com/motte/signing"
 
-	"go.majorcontext.com/ward/internal/devicekeytest"
 	"go.majorcontext.com/ward/internal/identity/devicekey"
 	"go.majorcontext.com/ward/internal/identity/identitytest"
+	"go.majorcontext.com/ward/internal/state/memory"
 	"go.majorcontext.com/ward/internal/token"
 )
 
@@ -44,7 +44,7 @@ func request(t *testing.T, k *signing.Private, kid, repo string, exp time.Time) 
 func enroll(t *testing.T, s devicekey.Store, scope string) (*signing.Private, string) {
 	t.Helper()
 	k, kid := generate(t, "dk_")
-	if err := s.CreateKey(t.Context(), meta.Key{Kid: kid, Principal: "dev@example.test", Public: k.Public().Raw(), Class: meta.KeyEnclave, Scopes: []string{scope}, Repos: []string{identitytest.RepoA}}); err != nil {
+	if err := s.CreateKey(t.Context(), meta.Key{Kid: kid, Principal: "dev@example.test", Public: k.Public().Raw(), Class: meta.KeyEnclave, Scopes: []string{scope}, Repos: []string{identitytest.RepoA}}, meta.Actor{}); err != nil {
 		t.Fatal(err)
 	}
 	return k, kid
@@ -53,7 +53,7 @@ func enroll(t *testing.T, s devicekey.Store, scope string) (*signing.Private, st
 func TestConformance(t *testing.T) {
 	t.Parallel()
 	identitytest.Run(t, func(t *testing.T) identitytest.Fixture {
-		store := &devicekeytest.Mem{}
+		store := memory.New()
 		k, kid := enroll(t, store, "land")
 		other, _ := generate(t, "dk_")
 		signed := func(by *signing.Private, exp time.Time) func(string) *http.Request {
@@ -62,7 +62,7 @@ func TestConformance(t *testing.T) {
 		return identitytest.Fixture{Auth: devicekey.Authenticator{Keys: &registry.Verifier{Keys: store, Now: clock}, Now: clock},
 			Valid: signed(k, now.Add(devicekey.MaxLife)), Expired: signed(k, now), Forged: signed(other, now.Add(time.Minute)),
 			Revoked: func(repo string) *http.Request {
-				if err := store.RevokeKey(t.Context(), kid, now); err != nil {
+				if err := store.RevokeKey(t.Context(), kid, now, meta.Actor{}); err != nil {
 					t.Fatal(err)
 				}
 				return request(t, k, kid, repo, now.Add(time.Minute))
@@ -74,7 +74,7 @@ func TestConformance(t *testing.T) {
 // its token must never reach them.
 func TestClaimsNameThePrincipalAndTheKeysThatSigned(t *testing.T) {
 	t.Parallel()
-	store := &devicekeytest.Mem{}
+	store := memory.New()
 	device, dk := enroll(t, store, "land")
 	agent, ak := generate(t, "ak_")
 	delegation, err := grant.MintDelegation(device, grant.Delegation{Kid: dk, AgentKey: base64.StdEncoding.EncodeToString(agent.Public().Raw()), AgentKid: ak,

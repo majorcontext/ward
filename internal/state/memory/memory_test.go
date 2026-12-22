@@ -4,9 +4,10 @@ import (
 	"testing"
 	"time"
 
+	"go.majorcontext.com/ward/internal/audit/audittest"
 	"go.majorcontext.com/ward/internal/check"
 	"go.majorcontext.com/ward/internal/check/checktest"
-	"go.majorcontext.com/ward/internal/land"
+	"go.majorcontext.com/ward/internal/devicekeytest"
 	"go.majorcontext.com/ward/internal/land/landtest"
 	"go.majorcontext.com/ward/internal/mirror"
 	"go.majorcontext.com/ward/internal/mirror/mirrortest"
@@ -21,7 +22,7 @@ func TestCheckStoreConformance(t *testing.T) {
 
 func TestLandStoreConformance(t *testing.T) {
 	t.Parallel()
-	landtest.Run(t, func(*testing.T) land.Store { return memory.New() })
+	landtest.Run(t, func(*testing.T) landtest.Store { return memory.New() })
 }
 
 func TestMirrorStoreConformance(t *testing.T) {
@@ -32,4 +33,14 @@ func TestMirrorStoreConformance(t *testing.T) {
 func TestPruneStoreConformance(t *testing.T) {
 	t.Parallel()
 	prunetest.Run(t, func(_ *testing.T, now func() time.Time) prunetest.Store { return memory.New(memory.WithClock(now)) })
+}
+
+func TestKeyStoreConformance(t *testing.T) {
+	t.Parallel()
+	devicekeytest.Run(t, func(*testing.T) devicekeytest.Store { return memory.New() })
+}
+
+func TestAuditStoreConformance(t *testing.T) {
+	t.Parallel()
+	audittest.Run(t, func(_ *testing.T, now func() time.Time) audittest.Store { return memory.New(memory.WithClock(now)) })
 }

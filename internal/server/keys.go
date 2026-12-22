@@ -26,7 +26,8 @@ func viewOfKey(k meta.Key) api.Key {
 }
 
 func (s *Server) createKey(w http.ResponseWriter, r *http.Request) {
-	if !s.operator(w, r) {
+	c, ok := s.operatorClaims(w, r)
+	if !ok {
 		return
 	}
 	var req api.CreateKeyRequest
@@ -45,7 +46,7 @@ func (s *Server) createKey(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	k := meta.Key{Kid: signing.KeyID("dk_", pub), Principal: req.Principal, Public: raw, Class: class, Scopes: req.Scopes, Repos: req.Repos, CreatedAt: s.d.Now()}
-	switch err := s.d.Keys.CreateKey(r.Context(), k); {
+	switch err := s.d.Keys.CreateKey(r.Context(), k, actorOf(c)); {
 	case err == nil:
 		s.reloadKeys(r)
 		writeJSON(w, http.StatusCreated, api.CreateKeyResponse{Kid: k.Kid, Key: viewOfKey(k)})
@@ -75,7 +76,8 @@ func (s *Server) listKeys(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) revokeKey(w http.ResponseWriter, r *http.Request) {
-	if !s.operator(w, r) {
+	c, ok := s.operatorClaims(w, r)
+	if !ok {
 		return
 	}
 	kid := r.PathValue("kid")
@@ -83,7 +85,7 @@ func (s *Server) revokeKey(w http.ResponseWriter, r *http.Request) {
 		writeError(w, codeInvalidBody, "the kid is too long")
 		return
 	}
-	switch err := s.d.Keys.RevokeKey(r.Context(), kid, s.d.Now()); {
+	switch err := s.d.Keys.RevokeKey(r.Context(), kid, s.d.Now(), actorOf(c)); {
 	case err == nil:
 		s.reloadKeys(r)
 		w.WriteHeader(http.StatusNoContent)

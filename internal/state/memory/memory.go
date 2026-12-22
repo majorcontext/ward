@@ -8,7 +8,11 @@ import (
 	"sync"
 	"time"
 
+	"go.majorcontext.com/motte/meta"
+
+	"go.majorcontext.com/ward/internal/audit"
 	"go.majorcontext.com/ward/internal/check"
+	"go.majorcontext.com/ward/internal/identity/devicekey"
 	"go.majorcontext.com/ward/internal/land"
 	"go.majorcontext.com/ward/internal/mirror"
 )
@@ -17,6 +21,9 @@ var (
 	_ mirror.Store = (*Store)(nil)
 	_ check.Store  = (*Store)(nil)
 	_ land.Store   = (*Store)(nil)
+
+	_ devicekey.Store = (*Store)(nil)
+	_ audit.Store     = (*Store)(nil)
 )
 
 type refKey struct{ mirror, ref string }
@@ -45,6 +52,8 @@ type Store struct {
 	leases   []lease
 
 	lands []*land.Land
+	keys  []meta.Key
+	audit []meta.AuditEntry
 
 	now      func() time.Time
 	closedAt map[string]time.Time

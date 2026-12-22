@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -147,6 +148,24 @@ func TestKeyCommandAddsListsAndRevokesAKey(t *testing.T) {
 		code := runKey(t.Context(), c.args, func(k string) string { return env[k] }, time.Now, strings.NewReader(c.stdin), &out, &errOut)
 		if code != c.code || !strings.HasPrefix(out.String(), c.out) || c.out == "" && out.Len() > 0 {
 			t.Errorf("ward key %s: exit %d, stdout %q, stderr %q, want exit %d and %q", c.args[0], code, out.String(), errOut.String(), c.code, c.out)
+		}
+	}
+	for _, c := range []struct {
+		args []string
+		want []string
+	}{
+		{[]string{"--principal", "c", "--since", "1h"}, []string{"key-revoke    " + kid + "  revoked  c", "key-add       " + kid + "  added    c"}},
+		{[]string{"--principal", "c", "--repo", h.repo}, nil},
+	} {
+		var out, errOut bytes.Buffer
+		code := runAudit(t.Context(), c.args, func(k string) string { return env[k] }, time.Now, &out, &errOut)
+		var got []string
+		for line := range strings.Lines(out.String()) {
+			_, row, _ := strings.Cut(line, "  ")
+			got = append(got, strings.TrimSpace(row))
+		}
+		if code != 0 || !slices.Equal(got, c.want) {
+			t.Errorf("ward audit %q: exit %d, rows %q, stderr %q, want %q", c.args, code, got, errOut.String(), c.want)
 		}
 	}
 }

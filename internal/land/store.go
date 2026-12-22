@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"go.majorcontext.com/motte/api"
+	"go.majorcontext.com/motte/meta"
 
 	"go.majorcontext.com/ward/internal/check"
 	"go.majorcontext.com/ward/wardapi"
@@ -71,6 +72,18 @@ type Land struct {
 	Attempt       int                `json:"attempt"`
 	Call          *Call              `json:"call,omitempty"`
 	Trial         *Trial             `json:"trial,omitempty"`
+	// Actor made the request. It is zero for a land that an earlier release stored.
+	Actor meta.Actor `json:"actor,omitzero"`
+}
+
+// AuditEntry returns the audit row of a land that ended at the time at: its result is landed, or the code of the failure.
+func (l Land) AuditEntry(at time.Time) meta.AuditEntry {
+	e := meta.LandAudit(l.Repo, l.Ref, l.Actor)
+	e.At, e.Result = at, string(l.State)
+	if l.Error != nil {
+		e.Result = string(l.Error.Code)
+	}
+	return e
 }
 
 type Trial struct {
@@ -109,6 +122,7 @@ type Store interface {
 	NextLands(ctx context.Context, key Key, n int) ([]Land, error)
 	// SaveLands writes the lands of one queue key in one transaction: all of them change, or none. It changes none and returns
 	// ErrBatchKeys when the lands name more than one key, and ErrKeyChanged when a land names another key than the stored land.
+	// The first save that ends a land stores its AuditEntry in the same transaction. A later save of it stores none.
 	SaveLands(ctx context.Context, ls ...Land) error
 	// UnfinishedKeys returns the key of every land that has not ended.
 	UnfinishedKeys(ctx context.Context) ([]Key, error)

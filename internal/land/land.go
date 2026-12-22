@@ -22,6 +22,7 @@ import (
 	"go.majorcontext.com/motte/api"
 	"go.majorcontext.com/motte/client"
 	"go.majorcontext.com/motte/grant"
+	"go.majorcontext.com/motte/meta"
 	"go.majorcontext.com/motte/signing"
 
 	"go.majorcontext.com/ward/internal/check"
@@ -146,6 +147,8 @@ type Request struct {
 	Branch       string
 	Base         string
 	DeleteBranch bool
+	// Actor made the request. A repeat of an ID keeps the actor of the first request.
+	Actor meta.Actor
 }
 
 // Service accepts lands and runs the queue of each (repo, ref).
@@ -280,7 +283,7 @@ func (s *Service) Enqueue(ctx context.Context, req Request) (Land, error) {
 	if err := s.refuse(ctx, req); err != nil {
 		return Land{}, err
 	}
-	l := Land{ID: id, Repo: req.Repo, Ref: req.Ref, Branch: req.Branch, Base: req.Base, DeleteBranch: req.DeleteBranch, State: Queued, Checks: []CheckState{}}
+	l := Land{ID: id, Repo: req.Repo, Ref: req.Ref, Branch: req.Branch, Base: req.Base, DeleteBranch: req.DeleteBranch, State: Queued, Checks: []CheckState{}, Actor: req.Actor}
 	ctx, end := span(ctx, "ward.land.enqueue", attribute.String("land_id", l.ID))
 	s.queued.Store(l.ID, s.clock.Now())
 	err := s.store.InsertLand(ctx, l)
@@ -455,8 +458,7 @@ func (s *Service) run(ctx context.Context, wk workflow.Key) (workflow.Next, erro
 func (s *Service) step(ctx context.Context, k Key, ls []Land) error {
 	if ls[0].State == Landing && ls[0].Call != nil {
 		ctx, end := span(ctx, "ward.land.resume", append(s.waited(ls[0]), attribute.String("land_id", ls[0].ID))...)
-		merger := s.client(grant.ScopeMerge, k.Repo, k.Ref)
-		err := s.conclude(ctx, &ls[0], s.send(ctx, merger, &ls[0]), checking(ls[1:])...)
+		err := s.conclude(ctx, &ls[0], s.send(ctx, &ls[0]), checking(ls[1:])...)
 		end(err)
 		return err
 	}
@@ -479,6 +481,15 @@ func (s *Service) client(scope grant.Scope, repo string, refs ...string) *client
 		opts = append(opts, client.WithBudget(cmp.Or(s.cfg.ReadBudget, DefaultReadBudget)))
 	}
 	return client.New(s.cfg.URL, s.grants.Source(scope, repo, "ward", refs...), opts...)
+}
+
+// merger returns a client that moves ref for the land l. Its grant names the actor of l, so motte records who landed.
+func (s *Service) merger(l *Land, ref string) *client.Client {
+	var by *grant.OnBehalf
+	if a := l.Actor; a.Principal != "" {
+		by = &grant.OnBehalf{Principal: a.Principal, Device: a.Device, Agent: a.Agent, Label: a.Label}
+	}
+	return client.New(s.cfg.URL, s.grants.MergeSource(l.Repo, "ward", by, ref))
 }
 
 func checking(ls []Land) []*Land {

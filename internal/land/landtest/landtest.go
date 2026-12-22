@@ -8,6 +8,9 @@ import (
 	"slices"
 	"testing"
 
+	"go.majorcontext.com/motte/meta"
+
+	"go.majorcontext.com/ward/internal/audit"
 	"go.majorcontext.com/ward/internal/land"
 )
 
@@ -19,8 +22,14 @@ func ids(ls []land.Land) []string {
 	return out
 }
 
+// Store is a store of lands and the trail of the lands that ended.
+type Store interface {
+	land.Store
+	audit.Store
+}
+
 // Run runs the suite on a new Store from newStore for each case.
-func Run(t *testing.T, newStore func(t *testing.T) land.Store) {
+func Run(t *testing.T, newStore func(t *testing.T) Store) {
 	ctx := context.Background()
 	mk := func(id, repo, ref string) land.Land {
 		return land.Land{ID: id, Repo: repo, Ref: ref, Branch: "b", State: land.Queued, Checks: []land.CheckState{{Name: "static"}}}
@@ -123,6 +132,41 @@ func Run(t *testing.T, newStore func(t *testing.T) land.Store) {
 		}
 		if got, _, _ := s.Land(ctx, "a"); got.State == land.Failed {
 			t.Fatal("the first land changed although the second failed")
+		}
+	})
+	t.Run("the first save that ends a land writes one audit row with its actor and its result", func(t *testing.T) {
+		s := newStore(t)
+		by := meta.Actor{Principal: "dev@example.test", Device: "dk_1", Agent: "ak_1", Label: "bot", Class: meta.KeyEnclave}
+		a, b, old, never := mk("a", "r", "main"), mk("b", "r", "main"), mk("old", "r", "main"), mk("never", "r", "main")
+		a.Actor, b.Actor, never.State = by, by, land.Landed
+		for _, l := range []land.Land{a, b, old} {
+			if err := s.InsertLand(ctx, l); err != nil {
+				t.Fatal(err)
+			}
+		}
+		a.State = land.Checking
+		if err := s.SaveLands(ctx, a, b); err != nil {
+			t.Fatal(err)
+		}
+		a.State, b.State, b.Error, old.State = land.Landed, land.Failed, &land.Error{Code: land.CodeConflict}, land.Landed
+		if err := errors.Join(s.SaveLands(ctx, a, b), s.SaveLands(ctx, a, b), s.SaveLands(ctx, old), s.SaveLands(ctx, never)); err != nil {
+			t.Fatal(err)
+		}
+		b.Error = &land.Error{Details: map[string]any{"x": make(chan int)}}
+		if err := s.SaveLands(ctx, a, b); err == nil {
+			t.Fatal("save lands stored a land that cannot be encoded")
+		}
+		rows, _, err := s.Audit(ctx, meta.AuditFilter{Repo: "r"}, "", 0)
+		got := map[string]meta.Actor{}
+		for _, e := range rows {
+			if e.ID == "" || e.At.IsZero() || e.Route != "land" || e.Ref != "main" || e.RequestID != "" {
+				t.Errorf("audit row = %+v", e)
+			}
+			got[e.Result+" "+e.Actor.Principal] = e.Actor
+		}
+		want := map[string]meta.Actor{"landed dev@example.test": by, "land_conflict dev@example.test": by, "landed ": {}}
+		if err != nil || len(rows) != 3 || !reflect.DeepEqual(got, want) {
+			t.Fatalf("audit = %+v, %v, want %+v: one row for each land that ended", rows, err, want)
 		}
 	})
 	t.Run("save lands refuses lands of two queue keys and changes none", func(t *testing.T) {
