@@ -142,9 +142,9 @@ func TestAuditNamesWhoLandedInWardAndInMotte(t *testing.T) {
 	for _, query := range []string{"since=yesterday", "cursor=nope", "limit=0", "limit=x"} {
 		send("GET", "/v1/audit?"+query, op, nil, http.StatusBadRequest)
 	}
-	for n, want := range map[int]int{256: http.StatusAccepted, 257: http.StatusBadRequest} {
-		if code, out := p.do("POST", "/v1/lands", sign(h.callerSK, "c", strings.Repeat("s", n), token.ScopeLand, h.repo), h.landBody("feature/d", nil), nil); code != want {
-			t.Errorf("land for a subject of %d bytes = %d %s, want %d", n, code, out, want)
+	for subject, want := range map[string]int{strings.Repeat("s", 256): http.StatusAccepted, strings.Repeat("s", 257): http.StatusBadRequest, "a\nb": http.StatusBadRequest} {
+		if code, out := p.do("POST", "/v1/lands", sign(h.callerSK, "c", subject, token.ScopeLand, h.repo), h.landBody("feature/d", nil), nil); code != want {
+			t.Errorf("land for the subject %q = %d %s, want %d", subject, code, out, want)
 		}
 	}
 	send("GET", "/v1/audit", h.landToken(h.repo), nil, http.StatusForbidden)
@@ -159,6 +159,9 @@ func TestAuditCommandPrintsEachPageBeforeItAsksForTheNext(t *testing.T) {
 	const row = "at  land  r  main  landed  p  dk_1  enclave  ak_1  bot\n"
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		page := api.AuditPage{Entries: []api.AuditEntry{{At: "at", Route: "land", Repo: "r", Ref: "main", Result: "landed", Principal: "p", Device: "dk_1", Class: "enclave", Agent: "ak_1", Label: "bot"}}}
+		if r.Header.Get("cf-access-token") != "a" {
+			t.Error("the request lacks the access token of the proxy")
+		}
 		if r.URL.Query().Get("cursor") == "" {
 			page.Cursor = "1.a"
 		} else if out.String() != row {
@@ -167,7 +170,7 @@ func TestAuditCommandPrintsEachPageBeforeItAsksForTheNext(t *testing.T) {
 		_ = json.NewEncoder(w).Encode(page)
 	}))
 	defer srv.Close()
-	env := map[string]string{"WARD_URL": srv.URL, "WARD_TOKEN": "t"}
+	env := map[string]string{"WARD_URL": srv.URL, "WARD_TOKEN": "t", "WARD_ACCESS_TOKEN": "a"}
 	if code := runAudit(t.Context(), nil, func(k string) string { return env[k] }, time.Now, &out, &errOut); code != 0 || out.String() != row+row {
 		t.Errorf("exit %d, stdout %q, stderr %q, want 0 and the row twice", code, out.String(), errOut.String())
 	}

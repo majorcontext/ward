@@ -194,6 +194,9 @@ func Save(path string, t Token) error {
 	return os.Rename(tmp, path)
 }
 
+// ErrExpired is the error of Load for a token that has expired.
+var ErrExpired = errors.New("the saved token expired: log in again")
+
 // Load reads the token at path. It refuses a token that is expired at now.
 func Load(path string, now time.Time) (Token, error) {
 	raw, err := os.ReadFile(path)
@@ -201,11 +204,11 @@ func Load(path string, now time.Time) (Token, error) {
 		return Token{}, err
 	}
 	var t Token
-	if err := json.Unmarshal(raw, &t); err != nil || t.Value == "" {
+	if err := json.Unmarshal(raw, &t); err != nil || t.Value == "" || t.Expires.IsZero() {
 		return Token{}, errors.New("the saved token is unreadable: log in again")
 	}
 	if !now.Before(t.Expires) {
-		return Token{}, errors.New("the saved token expired: log in again")
+		return Token{}, ErrExpired
 	}
 	return t, nil
 }

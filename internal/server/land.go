@@ -7,7 +7,9 @@ import (
 	"io"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
+	"unicode"
 
 	"go.majorcontext.com/motte/api"
 
@@ -85,8 +87,8 @@ func (s *Server) land(w http.ResponseWriter, r *http.Request) {
 		writeError(w, codeForbidden, "forbidden")
 		return
 	}
-	if len(c.Subject) > maxPrincipal {
-		writeError(w, codeInvalidBody, "the subject of the token is longer than 256 bytes")
+	if len(c.Subject) > maxPrincipal || strings.ContainsFunc(c.Subject, unicode.IsControl) {
+		writeError(w, codeInvalidBody, "the subject of the token is longer than 256 bytes or holds a control character")
 		return
 	}
 	if req.Ref == "" {

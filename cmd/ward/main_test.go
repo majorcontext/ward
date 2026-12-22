@@ -75,6 +75,9 @@ func memoryTemp() {
 }
 
 func TestMain(m *testing.M) {
+	if path := os.Getenv(signerKeyEnv); path != "" {
+		os.Exit(signAsHelper(path, os.Args[1:]))
+	}
 	memoryTemp()
 	debug.SetGCPercent(400)
 	dir, err := os.MkdirTemp("", "ward-askpass")

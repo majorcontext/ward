@@ -13,6 +13,10 @@ import (
 	"testing/iotest"
 	"testing/synctest"
 	"time"
+
+	"go.majorcontext.com/motte/signing"
+
+	"go.majorcontext.com/ward/internal/token"
 )
 
 type step func(*http.Request) (*http.Response, error)
@@ -59,7 +63,7 @@ func TestLandCommandReadsAnAcceptedLandAgainAndNeverSendsAPostAgain(t *testing.T
 		"dropped poll":          {queued, []step{drop, drop, landed}, 0, 4, "tip abc123\n"},
 		"bad gateway":           {queued, []step{resp(502, ""), resp(504, ""), landed}, 0, 4, "tip abc123\n"},
 		"cut off answer":        {queued, []step{resp(200, "cut"), landed}, 0, 3, "tip abc123\n"},
-		"cut off 401":           {queued, []step{resp(401, "cut"), landed}, 1, 2, "status 401"},
+		"cut off 401":           {queued, []step{resp(401, "cut"), landed}, 1, 2, "status 401 with no JSON body; land L1 may still finish"},
 		"dropped POST":          {drop, []step{landed}, 1, 1, "the request failed"},
 		"page with no land":     {queued, []step{resp(200, "<html>restarting</html>"), landed}, 0, 3, "tip abc123\n"},
 		"no land until the end": {queued, []step{resp(200, "<html>restarting</html>")}, 1, 0, "land L1"},
@@ -111,4 +115,64 @@ func TestLandCommandSendsTheBaseOfTheCallerAndNoBaseOutsideAGitWorkingTree(t *te
 			t.Errorf("args %q: exit %d, sent %s, want %s", args, code, got, want)
 		}
 	}
+}
+
+func TestLandCommandSignsEachRequestAndSendsTheEdgeHeadersToWardAlone(t *testing.T) {
+	t.Parallel()
+	agent, delegation := delegatedAgent(t)
+	other := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { t.Error("a redirect was followed") }))
+	defer other.Close()
+	clock, sent := time.Unix(2_000_000, 0), []string{}
+	now := func() time.Time { return clock }
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		c, err := token.VerifyWith(strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer "), now, func(kid string) (token.Key, bool) {
+			return token.Key{Public: agent.Public(), Scopes: []token.Scope{token.ScopeLand}}, kid == signing.KeyID("ak_", agent.Public())
+		})
+		if err != nil || c.Repo != "native:r" || c.Subject != "" || c.Exp > clock.Unix()+60 || r.Header.Get("Motte-Delegation") != delegation ||
+			r.Header.Get("Edge-Id") != "id" || r.Header.Get("Edge-Secret") != "a: b" || r.Header.Get("Content-Type") != "application/json" {
+			t.Errorf("%s: claims %+v, %v, headers %v", r.Method, c, err, r.Header)
+		}
+		clock = clock.Add(time.Minute)
+		if sent = append(sent, r.Method); len(sent) == 3 {
+			http.Redirect(w, r, other.URL, http.StatusTemporaryRedirect)
+			return
+		}
+		io.WriteString(w, `{"id":"L1","state":"queued"}`)
+	}))
+	defer srv.Close()
+	env := map[string]string{"WARD_URL": srv.URL, "WARD_AGENT_KEY_FILE": writeText(t, pemOf(t, agent)), "WARD_DELEGATION_FILE": writeText(t, delegation+"\n"),
+		"WARD_HEADERS_FILE": writeText(t, "Edge-Id: id\n\nedge-secret:a: b\nContent-Type: text/plain\n")}
+	var errOut bytes.Buffer
+	code := runLand(t.Context(), []string{"-C", t.TempDir(), "native:r", "b"}, func(k string) string { return env[k] }, now, io.Discard, &errOut)
+	if code != 1 || !slices.Equal(sent, []string{"POST", "GET", "GET"}) || !strings.Contains(errOut.String(), "status 307") {
+		t.Errorf("exit %d after %v: %s", code, sent, &errOut)
+	}
+}
+
+func TestLandCommandSignsAPollAgainWhenItsSignerWasTooSlow(t *testing.T) {
+	agent, delegation := delegatedAgent(t)
+	env := map[string]string{"WARD_URL": "http://ward.test", "WARD_AGENT_KEY_FILE": writeText(t, pemOf(t, agent)), "WARD_DELEGATION_FILE": writeText(t, delegation)}
+	dir := t.TempDir()
+	synctest.Test(t, func(t *testing.T) {
+		var sent, tokens []string
+		old := noRedirect.Transport
+		t.Cleanup(func() { noRedirect.Transport = old })
+		noRedirect.Transport = step(func(r *http.Request) (*http.Response, error) {
+			sent, tokens = append(sent, r.Method), append(tokens, r.Header.Get("Authorization"))
+			return resp(200, `{"id":"L1","state":"`+[]string{"queued", "landed"}[len(sent)-1]+`"}`)(r)
+		})
+		// The clock reads twice for each signature. The fourth read ends the first signature of the poll.
+		reads, now := 0, time.Now()
+		clock := func() time.Time {
+			if reads++; reads == 4 {
+				now = now.Add(time.Minute)
+			}
+			return now
+		}
+		var errOut bytes.Buffer
+		code := runLand(t.Context(), []string{"-C", dir, "native:r", "b"}, func(k string) string { return env[k] }, clock, io.Discard, &errOut)
+		if code != 0 || !slices.Equal(sent, []string{"POST", "GET"}) || tokens[0] == tokens[1] || !strings.Contains(errOut.String(), "the signer took longer") {
+			t.Errorf("exit %d after %v: %s", code, sent, &errOut)
+		}
+	})
 }

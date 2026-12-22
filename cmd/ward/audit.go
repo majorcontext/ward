@@ -42,14 +42,14 @@ func runAudit(ctx context.Context, args []string, getenv func(string) string, no
 	if d, err := time.ParseDuration(*since); err == nil {
 		*since = now().Add(-d).UTC().Format(time.RFC3339)
 	}
-	tok, err := credential(getenv, token.ScopeOperator, "", now())
+	from, err := newCaller(getenv, token.ScopeOperator, "", now)
 	if err != nil {
 		return fail(2, err)
 	}
 	q := url.Values{"principal": {*principal}, "kid": {*kid}, "repo": {*repo}, "since": {*since}, "limit": {strconv.Itoa(meta.MaxAuditPage)}}
 	w := tabwriter.NewWriter(stdout, 0, 4, 2, ' ', 0)
 	for more := true; more; more = q.Get("cursor") != "" {
-		raw, err := sendToken(ctx, http.MethodGet, strings.TrimRight(getenv("WARD_URL"), "/")+"/v1/audit?"+q.Encode(), tok, nil)
+		raw, err := sendToken(ctx, http.MethodGet, strings.TrimRight(getenv("WARD_URL"), "/")+"/v1/audit?"+q.Encode(), from, nil)
 		if err != nil {
 			return fail(1, err)
 		}

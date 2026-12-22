@@ -49,8 +49,19 @@ git push origin my-change
 WARD_URL=$WARD_URL WARD_TOKEN=WARD_TOKEN ward land REPO my-change
 ```
 
-`ward token list` shows the tokens and `ward token revoke ID` revokes one. `ward key add`, `list` and `revoke` manage the registry of device keys, which sign a token for each request instead (see `docs/architecture.md`, Human identity). `ward audit` prints who landed and who changed a key. `git push` writes a branch and never a protected `main`: only `ward land` lands a branch.
+`ward token list` shows the tokens and `ward token revoke ID` revokes one. `ward key add`, `list` and `revoke` manage the registry of device keys, which sign a token for each request instead (see `docs/architecture.md`, Human identity). `ward audit` prints who landed and who changed a key.
 
-A deployment that trusts an OIDC issuer (`WARD_OIDC_*`) lets you sign in without a token: `WARD_OIDC_ISSUER=ISSUER WARD_OIDC_CLIENT_ID=ID ward login` runs the OAuth device flow and saves the token with mode 0600, and `ward land` uses it. An identity-aware proxy that signs a JWT in its own header, such as Cloudflare Access, is one configuration of the same verifier (see `docs/architecture.md`, Human identity). Behind such a proxy, `ward land` sends `WARD_ACCESS_TOKEN` in the header `WARD_ACCESS_HEADER` (default `cf-access-token`) and needs no other credential. ward serves TLS itself when `WARD_TLS_CERT` and `WARD_TLS_KEY` are set.
+With a registered key, `ward land` needs no token and no browser. It signs a token of 60 seconds for each request:
+
+```
+WARD_URL=$WARD_URL WARD_SIGNER=motte-key ward land REPO my-change
+WARD_URL=$WARD_URL WARD_AGENT_KEY_FILE=agent.key WARD_DELEGATION_FILE=agent.delegation ward land REPO my-change
+```
+
+The first line signs with a device key that an external signer holds, such as `motte-key` of motte, which is the default on macOS. The second line signs as an agent, with a delegation of the scope `land` that a device key signed. `WARD_HEADERS_FILE` names a file of `Name: value` lines that `ward land`, `ward token`, `ward key` and `ward audit` add to every request, for a proxy at the edge that wants a header of its own. `docs/architecture.md`, Client credentials, gives the order of the credentials.
+
+`git push` writes a branch and never a protected `main`: only `ward land` lands a branch.
+
+A deployment that trusts an OIDC issuer (`WARD_OIDC_*`) lets you sign in without a token: `WARD_OIDC_ISSUER=ISSUER WARD_OIDC_CLIENT_ID=ID ward login` runs the OAuth device flow and saves the token with mode 0600, and `ward land` uses it. An identity-aware proxy that signs a JWT in its own header, such as Cloudflare Access, is one configuration of the same verifier (see `docs/architecture.md`, Human identity). Behind such a proxy, `ward land` and the operator commands send `WARD_ACCESS_TOKEN` in the header `WARD_ACCESS_HEADER` (default `cf-access-token`), and `ward land` needs no other credential. ward serves TLS itself when `WARD_TLS_CERT` and `WARD_TLS_KEY` are set.
 
 A box that runs the same commands is an optional place to work. The local loop needs no box.

@@ -43,7 +43,7 @@ trustedKeys: []
 trustedKeysSecret:
   name: ""
   key: trusted-keys.json
-# acceptWD1 keeps the verification of wd1 tokens for the keys of trustedKeysWD1 (same entry format as trustedKeys). New tokens are wd2. Before an upgrade, copy the entries of trustedKeys that still sign wd1 tokens here, because an empty list refuses them.
+# acceptWD1 keeps the verification of wd1 tokens for the keys of trustedKeysWD1 (same entry format as trustedKeys). New tokens are wd2. Before an upgrade, copy the entries of trustedKeys (or of the list in trustedKeysSecret) that still sign wd1 tokens here, because an empty list refuses them. Upgrade ward before runner.image, because an earlier ward refuses the wd2 tokens of a later runner.
 acceptWD1: true
 trustedKeysWD1: []
 

@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -14,14 +13,11 @@ import (
 	"strings"
 	"time"
 
-	"go.majorcontext.com/ward/internal/config"
-	"go.majorcontext.com/ward/internal/devicelogin"
 	"go.majorcontext.com/ward/internal/token"
 	"go.majorcontext.com/ward/wardapi"
 )
 
 const (
-	landTokenLife = time.Hour
 	landWaitSecs  = 60
 	maxLandAnswer = 1 << 20
 	// landReadLimit bounds one read of a land: the wait, and a margin for the answer.
@@ -33,30 +29,6 @@ const (
 	// landRetryLast is the time that the last read of the window gets.
 	landRetryLast = time.Second
 )
-
-// credential returns WARD_TOKEN, or a token of scope for repo that it signs with the key file of WARD_KEY_FILE and WARD_KID, or
-// the token that `ward login` saved. It returns no token when only WARD_ACCESS_TOKEN is set: the proxy then proves the identity.
-func credential(getenv func(string) string, scope token.Scope, repo string, now time.Time) (string, error) {
-	if tok := getenv("WARD_TOKEN"); tok != "" {
-		return tok, nil
-	}
-	if getenv("WARD_KEY_FILE") != "" && getenv("WARD_KID") != "" {
-		key, err := config.ReadPrivateKey(getenv("WARD_KEY_FILE"))
-		if err != nil {
-			return "", fmt.Errorf("WARD_KEY_FILE: %w", err)
-		}
-		return token.Signer{Kid: getenv("WARD_KID"), Key: key}.Mint(token.Claims{Scope: scope, Repo: repo, Subject: "ward-cli", Exp: now.Add(landTokenLife).Unix()})
-	}
-	if path, err := devicelogin.DefaultPath("ward"); err == nil {
-		if t, err := devicelogin.Load(path, now); err == nil {
-			return t.Value, nil
-		}
-	}
-	if getenv("WARD_ACCESS_TOKEN") != "" {
-		return "", nil
-	}
-	return "", errors.New("set WARD_TOKEN, or WARD_KEY_FILE and WARD_KID, or WARD_ACCESS_TOKEN, or run ward login")
-}
 
 // accessHeader returns the header and value of WARD_ACCESS_TOKEN, the credential of an identity-aware proxy in front of ward.
 // WARD_ACCESS_HEADER names the header. The default cf-access-token is the one that Cloudflare Access reads.
@@ -107,7 +79,7 @@ func runLand(ctx context.Context, args []string, getenv func(string) string, now
 		return 2
 	}
 	repo, branch := fs.Arg(0), fs.Arg(1)
-	tok, err := credential(getenv, token.ScopeLand, repo, now())
+	from, err := newCaller(getenv, token.ScopeLand, repo, now)
 	if err != nil {
 		fmt.Fprintln(stderr, "ward land:", err)
 		return 2
@@ -121,8 +93,7 @@ func runLand(ctx context.Context, args []string, getenv func(string) string, now
 			}
 		}
 	}
-	c := &landClient{base: strings.TrimRight(getenv("WARD_URL"), "/"), tok: tok}
-	c.accessName, c.accessValue = accessHeader(getenv)
+	c := &landClient{base: strings.TrimRight(getenv("WARD_URL"), "/"), caller: from}
 	body, _ := json.Marshal(wardapi.LandRequest{Repo: repo, Ref: *ref, Branch: branch, Base: base, DeleteBranch: *del})
 	cur, code := c.call(ctx, http.MethodPost, "/v1/lands", body, stderr)
 	if code != 0 {
@@ -163,6 +134,7 @@ func runLand(ctx context.Context, args []string, getenv func(string) string, now
 func (c *landClient) poll(ctx context.Context, id, path string, stderr io.Writer) (wardapi.Land, int) {
 	var deadline time.Time
 	pause := landRetryFirst
+	goesOn := fmt.Sprintf("land %s may still finish: read GET /v1/lands/%s on WARD_URL to see its state", id, id)
 	for {
 		limit := landReadLimit
 		if !deadline.IsZero() {
@@ -173,14 +145,14 @@ func (c *landClient) poll(ctx context.Context, id, path string, stderr io.Writer
 			return out, 0
 		}
 		if !fail.transient {
-			fmt.Fprintln(stderr, "ward land:", fail.msg)
+			fmt.Fprintf(stderr, "ward land: %s; %s\n", fail.msg, goesOn)
 			return wardapi.Land{}, fail.exit
 		}
 		if deadline.IsZero() {
 			deadline = time.Now().Add(landRetryWindow)
 		}
 		if ctx.Err() != nil || time.Until(deadline) <= landRetryLast {
-			fmt.Fprintf(stderr, "ward land: lost contact with the server (%s); land %s may still finish: read GET /v1/lands/%s on WARD_URL to see its state\n", fail.msg, id, id)
+			fmt.Fprintf(stderr, "ward land: lost contact with the server (%s); %s\n", fail.msg, goesOn)
 			return wardapi.Land{}, 1
 		}
 		fmt.Fprintf(stderr, "ward land: %s; reading land %s again\n", fail.msg, id)
@@ -195,8 +167,10 @@ func (c *landClient) poll(ctx context.Context, id, path string, stderr io.Writer
 // noRedirect never follows a redirect, so a credential header never reaches another origin.
 var noRedirect = &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 
-// landClient sends its token as a bearer token, and the access token in its own header.
-type landClient struct{ base, tok, accessName, accessValue string }
+type landClient struct {
+	base string
+	caller
+}
 
 // callFailure is a failed request. A transient one may succeed when repeated.
 type callFailure struct {
@@ -223,13 +197,9 @@ func (c *landClient) send(ctx context.Context, method, path string, body []byte,
 	if err != nil {
 		return wardapi.Land{}, &callFailure{exit: 2, msg: "WARD_URL is not a URL"}
 	}
-	if c.tok != "" {
-		req.Header.Set("Authorization", "Bearer "+c.tok)
+	if err := c.authorize(req.Header); err != nil {
+		return wardapi.Land{}, &callFailure{exit: 1, msg: "the request is not signed: " + err.Error(), transient: true}
 	}
-	if c.accessValue != "" {
-		req.Header.Set(c.accessName, c.accessValue)
-	}
-	req.Header.Set("Content-Type", "application/json")
 	resp, err := noRedirect.Do(req)
 	if err != nil {
 		return wardapi.Land{}, &callFailure{exit: 1, msg: "the request failed", transient: true}

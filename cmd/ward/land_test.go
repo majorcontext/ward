@@ -7,17 +7,16 @@ import (
 	"errors"
 	"net/http"
 	"os/exec"
-	"path/filepath"
 	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"go.majorcontext.com/motte/api"
 	"go.majorcontext.com/motte/client"
 
 	"go.majorcontext.com/ward/internal/identity/identitytest"
-	"go.majorcontext.com/ward/internal/keytest"
 	"go.majorcontext.com/ward/internal/token"
 	"go.majorcontext.com/ward/internal/workflow"
 	"go.majorcontext.com/ward/internal/workflow/local"
@@ -360,7 +359,7 @@ func TestLandReportsAConflictWithItsPathsAndLeavesTheRefAlone(t *testing.T) {
 
 func TestLandCommandPrintsTheCommitMappingAndFailsOnConflict(t *testing.T) {
 	h := newLandHarness(t)
-	h.startWard(wardOpts{noMirror: true})
+	p := h.startWard(wardOpts{noMirror: true})
 	base := h.seedMain()
 	clean := h.branchFrom(base, "feature/clean", "c.txt", "c\n")
 	bad := h.branchFrom(base, "feature/bad", "a.txt", "branch edit\n")
@@ -400,11 +399,27 @@ func TestLandCommandPrintsTheCommitMappingAndFailsOnConflict(t *testing.T) {
 		t.Fatalf("usage error: exit %d, %s", code, errOut)
 	}
 	h.branchFrom(base, "feature/nogit", "d.txt", "d\n")
+	device, op := mustGenerate(t), h.token(token.ScopeOperator, "")
+	reg, _ := json.Marshal(map[string]any{"principal": "dev@example.test", "public_key": device.Public().String(), "class": "file", "scopes": []string{"land"}, "repos": []string{h.repo}})
+	if code, body := p.do("POST", "/v1/keys", op, reg, nil); code != http.StatusCreated {
+		t.Fatalf("register the device key = %d %s", code, body)
+	}
+	env["WARD_KEY_FILE"], env["WARD_SIGNER"] = "", signerCommand(h.writeFile("device.key", pemOf(t, device)))
 	if code, out, errOut := run("-C", t.TempDir(), h.repo, "feature/nogit"); code != 0 || errOut != "" || !strings.HasPrefix(out, "landed") {
 		t.Fatalf("land without a git tree: exit %d\nstdout: %s\nstderr: %s", code, out, errOut)
 	}
 
-	env["WARD_KEY_FILE"] = ""
+	var trail api.AuditPage
+	_, body := p.do("GET", "/v1/audit?repo="+h.repo, op, nil, nil)
+	if json.Unmarshal(body, &trail) != nil || len(trail.Entries) != 3 || trail.Entries[0].Principal != "dev@example.test" || trail.Entries[2].Principal != "c" {
+		t.Errorf("audit = %s, want the person of the signer and the kid of the key file", body)
+	}
+
+	env["WARD_SIGNER"] = "false"
+	if code, _, errOut := run("-C", h.work, h.repo, "feature/bad"); code != 2 || !strings.Contains(errOut, "false") {
+		t.Fatalf("a signer that fails: exit %d, %s", code, errOut)
+	}
+	env["WARD_SIGNER"] = ""
 	if code, _, errOut := run("-C", h.work, h.repo, "feature/bad"); code != 2 || !slices.Contains(strings.Fields(errOut), "WARD_TOKEN,") {
 		t.Fatalf("no credential: exit %d, %s", code, errOut)
 	}
@@ -637,14 +652,6 @@ func TestLandRefusesARefThatNoPatternNamesAndAnswersARepeatOfAnID(t *testing.T) 
 	}
 	edge := h.postLand(p, "main", "feature/y", map[string]any{"id": "A" + strings.Repeat("_-", 23) + "z"})
 	h.awaitLand(p, edge.ID, "landed")
-}
-
-func TestLandRefusesAnEd25519KeyFile(t *testing.T) {
-	t.Parallel()
-	env := map[string]string{"WARD_KEY_FILE": keytest.WriteEd25519PEM(t, filepath.Join(t.TempDir(), "ed.key")), "WARD_KID": "k"}
-	if _, err := credential(func(k string) string { return env[k] }, token.ScopeLand, "native:r", time.Unix(1000, 0)); err == nil || !strings.HasPrefix(err.Error(), "WARD_KEY_FILE: not an ML-DSA-65") {
-		t.Fatalf("err = %v", err)
-	}
 }
 
 func TestLandsRunWhileTheMirrorCannotReachMotteAtStart(t *testing.T) {

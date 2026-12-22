@@ -56,7 +56,7 @@ func runToken(ctx context.Context, args []string, getenv func(string) string, no
 		fmt.Fprintln(stderr, "usage: "+tokenUsage)
 		return 2
 	}
-	tok, err := credential(getenv, token.ScopeOperator, "", now())
+	from, err := newCaller(getenv, token.ScopeOperator, "", now)
 	if err != nil {
 		fmt.Fprintln(stderr, "ward token:", err)
 		return 2
@@ -69,7 +69,7 @@ func runToken(ctx context.Context, args []string, getenv func(string) string, no
 	case "revoke":
 		method, path = http.MethodDelete, "/v1/tokens/"+url.PathEscape(fs.Arg(0))
 	}
-	raw, err := sendToken(ctx, method, strings.TrimRight(getenv("WARD_URL"), "/")+path, tok, body)
+	raw, err := sendToken(ctx, method, strings.TrimRight(getenv("WARD_URL"), "/")+path, from, body)
 	if err != nil {
 		fmt.Fprintln(stderr, "ward token "+args[0]+":", err)
 		return 1
@@ -112,15 +112,16 @@ func runToken(ctx context.Context, args []string, getenv func(string) string, no
 	return 0
 }
 
-func sendToken(ctx context.Context, method, target, tok string, body []byte) ([]byte, error) {
+func sendToken(ctx context.Context, method, target string, from caller, body []byte) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(ctx, landReadLimit)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, method, target, bytes.NewReader(body))
 	if err != nil {
 		return nil, errors.New("WARD_URL is not a URL")
 	}
-	req.Header.Set("Authorization", "Bearer "+tok)
-	req.Header.Set("Content-Type", "application/json")
+	if err := from.authorize(req.Header); err != nil {
+		return nil, fmt.Errorf("the request is not signed: %w", err)
+	}
 	resp, err := noRedirect.Do(req)
 	if err != nil {
 		return nil, errors.New("the request failed")

@@ -73,7 +73,7 @@ func runKey(ctx context.Context, args []string, getenv func(string) string, now 
 		fmt.Fprintln(stderr, "ward key "+args[0]+":", err)
 		return code
 	}
-	tok, err := credential(getenv, token.ScopeOperator, "", now())
+	from, err := newCaller(getenv, token.ScopeOperator, "", now)
 	if err != nil {
 		return fail(2, err)
 	}
@@ -89,7 +89,7 @@ func runKey(ctx context.Context, args []string, getenv func(string) string, now 
 	case "revoke":
 		method, path = http.MethodDelete, "/v1/keys/"+url.PathEscape(fs.Arg(0))
 	}
-	raw, err := sendToken(ctx, method, strings.TrimRight(getenv("WARD_URL"), "/")+path, tok, body)
+	raw, err := sendToken(ctx, method, strings.TrimRight(getenv("WARD_URL"), "/")+path, from, body)
 	if err != nil {
 		return fail(1, err)
 	}
