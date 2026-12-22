@@ -58,7 +58,7 @@ WARD_URL=$WARD_URL WARD_SIGNER=motte-key ward land REPO my-change
 WARD_URL=$WARD_URL WARD_AGENT_KEY_FILE=agent.key WARD_DELEGATION_FILE=agent.delegation ward land REPO my-change
 ```
 
-The first line signs with a device key that an external signer holds, such as `motte-key` of motte, which is the default on macOS. The second line signs as an agent, with a delegation of the scope `land` that a device key signed. `WARD_HEADERS_FILE` names a file of `Name: value` lines that `ward land`, `ward token`, `ward key` and `ward audit` add to every request, for a proxy at the edge that wants a header of its own. `docs/architecture.md`, Client credentials, gives the order of the credentials.
+The first line signs with a device key that an external signer holds, such as `motte-key` of motte, which is the default on macOS. The second line signs as an agent, with a delegation of the scope `land` that a device key signed. `WARD_HEADERS_FILE` names a file of `Name: value` lines that `ward land`, `ward token`, `ward key` and `ward audit` add to every request, for a proxy at the edge that wants a header of its own. Keep the file at mode 0600: ward does not check its mode. `docs/architecture.md`, Client credentials, gives the order of the credentials.
 
 To test a credential and land nothing, name a branch that does not exist, from a directory outside a git working tree. ward answers `land_invalid` when it accepts the credential and `unauthorized` when it does not. The failed land stays in the list of lands.
 
