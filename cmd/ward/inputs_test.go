@@ -11,6 +11,7 @@ import (
 	"net/http/httputil"
 	"net/url"
 	"os/exec"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -261,7 +262,39 @@ func TestALandWithInputsSaysWhenTheKeyOfWardCannotStoreAView(t *testing.T) {
 	p := h.startWard(wardOpts{noMirror: true, runner: run, env: map[string]string{"WARD_MOTTE_URL": motte.URL}})
 	base := h.seedChecked(threeProjects)
 	h.branchFrom(base, "feature/x", "lib/l.txt", "good\n")
-	if l := h.awaitLand(p, h.postLand(p, "main", "feature/x", nil).ID, "failed"); l.Error.Code != "land_invalid" || !strings.Contains(l.Error.Message, "scope import") {
-		t.Fatalf("land = %+v", l.Error)
+	refused := func(l landState) {
+		t.Helper()
+		if l = h.awaitLand(p, l.ID, "failed"); l.Error.Code != "land_invalid" || !strings.Contains(l.Error.Message, "scope import") {
+			t.Fatalf("land = %+v", l.Error)
+		}
 	}
+	refused(h.postLand(p, "main", "feature/x", nil))
+	h.branchFrom(base, "feature/rename", ".ward/checks.json", unitChecks)
+	refused(h.postLand(p, "main", "feature/rename", nil))
+
+	files := h.branchFiles(base, "feature/whole", map[string]string{".ward/checks.json": regexp.MustCompile(`"inputs":\[[^]]*\],`).ReplaceAllString(threeProjects, "")})
+	pass := func(l landState) {
+		t.Helper()
+		reqs := []runnerRequest{run.next(), run.next(), run.next()}
+		for _, req := range reqs {
+			p.answer(req, "pass", "ok")
+		}
+		h.awaitLand(p, l.ID, "landed")
+		if whole := h.treeOf(h.mainTip()); slices.ContainsFunc(reqs, func(r runnerRequest) bool { return r.Tree != whole }) {
+			t.Errorf("requests %+v, want the whole tree %s", reqs, whole)
+		}
+	}
+	pass(h.postLand(p, "main", "feature/whole", nil))
+
+	tip := h.mainTip()
+	h.hist.files[tip] = files
+	h.branchFrom(tip, "feature/block", "b.txt", "b\n")
+	h.branchFrom(tip, "feature/plain", "c.txt", "c\n")
+	h.branchFrom(tip, "feature/adds", ".ward/checks.json", threeProjects)
+	block := h.postLand(p, "main", "feature/block", nil)
+	h.awaitLand(p, block.ID, "checking")
+	plain, adds := h.postLand(p, "main", "feature/plain", nil), h.postLand(p, "main", "feature/adds", nil)
+	pass(block)
+	pass(plain)
+	refused(adds)
 }

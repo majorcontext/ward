@@ -136,6 +136,7 @@ func (b *Builder) Store(ctx context.Context) error {
 		}
 	}
 	if len(missing) == 0 {
+		b.made = nil
 		return nil
 	}
 	var pack, index bytes.Buffer
@@ -157,5 +158,9 @@ func (b *Builder) Store(ctx context.Context) error {
 	if _, err := idxfile.NewEncoder(&index).Encode(idx); err != nil {
 		return err
 	}
-	return b.Importer.ImportPack(ctx, fmt.Sprintf("%x", sha256.Sum256(pack.Bytes())), index.Bytes(), pack.Bytes())
+	if err := b.Importer.ImportPack(ctx, fmt.Sprintf("%x", sha256.Sum256(pack.Bytes())), index.Bytes(), pack.Bytes()); err != nil {
+		return err
+	}
+	b.made = nil
+	return nil
 }

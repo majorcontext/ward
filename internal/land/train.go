@@ -352,19 +352,20 @@ func (s *Service) views(ctx context.Context, reader *client.Client, ms []*member
 	repo := ms[0].l.Repo
 	b := &view.Builder{Reader: reader, Importer: s.client(grant.ScopeImport, repo)}
 	for i, m := range ms {
-		if err := makeViews(ctx, b, m); err != nil && i > 0 {
-			ms = ms[:i]
-			break
-		} else if err != nil {
+		err := makeViews(ctx, b, m)
+		made := err == nil
+		if made {
+			err = b.Store(ctx)
+		}
+		switch {
+		case err == nil:
+		case i > 0:
+			return ms[:i], outcome{}
+		case made && (errors.Is(err, client.ErrUnauthorized) || errors.Is(err, client.ErrRepoForbidden)):
+			return ms, outcome{kind: failed, err: &Error{Code: CodeInvalid, Message: "a check has inputs, and the motte key of ward lacks the scope import that stores its view"}}
+		default:
 			return ms, s.refusal(ctx, err)
 		}
-	}
-	err := b.Store(ctx)
-	if errors.Is(err, client.ErrUnauthorized) || errors.Is(err, client.ErrRepoForbidden) {
-		return ms, outcome{kind: failed, err: &Error{Code: CodeInvalid, Message: "a check has inputs, and the motte key of ward lacks the scope import that stores its view"}}
-	}
-	if err != nil {
-		return ms, s.refusal(ctx, err)
 	}
 	return ms, outcome{}
 }
