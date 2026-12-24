@@ -24,13 +24,13 @@ import (
 )
 
 const (
-	// refreshAfter is the age of the key set at which a request starts a fetch. The cached keys stay in use until
-	// staleAfter, so one failed fetch does not refuse a sign-in.
-	refreshAfter = 45 * time.Minute
+	// refreshAfter bounds the use of a key that the issuer dropped. The cached keys stay in use until staleAfter only while
+	// the fetch fails, so an outage of the issuer does not refuse a sign-in at once.
+	refreshAfter = 5 * time.Minute
 	staleAfter   = 75 * time.Minute
-	// unknownKidWait limits the fetches that a token with an unknown kid can cause.
-	unknownKidWait = time.Minute
-	keysMax        = 64 << 10
+	// fetchWait limits the fetches that a token with an unknown kid, or an issuer that is down, can cause.
+	fetchWait = time.Minute
+	keysMax   = 64 << 10
 )
 
 // Config is the deployment of one issuer.
@@ -211,32 +211,31 @@ func decode(part string, v any) error {
 	return json.Unmarshal(raw, v)
 }
 
-// key returns the public key of kid. A request starts a fetch of the key set when the cache is older than refreshAfter or kid
-// is unknown, at most once a minute and one at a time, outside the lock. A request that holds kid in the cache does not wait for it. It refuses a cache that staleAfter has
-// passed since the last good fetch.
+// key returns the public key of kid. A request needs a fetch of the key set when the cache is older than refreshAfter or kid
+// is unknown. Fetches start at most once in fetchWait and run one at a time, outside the lock, and each request that needs one
+// waits for the one that runs. It refuses a cache when staleAfter has passed since the last good fetch.
 func (a *Authenticator) key(kid string) (crypto.PublicKey, error) {
 	a.mu.Lock()
 	now := a.cfg.Now()
 	_, known := a.keys[kid]
+	needs := !known || now.Sub(a.good) >= refreshAfter
 	var wait chan struct{}
-	if (now.Sub(a.good) >= refreshAfter || !known) && (a.fetched.IsZero() || now.Sub(a.fetched) >= unknownKidWait) && a.fetching == nil {
+	if needs && (a.fetched.IsZero() || now.Sub(a.fetched) >= fetchWait) && a.fetching == nil {
 		wait = make(chan struct{})
 		a.fetching, a.fetched = wait, now
 	}
 	running := a.fetching
 	a.mu.Unlock()
 	switch {
-	case wait != nil && known:
-		go a.refresh(wait, now)
 	case wait != nil:
 		a.refresh(wait, now)
-	case !known && running != nil:
+	case needs && running != nil:
 		<-running
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	k, known := a.keys[kid]
-	if !known || now.Sub(a.good) >= staleAfter {
+	if !known || a.cfg.Now().Sub(a.good) >= staleAfter {
 		return nil, errors.New("unknown or stale key")
 	}
 	return k, nil

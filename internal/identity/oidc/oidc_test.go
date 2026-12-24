@@ -10,10 +10,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"go.majorcontext.com/ward/internal/identity"
@@ -89,23 +92,16 @@ func TestRefusesClaimsOfAnotherApplicationOrPrincipal(t *testing.T) {
 }
 
 type failableKeys struct {
-	down          bool
-	canceled      atomic.Bool
-	hold, entered chan struct{}
+	down   bool
+	during func()
 }
 
 func (f *failableKeys) RoundTrip(r *http.Request) (*http.Response, error) {
+	if f.during != nil {
+		f.during()
+	}
 	if f.down {
 		return nil, errors.New("key set unreachable")
-	}
-	if f.hold != nil {
-		f.entered <- struct{}{}
-		select {
-		case <-f.hold:
-		case <-r.Context().Done():
-			f.canceled.Store(true)
-			return nil, r.Context().Err()
-		}
 	}
 	return http.DefaultTransport.RoundTrip(r)
 }
@@ -131,34 +127,63 @@ func TestKeepsCachedKeysAfterAFailedRefreshUntilTheyAreStale(t *testing.T) {
 	check(true, 0)
 	keys.down = true
 	check(true, 46*time.Minute)
-	check(true, 74*time.Minute)
-	check(false, 76*time.Minute)
+	check(true, 73*time.Minute)
+	keys.during = func() { at = at.Add(2 * time.Second) }
+	check(false, 75*time.Minute-time.Second)
+	check(false, 77*time.Minute)
 }
 
-func TestRefreshDoesNotBlockASignInWithAKnownKey(t *testing.T) {
+type keySet struct {
+	body    string
+	fetches int
+	hold    chan struct{}
+}
+
+func (k *keySet) RoundTrip(*http.Request) (*http.Response, error) {
+	k.fetches++
+	body := k.body
+	if k.hold != nil {
+		<-k.hold
+	}
+	return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body))}, nil
+}
+
+func TestADroppedKeyEndsWithOneFetchThatAllRequestsShare(t *testing.T) {
 	t.Parallel()
-	iss := identitytest.NewIssuer(t, "k1")
-	keys := &failableKeys{}
-	at := now
-	a, err := oidc.New(oidc.Config{Issuer: issuer, Audience: aud, KeysURL: iss.URL, Client: &http.Client{Transport: keys, Timeout: time.Second}, Now: func() time.Time { return at },
-		Rules: []identity.Rule{{Principals: []string{"dev@dev.test"}, Repos: []string{identitytest.RepoA}}}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	r := request(iss.Sign(t, claims("dev@dev.test", now.Add(3*time.Hour))))
-	_, _ = a.Authenticate(r, identitytest.RepoA)
-	keys.hold, keys.entered = make(chan struct{}), make(chan struct{}, 8)
-	for _, after := range []time.Duration{61 * time.Minute, 62 * time.Minute} {
-		at = now.Add(after)
+	old := identitytest.NewIssuer(t, "k1")
+	r := request(old.Sign(t, claims("dev@dev.test", now.Add(time.Hour))))
+	old.Kid = "k3"
+	unknown := request(old.Sign(t, claims("dev@dev.test", now.Add(time.Hour))))
+	next := `{"keys":[{"kid":"k2","kty":"RSA","n":"AQAB","e":"AQAB"}]}`
+	enc := base64.RawURLEncoding.EncodeToString
+	set := fmt.Sprintf(`{"keys":[{"kid":"k1","kty":"RSA","n":%q,"e":"AQAB"}]}`, enc(old.Key.N.Bytes()))
+	synctest.Test(t, func(t *testing.T) {
+		keys, at := &keySet{body: set}, now
+		a, err := oidc.New(oidc.Config{Issuer: issuer, Audience: aud, KeysURL: "http://keys.example.test", Client: &http.Client{Transport: keys}, Now: func() time.Time { return at },
+			Rules: []identity.Rule{{Principals: []string{"dev@dev.test"}, Repos: []string{identitytest.RepoA}}}})
+		if err != nil {
+			t.Fatal(err)
+		}
 		if _, err := a.Authenticate(r, identitytest.RepoA); err != nil {
-			t.Errorf("after %s a sign-in with a known key failed: %v", after, err)
+			t.Fatal(err)
 		}
-		if keys.canceled.Load() {
-			t.Fatalf("after %s a sign-in with a known key waited until the refresh timed out", after)
+		at, keys.body, keys.hold = now.Add(5*time.Minute), next, make(chan struct{})
+		var accepted atomic.Int32
+		for range 20 {
+			go func() {
+				if _, err := a.Authenticate(r, identitytest.RepoA); err == nil {
+					accepted.Add(1)
+				}
+			}()
 		}
-	}
-	<-keys.entered
-	close(keys.hold)
+		synctest.Wait()
+		close(keys.hold)
+		synctest.Wait()
+		_, _ = a.Authenticate(unknown, identitytest.RepoA)
+		if keys.fetches != 2 || accepted.Load() != 0 {
+			t.Errorf("fetches = %d, accepted = %d, want 2 fetches and no use of the dropped key", keys.fetches, accepted.Load())
+		}
+	})
 }
 
 func TestDiscoveryCustomHeaderAndClaim(t *testing.T) {
