@@ -7,7 +7,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"regexp"
+	"slices"
 
 	"github.com/tailscale/hujson"
 	"go.majorcontext.com/ward/runnerproto"
@@ -28,12 +30,20 @@ func ValidName(name string) bool { return nameRE.MatchString(name) }
 // Check is one required check. The runner runs Run at the root of the tree.
 type Check = runnerproto.Check
 
+// Required keeps Inputs out of the check that a runner gets and out of its hash, because the tree of a request already holds
+// only the inputs.
+type Required struct {
+	Check
+	Inputs []string `json:"inputs,omitempty"`
+}
+
 type rawCheck struct {
 	Name           string          `json:"name"`
 	Run            []*string       `json:"run"`
 	TimeoutSeconds json.RawMessage `json:"timeout_seconds"`
 	Key            json.RawMessage `json:"key"`
 	Egress         json.RawMessage `json:"egress"`
+	Inputs         json.RawMessage `json:"inputs"`
 }
 
 const (
@@ -59,7 +69,7 @@ func isNull(raw json.RawMessage) bool { return string(bytes.TrimSpace(raw)) == "
 // ParseFile decodes and checks the content of a check file. The file is HuJSON: it standardizes to JSON, and then the
 // strict decode runs. It rejects an unknown field and every null, so that a file of the wrong shape never passes as an
 // empty or a valid list.
-func ParseFile(data []byte) ([]Check, error) {
+func ParseFile(data []byte) ([]Required, error) {
 	data, err := hujson.Standardize(data)
 	if err != nil {
 		return nil, fmt.Errorf("%s does not parse: %w", FilePath, err)
@@ -88,7 +98,7 @@ func ParseFile(data []byte) ([]Check, error) {
 		}
 	}
 	seen := map[string]bool{}
-	out := make([]Check, 0, len(entries))
+	out := make([]Required, 0, len(entries))
 	for _, raw := range entries {
 		c, err := parseCheck(raw)
 		if err != nil {
@@ -103,31 +113,31 @@ func ParseFile(data []byte) ([]Check, error) {
 	return out, nil
 }
 
-func parseCheck(raw json.RawMessage) (Check, error) {
+func parseCheck(raw json.RawMessage) (Required, error) {
 	var c rawCheck
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.DisallowUnknownFields()
 	if isNull(raw) || dec.Decode(&c) != nil {
-		return Check{}, fmt.Errorf("%s does not parse: a check must be an object with name, run, timeout_seconds, key and egress", FilePath)
+		return Required{}, fmt.Errorf("%s does not parse: a check must be an object with name, run, timeout_seconds, key, egress and inputs", FilePath)
 	}
 	run := make([]string, 0, len(c.Run))
 	for _, r := range c.Run {
 		if r == nil {
-			return Check{}, fmt.Errorf("check %q: run must be a non-empty list of strings", c.Name)
+			return Required{}, fmt.Errorf("check %q: run must be a non-empty list of strings", c.Name)
 		}
 		run = append(run, *r)
 	}
 	timeout := defaultTimeout
 	if c.TimeoutSeconds != nil {
 		if err := json.Unmarshal(c.TimeoutSeconds, &timeout); err != nil || isNull(c.TimeoutSeconds) {
-			return Check{}, fmt.Errorf("check %q: timeout_seconds must be 1 to %d", c.Name, maxTimeout)
+			return Required{}, fmt.Errorf("check %q: timeout_seconds must be 1 to %d", c.Name, maxTimeout)
 		}
 	}
 	key := ""
 	if c.Key != nil {
 		var k string
 		if err := json.Unmarshal(c.Key, &k); err != nil || k != "tree" && k != KeyChange && k != KeyDiff {
-			return Check{}, fmt.Errorf("check %q: key must be \"tree\", \"change\" or \"diff\"", c.Name)
+			return Required{}, fmt.Errorf("check %q: key must be \"tree\", \"change\" or \"diff\"", c.Name)
 		}
 		if k != "tree" {
 			key = k
@@ -136,18 +146,24 @@ func parseCheck(raw json.RawMessage) (Check, error) {
 	egress := false
 	if c.Egress != nil {
 		if err := json.Unmarshal(c.Egress, &egress); err != nil || isNull(c.Egress) {
-			return Check{}, fmt.Errorf("check %q: egress must be true or false", c.Name)
+			return Required{}, fmt.Errorf("check %q: egress must be true or false", c.Name)
+		}
+	}
+	var inputs []string
+	if c.Inputs != nil {
+		if err := json.Unmarshal(c.Inputs, &inputs); err != nil || len(inputs) == 0 || slices.ContainsFunc(inputs, func(p string) bool { return p == "." || !fs.ValidPath(p) }) {
+			return Required{}, fmt.Errorf("check %q: inputs must be a non-empty list of paths from the root of the repository, such as \"dir\" or \"dir/file\"", c.Name)
 		}
 	}
 	switch {
 	case !nameRE.MatchString(c.Name):
-		return Check{}, fmt.Errorf("check %q: name must be 1 to 40 characters of a-z 0-9 -", c.Name)
+		return Required{}, fmt.Errorf("check %q: name must be 1 to 40 characters of a-z 0-9 -", c.Name)
 	case len(run) == 0:
-		return Check{}, fmt.Errorf("check %q: run must be a non-empty list of strings", c.Name)
+		return Required{}, fmt.Errorf("check %q: run must be a non-empty list of strings", c.Name)
 	case timeout < 1 || timeout > maxTimeout:
-		return Check{}, fmt.Errorf("check %q: timeout_seconds must be 1 to %d", c.Name, maxTimeout)
+		return Required{}, fmt.Errorf("check %q: timeout_seconds must be 1 to %d", c.Name, maxTimeout)
 	}
-	return Check{Name: c.Name, Run: run, TimeoutSeconds: timeout, Key: key, Egress: egress}, nil
+	return Required{Check{Name: c.Name, Run: run, TimeoutSeconds: timeout, Key: key, Egress: egress}, inputs}, nil
 }
 
 // ErrNoRunner means that no runner is configured for the repository.

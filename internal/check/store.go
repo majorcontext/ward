@@ -51,7 +51,11 @@ type Result struct {
 	LogURL    string
 }
 
-type RunFilter struct{ Repo, Tree, BaseTree string }
+type RunFilter struct {
+	Repo     string
+	Trees    []string
+	BaseTree string
+}
 
 type Run struct {
 	Seq      int64

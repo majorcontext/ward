@@ -3,6 +3,7 @@ package land
 import (
 	"context"
 	"errors"
+	"slices"
 	"time"
 
 	"go.majorcontext.com/motte/api"
@@ -87,14 +88,34 @@ func (l Land) AuditEntry(at time.Time) meta.AuditEntry {
 }
 
 type Trial struct {
-	Head       string        `json:"head"`
-	Base       string        `json:"base"`
-	Generation int64         `json:"generation"`
-	Tree       string        `json:"tree"`
-	Tip        string        `json:"tip"`
-	From       string        `json:"from"`
-	FromTree   string        `json:"from_tree"`
-	Checks     []check.Check `json:"checks"`
+	Head       string           `json:"head"`
+	Base       string           `json:"base"`
+	Generation int64            `json:"generation"`
+	Tree       string           `json:"tree"`
+	Tip        string           `json:"tip"`
+	From       string           `json:"from"`
+	FromTree   string           `json:"from_tree"`
+	Checks     []check.Required `json:"checks"`
+	Views      []View           `json:"views,omitempty"`
+}
+
+type View struct {
+	Tree     string `json:"tree"`
+	Commit   string `json:"commit"`
+	BaseTree string `json:"base_tree"`
+	Base     string `json:"base"`
+}
+
+func (l Land) Trees() []string {
+	out := []string{l.Tree}
+	if l.Trial != nil {
+		for _, v := range l.Trial.Views {
+			if !slices.Contains(out, v.Tree) {
+				out = append(out, v.Tree)
+			}
+		}
+	}
+	return out
 }
 
 // Key names the queue of a land.

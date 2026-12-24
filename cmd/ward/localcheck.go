@@ -6,6 +6,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -19,6 +20,7 @@ import (
 const localCheckHelp = `usage: ward check [--dir PATH] [--only NAME]
 
 Runs the checks of .ward/checks.json from the working tree, one after another, and prints a summary.
+A check with inputs runs in a new directory that holds only a copy of its inputs, untracked files included.
 The run is local and not authoritative. It never contacts a ward server and posts no result.
 A result that counts for a land is keyed by (repo, tree, check hash, env) and only a runner with a check token posts it.
 A pass here does not count for a land.
@@ -54,7 +56,7 @@ func runLocalCheck(ctx context.Context, args []string, now func() time.Time, std
 		return 2
 	}
 	if *only != "" {
-		i := slices.IndexFunc(checks, func(c check.Check) bool { return c.Name == *only })
+		i := slices.IndexFunc(checks, func(c check.Required) bool { return c.Name == *only })
 		if i < 0 {
 			fmt.Fprintf(stderr, "ward check: no check named %q\n", *only)
 			return 2
@@ -65,7 +67,7 @@ func runLocalCheck(ctx context.Context, args []string, now func() time.Time, std
 	for _, c := range checks {
 		fmt.Fprintf(stdout, "== %s\n", c.Name)
 		start := now()
-		err := runLocalOne(ctx, *dir, c, stdout, stderr)
+		err := runLocalIn(ctx, *dir, c, stdout, stderr)
 		results = append(results, localResult{c.Name, now().Sub(start), err})
 	}
 	failed := 0
@@ -83,6 +85,84 @@ func runLocalCheck(ctx context.Context, args []string, now func() time.Time, std
 		return 1
 	}
 	return 0
+}
+
+// A check with inputs runs on a copy, so an author sees a missing input before a land.
+func runLocalIn(ctx context.Context, dir string, c check.Required, stdout, stderr io.Writer) error {
+	if len(c.Inputs) == 0 {
+		return runLocalOne(ctx, dir, c.Check, stdout, stderr)
+	}
+	tmp, err := os.MkdirTemp("", "ward-check-")
+	if err != nil {
+		return err
+	}
+	defer func() {
+		if err := os.RemoveAll(tmp); err != nil {
+			fmt.Fprintln(stderr, "ward check:", err)
+		}
+	}()
+	if err := copyView(dir, tmp, c.Inputs); err != nil {
+		return err
+	}
+	return runLocalOne(ctx, tmp, c.Check, stdout, stderr)
+}
+
+// copyView makes no empty directory, because a git tree has none.
+func copyView(from, to string, inputs []string) error {
+	from, err := filepath.EvalSymlinks(from)
+	if err != nil {
+		return err
+	}
+	return filepath.WalkDir(from, func(path string, d fs.DirEntry, err error) error {
+		if err != nil || path == from {
+			return err
+		}
+		rel, err := filepath.Rel(from, path)
+		if err != nil {
+			return err
+		}
+		inside, above := check.MatchInputs(inputs, filepath.ToSlash(rel))
+		if d.IsDir() && !inside && !above {
+			return fs.SkipDir
+		}
+		link := d.Type() == fs.ModeSymlink
+		if !inside || !link && !d.Type().IsRegular() {
+			return nil
+		}
+		dst := filepath.Join(to, rel)
+		if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+			return err
+		}
+		if link {
+			target, err := os.Readlink(path)
+			if err != nil {
+				return err
+			}
+			return os.Symlink(target, dst)
+		}
+		return copyFile(path, dst)
+	})
+}
+
+func copyFile(from, to string) error {
+	r, err := os.Open(from)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = r.Close() }()
+	info, err := r.Stat()
+	if err != nil {
+		return err
+	}
+	w, err := os.OpenFile(to, os.O_WRONLY|os.O_CREATE|os.O_EXCL, info.Mode().Perm())
+	if err != nil {
+		return err
+	}
+	if _, err := io.Copy(w, r); err != nil {
+		_ = w.Close()
+		return err
+	}
+	return w.Close()
 }
 
 func runLocalOne(ctx context.Context, dir string, c check.Check, stdout, stderr io.Writer) error {

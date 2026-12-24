@@ -56,7 +56,7 @@ func TestAFailedLandOfAResumedPrefixSetsTheLandsAfterItBackToTheQueue(t *testing
 		t.Fatal(err)
 	}
 	st := memory.New()
-	needsRunner := &land.Trial{Head: "y2", Checks: []check.Check{{Name: "unit", Run: []string{"x"}, TimeoutSeconds: 1}}}
+	needsRunner := &land.Trial{Head: "y2", Checks: []check.Required{{Check: check.Check{Name: "unit", Run: []string{"x"}, TimeoutSeconds: 1}}}}
 	for _, l := range []land.Land{
 		{ID: "a", Repo: "r", Ref: "main", Branch: "a", State: land.Checking, Checks: []land.CheckState{}, Trial: &land.Trial{Head: "y"}},
 		{ID: "b", Repo: "r", Ref: "main", Branch: "b", State: land.Checking, Checks: []land.CheckState{}, Trial: needsRunner},

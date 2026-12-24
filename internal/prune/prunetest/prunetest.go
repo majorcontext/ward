@@ -73,7 +73,7 @@ func Run(t *testing.T, newStore func(t *testing.T, now func() time.Time) Store) 
 			t.Errorf("land %s present = %v (%v), want %v", id, ok, err, want)
 		}
 	}
-	top, err := s.Runs(ctx, check.RunFilter{Repo: "r", Tree: "sup"}, 0, 1, now)
+	top, err := s.Runs(ctx, check.RunFilter{Repo: "r", Trees: []string{"sup"}}, 0, 1, now)
 	if err != nil || len(top) != 1 {
 		t.Fatalf("runs of sup = %+v, %v", top, err)
 	}
@@ -92,7 +92,7 @@ func Run(t *testing.T, newStore func(t *testing.T, now func() time.Time) Store) 
 	if _, _, err := s.OpenRequest(ctx, check.Request{ID: "after", Repo: "r", Tree: "after", Hash: "h", Env: "e", Open: true}); err != nil {
 		t.Fatal(err)
 	}
-	if after, err := s.Runs(ctx, check.RunFilter{Repo: "r", Tree: "after"}, 0, 1, now); err != nil || len(after) != 1 || after[0].Seq <= top[0].Seq {
+	if after, err := s.Runs(ctx, check.RunFilter{Repo: "r", Trees: []string{"after"}}, 0, 1, now); err != nil || len(after) != 1 || after[0].Seq <= top[0].Seq {
 		t.Fatalf("a request after a prune of the newest ones has the sequence %+v, want above %d", after, top[0].Seq)
 	}
 }

@@ -169,21 +169,21 @@ func Run(t *testing.T, newStore func(t *testing.T) check.Store) {
 		if _, ok, err := s.Lease(ctx, []string{"r"}, "k", "l1", at, at.Add(time.Minute)); err != nil || !ok {
 			t.Fatalf("lease: %v, %v", ok, err)
 		}
-		runs, err := s.Runs(ctx, check.RunFilter{Repo: "r", Tree: "t"}, 0, 10, at)
+		runs, err := s.Runs(ctx, check.RunFilter{Repo: "r", Trees: []string{"t"}}, 0, 10, at)
 		if err != nil || len(runs) != 3 || runs[0].Request.ID != "d" || runs[1].Request.ID != "b" || runs[2].Request.ID != "a" {
 			t.Fatalf("runs = %+v, %v", runs, err)
 		}
 		if !runs[1].Leased || runs[0].Leased || runs[2].Result == nil || runs[2].Result.Status != check.StatusFail || runs[2].ClosedAt.IsZero() || runs[2].Request.Open || runs[0].Request.Key().Tree != "diff:x" {
 			t.Fatalf("runs = %+v", runs)
 		}
-		later, _ := s.Runs(ctx, check.RunFilter{Repo: "r", Tree: "t"}, runs[0].Seq, 1, at.Add(2*time.Minute))
+		later, _ := s.Runs(ctx, check.RunFilter{Repo: "r", Trees: []string{"t"}}, runs[0].Seq, 1, at.Add(2*time.Minute))
 		if len(later) != 1 || later[0].Request.ID != "b" || later[0].Leased {
 			t.Fatalf("page after d at a later time = %+v", later)
 		}
-		if got, _ := s.Runs(ctx, check.RunFilter{Repo: "r", Tree: "t", BaseTree: "b1"}, 0, 10, at); len(got) != 1 || got[0].Request.ID != "a" {
+		if got, _ := s.Runs(ctx, check.RunFilter{Repo: "r", Trees: []string{"t"}, BaseTree: "b1"}, 0, 10, at); len(got) != 1 || got[0].Request.ID != "a" {
 			t.Fatalf("runs on the base tree b1 = %+v", got)
 		}
-		if got, _ := s.Runs(ctx, check.RunFilter{Repo: "other", Tree: "t"}, 0, 10, at); len(got) != 0 {
+		if got, _ := s.Runs(ctx, check.RunFilter{Repo: "other", Trees: []string{"t"}}, 0, 10, at); len(got) != 0 {
 			t.Fatalf("runs of another repository = %+v", got)
 		}
 	})

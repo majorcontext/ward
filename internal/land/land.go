@@ -95,13 +95,13 @@ func RefMatches(pattern, ref string) bool {
 }
 
 // missingCheck returns the name of the first required check of the land target that checks lacks, or the empty string.
-func (s *Service) missingCheck(k Key, checks []check.Check) string {
+func (s *Service) missingCheck(k Key, checks []check.Required) string {
 	for _, r := range s.cfg.Required {
 		if r.Repo != k.Repo || !RefMatches(r.Ref, k.Ref) {
 			continue
 		}
 		for _, name := range r.Checks {
-			if !slices.ContainsFunc(checks, func(c check.Check) bool { return c.Name == name }) {
+			if !slices.ContainsFunc(checks, func(c check.Required) bool { return c.Name == name }) {
 				return name
 			}
 		}
@@ -128,7 +128,7 @@ func (s *Service) initialState(k Key, name string) CheckState {
 	return CheckState{Name: name, State: check.Pending}
 }
 
-func (s *Service) egressRefused(repo string, checks []check.Check) *Error {
+func (s *Service) egressRefused(repo string, checks []check.Required) *Error {
 	r, _ := s.checks.Runner(repo)
 	for _, c := range checks {
 		if c.Egress && !slices.Contains(r.EgressChecks, c.Name) {
@@ -474,10 +474,10 @@ func (s *Service) step(ctx context.Context, k Key, ls []Land) error {
 	return err
 }
 
-// client returns a client of motte. A grant expires on the wall clock of motte, so grants ignore the injected clock. Only the read client sets a budget, because a budget also replaces the land limit.
+// client returns a client of motte. A grant expires on the wall clock of motte, so grants ignore the injected clock. The merge client sets no budget, because a budget also replaces the land limit.
 func (s *Service) client(scope grant.Scope, repo string, refs ...string) *client.Client {
 	var opts []client.Option
-	if scope == grant.ScopeRead {
+	if scope == grant.ScopeRead || scope == grant.ScopeImport {
 		opts = append(opts, client.WithBudget(cmp.Or(s.cfg.ReadBudget, DefaultReadBudget)))
 	}
 	return client.New(s.cfg.URL, s.grants.Source(scope, repo, "ward", refs...), opts...)

@@ -133,14 +133,19 @@ func (s *Service) judge(ctx context.Context, repo string, ms []*member) (pass in
 				m.l.Checks[ci] = st
 				continue
 			}
-			if c.Key == check.KeyDiff && !m.diffRead {
-				id, err := s.diffID(ctx, repo, m.fromTree, m.item.Tree)
-				if err != nil {
+			on := m.view(ci)
+			diffID, read := m.diffIDs[on]
+			if c.Key == check.KeyDiff && !read {
+				var err error
+				if diffID, err = s.diffID(ctx, repo, on.BaseTree, on.Tree); err != nil {
 					return 0, s.storeFailure(ctx, err)
 				}
-				m.diffID, m.diffRead = id, true
+				if m.diffIDs == nil {
+					m.diffIDs = map[View]string{}
+				}
+				m.diffIDs[on] = diffID
 			}
-			v, err := s.checks.Verdict(ctx, repo, m.item.Tree, m.fromTree, m.diffID, c, m.l.Mark)
+			v, err := s.checks.Verdict(ctx, repo, on.Tree, on.BaseTree, diffID, c.Check, m.l.Mark)
 			if err != nil {
 				return 0, s.storeFailure(ctx, err)
 			}
@@ -154,13 +159,13 @@ func (s *Service) judge(ctx context.Context, repo string, ms []*member) (pass in
 					Details: map[string]any{"check": c.Name, "summary": v.Result.Summary, "log_url": v.Result.LogURL}}}
 			case v.State == check.Pending && failAt < 0:
 				waits = true
-				keyTree, keyBase := check.ResultKey(c, m.item.Tree, m.fromTree, m.diffID)
+				keyTree, keyBase := check.ResultKey(c.Check, on.Tree, on.BaseTree, diffID)
 				key := keyTree + " " + c.Hash() + " " + keyBase
 				if asked[key] {
 					continue
 				}
 				asked[key] = true
-				if err := s.checks.EnsureAfter(ctx, m.l.Mark, repo, m.item.Tree, m.item.Tip, m.from, m.fromTree, m.diffID, c); err != nil {
+				if err := s.checks.EnsureAfter(ctx, m.l.Mark, repo, on.Tree, on.Commit, on.Base, on.BaseTree, diffID, c.Check); err != nil {
 					return 0, s.storeFailure(ctx, err)
 				}
 			}

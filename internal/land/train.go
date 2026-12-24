@@ -14,6 +14,7 @@ import (
 	"go.majorcontext.com/motte/grant"
 
 	"go.majorcontext.com/ward/internal/check"
+	"go.majorcontext.com/ward/internal/view"
 )
 
 // member is a land of a train, the head that its branch had when the train began, and the result of its trial land.
@@ -25,10 +26,16 @@ type member struct {
 	item api.TrialItem
 	// from is the commit that the change starts from and fromTree is its tree: the tip for the first member, the trial commit of the member before for a later one.
 	from, fromTree string
-	// checks are the required checks that judge the member: the ones of the check file of the commit that it replaces.
-	checks   []check.Check
-	diffID   string
-	diffRead bool
+	checks         []check.Required
+	views          []View
+	diffIDs        map[View]string
+}
+
+func (m *member) view(i int) View {
+	if i < len(m.views) {
+		return m.views[i]
+	}
+	return View{Tree: m.item.Tree, Commit: m.item.Tip, BaseTree: m.fromTree, Base: m.from}
 }
 
 // runTrain judges the lands of ls as one train. It asks motte for a trial land of their changes on the tip, one on the
@@ -75,6 +82,9 @@ func (s *Service) runTrain(ctx context.Context, k Key, ls []Land) error {
 		if err := s.starts(ctx, reader, tip.Commit, ms); err != nil {
 			return s.conclude(ctx, ms[0].l, s.refusal(ctx, err))
 		}
+		if out := s.views(ctx, reader, ms); out.kind != proceed {
+			return s.conclude(ctx, ms[0].l, out)
+		}
 		if err := s.begin(ctx, ms); err != nil {
 			return s.conclude(ctx, ms[0].l, s.storeFailure(ctx, err))
 		}
@@ -86,7 +96,7 @@ func (s *Service) resume(ctx context.Context, k Key, ls []Land) error {
 	ms := make([]*member, len(ls))
 	for i := range ls {
 		t := ls[i].Trial
-		ms[i] = &member{l: &ls[i], head: t.Head, base: t.Base, gen: t.Generation, item: api.TrialItem{Tree: t.Tree, Tip: t.Tip}, from: t.From, fromTree: t.FromTree, checks: t.Checks}
+		ms[i] = &member{l: &ls[i], head: t.Head, base: t.Base, gen: t.Generation, item: api.TrialItem{Tree: t.Tree, Tip: t.Tip}, from: t.From, fromTree: t.FromTree, checks: t.Checks, views: t.Views}
 	}
 	var after []*Land
 	for i, m := range ms {
@@ -243,33 +253,36 @@ func trialFailure(s *Service, item api.TrialItem) outcome {
 }
 
 // policies sets the checks of each member and refuses a member that would leave a check file under which the ref cannot
-// land again. The first member is judged by the check file of the tip, and each later member by the check file of the trial
-// commit before it, because a member that changes the file changes the rules of the members after it. The file of the trial
-// commit of each member must parse and hold every required check. A first member whose file does not is the outcome that
-// applies to it. A later member whose file does not, that has no readable file, or whose checks need a runner that the
-// repository lacks ends the train before it: it is judged when it is first, against the real tip.
-func (s *Service) policies(ctx context.Context, reader *client.Client, k Key, first []check.Check, ms []*member) ([]*member, outcome) {
-	ms[0].checks = first
+// land again. The first member replaces the check file of the tip, and each later member the one of the trial commit before
+// it, because a member that changes the file changes the rules of the members after it. The file of the trial commit of each
+// member must parse and hold every required check. A first member whose file does not, or whose checks need a runner that the
+// repository lacks, is the outcome that applies to it. A later one ends the train before it: it is judged when it is first,
+// against the real tip. So is a member that would run an egress command that an earlier member of the train brings.
+func (s *Service) policies(ctx context.Context, reader *client.Client, k Key, tip []check.Required, ms []*member) ([]*member, outcome) {
 	_, hasRunner := s.checks.Runner(k.Repo)
+	landed := tip
 	for i, m := range ms {
-		checks, out := s.leaves(ctx, reader, k, m.item.Tip)
+		if check.BringsEgress(landed, tip) {
+			return ms[:i], outcome{}
+		}
+		left, out := s.leaves(ctx, reader, k, m.item.Tip)
+		if m.checks = check.Judging(tip, left); out.kind == proceed && len(m.checks) > 0 && !hasRunner {
+			out = s.refusal(ctx, check.ErrNoRunner)
+		}
 		switch {
 		case out.kind != proceed && i > 0:
 			return ms[:i], outcome{}
 		case out.kind != proceed:
 			return ms, out
-		case i+1 < len(ms) && len(checks) > 0 && !hasRunner:
-			return ms[:i+1], outcome{}
-		case i+1 < len(ms):
-			ms[i+1].checks = checks
 		}
+		tip = left
 	}
 	return ms, outcome{}
 }
 
 // leaves reads the check file that a member would leave on the ref, at the trial commit of the member. A file that does not
 // parse, breaks a rule or lacks a required check fails the member.
-func (s *Service) leaves(ctx context.Context, reader *client.Client, k Key, tip string) ([]check.Check, outcome) {
+func (s *Service) leaves(ctx context.Context, reader *client.Client, k Key, tip string) ([]check.Required, outcome) {
 	checks, err := requiredChecks(ctx, reader, k.Repo, tip)
 	var fileErr fileError
 	switch {
@@ -302,6 +315,39 @@ func (s *Service) starts(ctx context.Context, reader *client.Client, tip string,
 	return nil
 }
 
+func (s *Service) views(ctx context.Context, reader *client.Client, ms []*member) outcome {
+	repo := ms[0].l.Repo
+	b := &view.Builder{Reader: reader, Importer: s.client(grant.ScopeImport, repo)}
+	for _, m := range ms {
+		if !slices.ContainsFunc(m.checks, func(c check.Required) bool { return len(c.Inputs) > 0 }) {
+			continue
+		}
+		views := make([]View, len(m.checks))
+		for i, c := range m.checks {
+			v := m.view(i)
+			if len(c.Inputs) > 0 {
+				var err error
+				if v.Tree, v.Commit, err = b.Make(ctx, v.Tree, c.Inputs); err != nil {
+					return s.refusal(ctx, err)
+				}
+				if v.BaseTree, v.Base, err = b.Make(ctx, v.BaseTree, c.Inputs); err != nil {
+					return s.refusal(ctx, err)
+				}
+			}
+			views[i] = v
+		}
+		m.views = views
+	}
+	err := b.Store(ctx)
+	if errors.Is(err, client.ErrUnauthorized) || errors.Is(err, client.ErrRepoForbidden) {
+		return outcome{kind: failed, err: &Error{Code: CodeInvalid, Message: "a check has inputs, and the motte key of ward lacks the scope import that stores its view"}}
+	}
+	if err != nil {
+		return s.refusal(ctx, err)
+	}
+	return outcome{}
+}
+
 // begin sets each member to checking on the tree of its trial. A member that was checking this tree keeps its mark for the
 // fails, so a fail from before a restart still ends it. The others take a new mark.
 func (s *Service) begin(ctx context.Context, ms []*member) error {
@@ -323,7 +369,7 @@ func (s *Service) begin(ctx context.Context, ms []*member) error {
 	}
 	cs := make([]change, len(ms))
 	for i, m := range ms {
-		m.l.Trial = &Trial{Head: m.head, Base: m.base, Generation: m.gen, Tree: m.item.Tree, Tip: m.item.Tip, From: m.from, FromTree: m.fromTree, Checks: m.checks}
+		m.l.Trial = &Trial{Head: m.head, Base: m.base, Generation: m.gen, Tree: m.item.Tree, Tip: m.item.Tip, From: m.from, FromTree: m.fromTree, Checks: m.checks, Views: m.views}
 		cs[i] = change{m.l, Checking}
 	}
 	return s.saveAll(ctx, cs...)

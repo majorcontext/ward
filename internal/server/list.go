@@ -152,7 +152,7 @@ func (s *Server) listLandChecks(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusOK, wardapi.CheckRunList{Items: []wardapi.CheckRun{}})
 		}
 	default:
-		s.writeRuns(w, r, listScope("land", l.ID, l.Tree), check.RunFilter{Repo: l.Repo, Tree: l.Tree})
+		s.writeRuns(w, r, listScope(append([]string{"land", l.ID}, l.Trees()...)...), check.RunFilter{Repo: l.Repo, Trees: l.Trees()})
 	}
 }
 
@@ -163,17 +163,18 @@ func (s *Server) listChecks(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	f := check.RunFilter{Repo: repo, Tree: q.Get("tree"), BaseTree: q.Get("base_tree")}
+	tree := q.Get("tree")
+	f := check.RunFilter{Repo: repo, Trees: []string{tree}, BaseTree: q.Get("base_tree")}
 	if !knownParams(w, r, "repo", "tree", "base_tree") {
 		return
 	}
 	switch {
-	case repo == "" || !validCommit(f.Tree) || f.BaseTree != "" && !validCommit(f.BaseTree):
+	case repo == "" || !validCommit(tree) || f.BaseTree != "" && !validCommit(f.BaseTree):
 		writeError(w, codeInvalidBody, "repo is required, tree is a 40-digit tree ID, and base_tree is one when it is set")
 	case c.Repo != repo:
 		writeError(w, codeForbidden, "forbidden")
 	default:
-		s.writeRuns(w, r, listScope("checks", f.Repo, f.Tree, f.BaseTree), f)
+		s.writeRuns(w, r, listScope("checks", f.Repo, tree, f.BaseTree), f)
 	}
 }
 

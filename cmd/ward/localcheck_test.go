@@ -70,3 +70,23 @@ func TestLocalCheckRunsInOrderExitsOnFailureAndUsesNoNetwork(t *testing.T) {
 		t.Fatalf("missing file: exit %d, want 2", code)
 	}
 }
+
+func TestLocalCheckWithInputsSeesOnlyItsInputs(t *testing.T) {
+	t.Parallel()
+	dir := writeChecks(t, `{"checks":[
+		{"name":"view","inputs":["a/in","tool"],"run":["sh","-c","./tool && test -L a/in/link && test ! -e a/out && test ! -e .ward"]},
+		{"name":"missing","inputs":["a/in"],"run":["cat","a/out"]},
+		{"name":"whole","run":["cat","a/out"]},
+	]}`)
+	for name, content := range map[string]string{"a/in/f": "f", "a/in/link": "symlink:f", "a/out": "o", "tool": "#!/bin/sh\n"} {
+		writeFile(t, filepath.Join(dir, name), content)
+	}
+	if err := os.Chmod(filepath.Join(dir, "tool"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	var out, errb bytes.Buffer
+	code := runLocalCheck(t.Context(), []string{"--dir", dir}, time.Now, &out, &errb)
+	if s := out.String(); code != 1 || !strings.Contains(s, "pass  view") || !strings.Contains(s, "fail  missing") || !strings.Contains(s, "pass  whole") {
+		t.Fatalf("exit %d\n%s%s", code, s, errb.String())
+	}
+}

@@ -10,6 +10,8 @@ License: MIT.
 
 ## Running checks
 
+A check can name the files that it reads with `inputs`, a list of paths. ward then runs it on a tree that holds only those files, and reuses its pass while they are unchanged, so several projects can share one repository and a land runs only the checks that it can affect (see `docs/architecture.md`, Checks, Inputs). It needs the scope `import` on the motte key of ward.
+
 ward never runs a check. A runner does, and ward needs one runner entry for each repository that has a `.ward/checks.json`. Runners pull: a runner dials out to ward, long-polls for a lease on a request, renews the lease while it runs, and posts the result with its own check token. A runner needs no inbound network, so it can sit behind a firewall or a tunnel. Each runner has its own key (`kid`), listed in the `kids` of each repository that it may serve. A runner must run its checks under gVisor unless the entry of the repository says `"min_isolation":"container"`. The wire is the Go package `runnerproto` (JSON schema: `runnerproto/runner.schema.json`).
 
 | | External runner | `ward runner` |
@@ -30,7 +32,7 @@ ward lands its own changes through ward. The file `.ward/checks.json` lists the 
 The local loop:
 
 1. Clone the repository and create a branch.
-2. Run `ward check` at the root. It runs every check of `.ward/checks.json` in the working tree and prints a pass or fail summary with the time of each check. `ward check --only NAME` runs one. The run is local. It never contacts a ward server and posts no result, so a pass here does not count for a land.
+2. Run `ward check` at the root. It runs every check of `.ward/checks.json` in the working tree and prints a pass or fail summary with the time of each check. `ward check --only NAME` runs one. A check with `inputs` runs in a directory that holds only those files. The run is local. It never contacts a ward server and posts no result, so a pass here does not count for a land.
 3. Push the branch.
 4. Run `ward land REPO BRANCH` (see `docs/architecture.md`, Land). The runner of the repository proves each check on the exact tree, and the land moves `main` only when every check passed.
 

@@ -15,7 +15,7 @@ type fileError struct{ msg string }
 func (e fileError) Error() string { return e.msg }
 
 // requiredChecks reads the check file at the tip commit. A tip without the file has no required checks.
-func requiredChecks(ctx context.Context, c *client.Client, repo, tip string) ([]check.Check, error) {
+func requiredChecks(ctx context.Context, c *client.Client, repo, tip string) ([]check.Required, error) {
 	data, err := c.File(ctx, repo, tip, check.FilePath)
 	if errors.Is(err, client.ErrPathNotFound) {
 		return nil, nil

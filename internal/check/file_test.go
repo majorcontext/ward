@@ -45,6 +45,11 @@ func TestParseFile(t *testing.T) {
 		{"null key", `{"checks":[{"name":"a","run":["x"],"key":null}]}`, "key must be", 0},
 		{"egress that is not a boolean", `{"checks":[{"name":"a","run":["x"],"egress":"yes"}]}`, "egress must be", 0},
 		{"null egress", `{"checks":[{"name":"a","run":["x"],"egress":null}]}`, "egress must be", 0},
+		{"empty inputs", `{"checks":[{"name":"a","run":["x"],"inputs":[]}]}`, "inputs must be", 0},
+		{"null inputs", `{"checks":[{"name":"a","run":["x"],"inputs":null}]}`, "inputs must be", 0},
+		{"null input", `{"checks":[{"name":"a","run":["x"],"inputs":["b",null]}]}`, "inputs must be", 0},
+		{"input that leaves the tree", `{"checks":[{"name":"a","run":["x"],"inputs":["../b"]}]}`, "inputs must be", 0},
+		{"input with a final slash", `{"checks":[{"name":"a","run":["x"],"inputs":["b/"]}]}`, "inputs must be", 0},
 		{"timeout zero", `{"checks":[{"name":"a","run":["x"],"timeout_seconds":0}]}`, "timeout_seconds", 0},
 		{"timeout too long", `{"checks":[{"name":"a","run":["x"],"timeout_seconds":3601}]}`, "timeout_seconds", 0},
 	}
@@ -98,7 +103,7 @@ func TestKeyChangesTheHashOnlyWhenItIsChange(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		return cs[0]
+		return cs[0].Check
 	}
 	plain, tree, change, diff := parse(""), parse(`,"key":"tree"`), parse(`,"key":"change"`), parse(`,"key":"diff"`)
 	if plain.Hash() != tree.Hash() || plain.Hash() == change.Hash() || diff.Key != check.KeyDiff || diff.Hash() == change.Hash() || diff.Hash() == plain.Hash() {
