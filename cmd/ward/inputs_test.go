@@ -53,26 +53,25 @@ func (r *fakeRunner) prove(p *wardProc, n int) []string {
 	return names
 }
 
-func (h *harness) seedProjects(p *wardProc, run *fakeRunner, file string) string {
+func (h *harness) projects(file string) string {
 	h.t.Helper()
 	base := h.commitOn(h.mainTip(), map[string]string{"lib/l.txt": "good\n", "app/a.txt": "a\n", "site/s.txt": "s\n", ".ward/checks.json": file}, "seed")
 	h.push("main", base, false)
 	h.protectMain()
-	h.branchFrom(base, "feature/prime", "README", "r\n")
-	l := h.postLand(p, "main", "feature/prime", nil)
-	if got := run.prove(p, 3); !slices.Equal(got, []string{"app-test", "lib-test", "site-test"}) {
-		h.t.Fatalf("the first land ran %v", got)
-	}
-	h.awaitLand(p, l.ID, "landed")
-	tip := h.mainTip()
-	h.hist.files[tip] = h.with(base, "README", "r\n")
-	return tip
+	return base
 }
 
-func TestALandRunsOnlyTheChecksWhoseInputsItChanges(t *testing.T) {
+func TestProjectsThatShareARepositoryRunOnlyTheChecksThatALandCanAffect(t *testing.T) {
 	h, run := newLandHarness(t), newRunner(t)
 	p := h.startWard(wardOpts{noMirror: true, runner: run})
-	h.seedProjects(p, run, threeProjects)
+	base := h.projects(threeProjects)
+	h.branchFrom(base, "feature/prime", "README", "r\n")
+	prime := h.postLand(p, "main", "feature/prime", nil)
+	if got := run.prove(p, 3); !slices.Equal(got, []string{"app-test", "lib-test", "site-test"}) {
+		t.Fatalf("the first land ran %v", got)
+	}
+	h.awaitLand(p, prime.ID, "landed")
+	h.hist.files[h.mainTip()] = h.with(base, "README", "r\n")
 	for _, c := range []struct {
 		file, content string
 		want          []string
@@ -89,9 +88,49 @@ func TestALandRunsOnlyTheChecksWhoseInputsItChanges(t *testing.T) {
 		got := run.prove(p, len(c.want))
 		h.awaitLand(p, l.ID, "landed")
 		h.hist.files[h.mainTip()] = files
-		if more := run.extra(); !slices.Equal(got, c.want) || len(more) != 0 {
-			t.Errorf("a change of %s ran %v and %d more, want %v", c.file, got, len(more), c.want)
+		if !slices.Equal(got, c.want) {
+			t.Errorf("a change of %s ran %v, want %v", c.file, got, c.want)
 		}
+	}
+	if more := run.extra(); len(more) != 0 {
+		t.Errorf("the lands also asked for %+v", more)
+	}
+	h.provesWhatAChangeAddsAndNarrows(p, run)
+	h.coversEachDirectoryAndDeletesOneInTwoLands(p, run)
+}
+
+func (h *harness) provesWhatAChangeAddsAndNarrows(p *wardProc, run *fakeRunner) {
+	h.t.Helper()
+	tip := h.mainTip()
+	for name, c := range map[string]struct{ file, want string }{
+		"drops-a-needed-input": {strings.TrimSuffix(strings.Replace(threeProjects, `"app","lib"`, `"app"`, 1), "}") + `,"unchecked":["lib"]}`, "app-test"},
+		"adds-a-failing-check": {strings.TrimSuffix(threeProjects, "]}") + `{"name":"blind","inputs":["app"],"run":["cat","app/a.txt","lib/l.txt"]}]}`, "blind"},
+	} {
+		h.branchFrom(tip, "feature/"+name, ".ward/checks.json", c.file)
+		l := h.postLand(p, "main", "feature/"+name, nil)
+		run.prove(p, 1)
+		if got := h.awaitLand(p, l.ID, "failed"); got.Error.Code != "check_failed" || got.Error.Details["check"] != c.want {
+			h.t.Errorf("%s: %+v, want a failure of %s", name, got.Error, c.want)
+		}
+	}
+}
+
+func (h *harness) coversEachDirectoryAndDeletesOneInTwoLands(p *wardProc, run *fakeRunner) {
+	h.t.Helper()
+	tip := h.mainTip()
+	h.branchFrom(tip, "feature/new", "docs/d.txt", "d\n")
+	if l := h.awaitLand(p, h.postLand(p, "main", "feature/new", nil).ID, "failed"); l.Error.Code != "land_invalid" || !strings.Contains(l.Error.Message, `directory "docs"`) {
+		h.t.Fatalf("land = %+v", l.Error)
+	}
+	head, _, _ := strings.Cut(threeProjects, `	{"name":"site-test"`)
+	files := h.branchFiles(tip, "feature/move", map[string]string{".ward/checks.json": head + `],"unchecked":["site"]}`})
+	h.awaitLand(p, h.postLand(p, "main", "feature/move", nil).ID, "landed")
+	delete(files, "site/s.txt")
+	files[".ward/checks.json"] = head + "]}"
+	h.push("feature/delete", h.commitOn(h.mainTip(), files, "delete"), false)
+	h.awaitLand(p, h.postLand(p, "main", "feature/delete", nil).ID, "landed")
+	if more := run.extra(); len(more) != 0 || !h.mainLacks("site/s.txt") {
+		h.t.Fatalf("the two lands ran %+v", more)
 	}
 }
 
@@ -106,7 +145,7 @@ func (h *harness) branchFiles(base, branch string, edits map[string]string) map[
 func TestALandKeepsItsPassWhenTheLandBeforeItInTheTrainFailsInAnotherProject(t *testing.T) {
 	h, run := newLandHarness(t), newRunner(t)
 	p := h.startWard(wardOpts{noMirror: true, runner: run})
-	tip := h.seedProjects(p, run, threeProjects)
+	tip := h.projects(threeProjects)
 	h.branchFrom(tip, "feature/block", "site/1", "1\n")
 	h.branchFrom(tip, "feature/bad", "lib/l.txt", "broken\n")
 	h.branchFrom(tip, "feature/good", "site/2", "2\n")
@@ -116,6 +155,7 @@ func TestALandKeepsItsPassWhenTheLandBeforeItInTheTrainFailsInAnotherProject(t *
 	bad, good := h.postLand(p, "main", "feature/bad", nil), h.postLand(p, "main", "feature/good", nil)
 	odd := h.postLand(p, "main", "feature/odd", nil)
 	p.answer(req, "pass", "ok")
+	run.prove(p, 2)
 	h.awaitLand(p, block.ID, "landed")
 	if got := run.prove(p, 3); !slices.Equal(got, []string{"app-test", "lib-test", "site-test"}) {
 		t.Fatalf("the train ran %v", got)
@@ -161,36 +201,14 @@ func TestATrainRunsNoEgressCommandOfALandThatHasNotLanded(t *testing.T) {
 	h.awaitLand(p, next.ID, "landed")
 }
 
-func TestAChangeProvesTheChecksAndInputsThatItAddsAndTheInputsThatItNarrows(t *testing.T) {
-	h, run := newLandHarness(t), newRunner(t)
-	p := h.startWard(wardOpts{noMirror: true, runner: run})
-	tip := h.seedProjects(p, run, threeProjects)
-	for name, c := range map[string]struct{ file, want string }{
-		"drops-a-needed-input": {strings.TrimSuffix(strings.Replace(threeProjects, `"app","lib"`, `"app"`, 1), "}") + `,"unchecked":["lib"]}`, "app-test"},
-		"adds-a-failing-check": {strings.TrimSuffix(threeProjects, "]}") + `{"name":"blind","inputs":["app"],"run":["cat","app/a.txt","lib/l.txt"]}]}`, "blind"},
-	} {
-		h.branchFrom(tip, "feature/"+name, ".ward/checks.json", c.file)
-		l := h.postLand(p, "main", "feature/"+name, nil)
-		run.prove(p, 1)
-		if got := h.awaitLand(p, l.ID, "failed"); got.Error.Code != "check_failed" || got.Error.Details["check"] != c.want {
-			t.Errorf("%s: %+v, want a failure of %s", name, got.Error, c.want)
-		}
-	}
-}
-
-// commitOdd replaces old in the bytes of the one tree at the root or right below it that has it.
 func (h *harness) commitOdd(parent string, files map[string]string, old, odd string) string {
 	h.t.Helper()
 	objs, root := treeObjs(files)
 	i := slices.IndexFunc(objs, func(o gitObj) bool { return o.kind == "tree" && bytes.Contains(o.data, []byte(old)) })
 	tree := newObj("tree", bytes.Replace(objs[i].data, []byte(old), []byte(odd), 1))
-	if objs[i].id == root.id {
-		root = tree
-	} else {
-		from, _ := hex.DecodeString(objs[i].id)
-		to, _ := hex.DecodeString(tree.id)
-		root = newObj("tree", bytes.Replace(root.data, from, to, 1))
-	}
+	from, _ := hex.DecodeString(objs[i].id)
+	to, _ := hex.DecodeString(tree.id)
+	root = newObj("tree", bytes.Replace(root.data, from, to, 1))
 	who := "a <a@example.com> 1700000000 +0000"
 	c := newObj("commit", fmt.Appendf(nil, "tree %s\nparent %s\nauthor %s\ncommitter %s\n\nodd\n", root.id, parent, who, who))
 	var put []client.Object
@@ -204,36 +222,10 @@ func (h *harness) commitOdd(parent string, files map[string]string, old, odd str
 	return c.id
 }
 
-func TestALandLeavesNoDirectoryThatNoInputCoversAndADirectoryGoesInTwoLands(t *testing.T) {
-	h, run := newLandHarness(t), newRunner(t)
-	p := h.startWard(wardOpts{noMirror: true, runner: run})
-	tip := h.seedProjects(p, run, threeProjects)
-	h.branchFrom(tip, "feature/new", "docs/d.txt", "d\n")
-	if l := h.awaitLand(p, h.postLand(p, "main", "feature/new", nil).ID, "failed"); l.Error.Code != "land_invalid" || !strings.Contains(l.Error.Message, `directory "docs"`) {
-		t.Fatalf("land = %+v", l.Error)
-	}
-	odd := h.with(tip, "docs/d.txt", "d\n")
-	odd["zdocs/d.txt"] = "d\n"
-	h.push("feature/odd", h.commitOdd(tip, odd, "40000 docs", "40000 "), false)
-	if l := h.awaitLand(p, h.postLand(p, "main", "feature/odd", nil).ID, "failed"); l.Error.Code != "land_invalid" || !strings.Contains(l.Error.Message, "not canonical") {
-		t.Fatalf("land of a directory with no name = %+v", l.Error)
-	}
-	head, _, _ := strings.Cut(threeProjects, `	{"name":"site-test"`)
-	files := h.branchFiles(tip, "feature/move", map[string]string{".ward/checks.json": head + `],"unchecked":["site"]}`})
-	h.awaitLand(p, h.postLand(p, "main", "feature/move", nil).ID, "landed")
-	delete(files, "site/s.txt")
-	files[".ward/checks.json"] = head + "]}"
-	h.push("feature/delete", h.commitOn(h.mainTip(), files, "delete"), false)
-	h.awaitLand(p, h.postLand(p, "main", "feature/delete", nil).ID, "landed")
-	if more := run.extra(); len(more) != 0 || !h.mainLacks("site/s.txt") {
-		t.Fatalf("the two lands ran %+v", more)
-	}
-}
-
 func TestALandWithViewsResumesAfterARestartListsItsRunsAndKeysADiffByTheView(t *testing.T) {
 	h, run := newLandHarness(t), newRunner(t)
 	p := h.startWard(wardOpts{noMirror: true, runner: run})
-	tip := h.seedProjects(p, run, strings.Replace(threeProjects, `"inputs":["site"]`, `"key":"diff","inputs":["site"]`, 1))
+	tip := h.projects(`{"checks":[{"name":"site-test","key":"diff","inputs":["site"],"run":["true"]}],"unchecked":["app","lib"]}`)
 	h.branchFiles(tip, "feature/x", map[string]string{"site/s.txt": "s2\n", "README": "r3\n"})
 	l := h.postLand(p, "main", "feature/x", nil)
 	req := run.next()

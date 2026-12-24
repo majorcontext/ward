@@ -796,8 +796,9 @@ func setTo(path, content string) func(map[string]string) {
 	return func(f map[string]string) { f[path] = content }
 }
 
-func without(path string) func(map[string]string) {
-	return func(f map[string]string) { delete(f, path) }
+func dropAndEdit(f map[string]string) {
+	delete(f, "f.txt")
+	f["a.txt"] = "other\n"
 }
 
 func TestLandReusesADiffKeyedPassOnlyForTheSameChange(t *testing.T) {
@@ -805,8 +806,8 @@ func TestLandReusesADiffKeyedPassOnlyForTheSameChange(t *testing.T) {
 	p := h.startWard(wardOpts{noMirror: true, runner: run})
 	h.seedChecked(diffChecks)
 	rename := func(f map[string]string) { f["h.txt"] = f["f.txt"]; delete(f, "f.txt") }
-	h.diffLands(p, run, []bool{true, true, true, false, false, true, true, true, true, true},
-		setTo("f.txt", "f\n"), setTo("a.txt", "other\n"), without("f.txt"), setTo("f.txt", "f\n"), without("f.txt"),
+	h.diffLands(p, run, []bool{true, true, false, true, true, true, true, true},
+		setTo("f.txt", "f\n"), dropAndEdit, setTo("f.txt", "f\n"),
 		setTo("a.txt", "x\n"), setTo("a.txt", "other\n"), setTo("f.txt", "F\n"), setTo("f.txt", "exec:F\n"), rename)
 }
 
@@ -814,7 +815,7 @@ func TestLandUsesTheChangeKeyForADiffCheckOverTheBound(t *testing.T) {
 	h, run := newLandHarness(t), newRunner(t)
 	p := h.startWard(wardOpts{noMirror: true, runner: run, diffMax: "2"})
 	h.seedChecked(diffChecks)
-	h.diffLands(p, run, []bool{true, true, true, true}, setTo("f.txt", "f\n"), setTo("a.txt", "other\n"), without("f.txt"), setTo("f.txt", "f\n"))
+	h.diffLands(p, run, []bool{true, true, true}, setTo("f.txt", "f\n"), dropAndEdit, setTo("f.txt", "f\n"))
 }
 
 func TestLandReadsNoDiffForAWaivedDiffCheck(t *testing.T) {
