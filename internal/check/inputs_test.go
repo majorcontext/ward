@@ -8,19 +8,20 @@ import (
 	"go.majorcontext.com/ward/internal/check"
 )
 
-func TestBringsEgressSeesANewEgressCommandWhenEitherFileHasInputs(t *testing.T) {
+func TestBringsEgressSeesOnlyAnEgressCommandThatHasNotLanded(t *testing.T) {
 	t.Parallel()
-	in := check.Required{Check: check.Check{Name: "a", Run: []string{"x"}}, Inputs: []string{"d"}}
+	plain := check.Required{Check: check.Check{Name: "a", Run: []string{"x"}}}
 	net := check.Required{Check: check.Check{Name: "net", Run: []string{"x"}, Egress: true}}
+	other := check.Required{Check: check.Check{Name: "net", Run: []string{"y"}, Egress: true}}
 	type file = []check.Required
 	for name, c := range map[string]struct {
 		landed, file file
 		want         bool
 	}{
-		"inputs in the file":        {nil, file{in, net}, true},
-		"inputs only in the landed": {file{in}, file{net}, true},
-		"no inputs":                 {nil, file{net}, false},
-		"the landed command":        {file{in, net}, file{in, net}, false},
+		"a new check":            {file{plain}, file{plain, net}, true},
+		"another command":        {file{net}, file{other}, true},
+		"the landed command":     {file{net}, file{plain, net}, false},
+		"a check with no egress": {file{net}, file{plain}, false},
 	} {
 		if got := check.BringsEgress(c.landed, c.file); got != c.want {
 			t.Errorf("%s: %v, want %v", name, got, c.want)

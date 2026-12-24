@@ -126,26 +126,28 @@ func TestALandKeepsItsPassWhenTheLandBeforeItInTheTrainFailsInAnotherProject(t *
 func TestATrainRunsNoEgressCommandOfALandThatHasNotLanded(t *testing.T) {
 	h, run := newLandHarness(t), newRunner(t)
 	p := h.startWard(wardOpts{noMirror: true, runner: run, egress: []string{"net"}})
-	tip := h.seedProjects(p, run, threeProjects)
-	h.branchFrom(tip, "feature/block", "site/1", "1\n")
-	net := strings.TrimSuffix(threeProjects, "]}") + `{"name":"net","inputs":["site"],"egress":true,"run":["true"]}]}`
-	h.branchFiles(tip, "feature/net", map[string]string{".ward/checks.json": net, "lib/l.txt": "good 2\n"})
-	h.branchFrom(tip, "feature/next", "site/2", "2\n")
+	base := h.seedChecked(unitChecks)
+	h.branchFrom(base, "feature/block", "b.txt", "b\n")
+	h.branchFrom(base, "feature/net", ".ward/checks.json", strings.TrimSuffix(unitChecks, "]}")+`,{"name":"net","egress":true,"run":["true"]}]}`)
+	h.branchFrom(base, "feature/next", "c.txt", "c\n")
 	block := h.postLand(p, "main", "feature/block", nil)
 	req := run.next()
 	brings, next := h.postLand(p, "main", "feature/net", nil), h.postLand(p, "main", "feature/next", nil)
 	p.answer(req, "pass", "ok")
 	h.awaitLand(p, block.ID, "landed")
-	reqs := append([]runnerRequest{run.next(), run.next()}, run.extra()...)
-	for _, r := range reqs {
+	for _, r := range append([]runnerRequest{run.next()}, run.extra()...) {
 		if r.Check.Egress {
 			t.Errorf("%s got egress before the land that brings it landed", r.Check.Name)
 		}
 		p.answer(r, "pass", "ok")
 	}
 	h.awaitLand(p, brings.ID, "landed")
-	if got := run.prove(p, 2); !slices.Equal(got, []string{"net", "site-test"}) {
-		t.Errorf("the land after it ran %v", got)
+	reqs := []runnerRequest{run.next(), run.next()}
+	if reqs[0].Check.Egress == reqs[1].Check.Egress {
+		t.Errorf("the land after it asked for %+v, want unit and net", reqs)
+	}
+	for _, r := range reqs {
+		p.answer(r, "pass", "ok")
 	}
 	h.awaitLand(p, next.ID, "landed")
 }

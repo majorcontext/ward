@@ -16,7 +16,7 @@ func MatchInputs(inputs []string, path string) (inside, above bool) {
 func narrow(c Required) bool { return len(c.Inputs) > 0 }
 
 func BringsEgress(landed, file []Required) bool {
-	return (slices.ContainsFunc(landed, narrow) || slices.ContainsFunc(file, narrow)) && slices.ContainsFunc(file, func(c Required) bool {
+	return slices.ContainsFunc(file, func(c Required) bool {
 		return c.Egress && !slices.ContainsFunc(landed, func(l Required) bool { return l.Hash() == c.Hash() })
 	})
 }
