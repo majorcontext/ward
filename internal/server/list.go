@@ -73,6 +73,10 @@ func (s scope) page(w http.ResponseWriter, r *http.Request) (before int64, n int
 func (s *Server) listLands(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	repo := q.Get("repo")
+	if repo == "" {
+		writeError(w, codeInvalidBody, "repo is required")
+		return
+	}
 	c, ok := s.landClaims(w, r, s.d.Human, func() string { return repo })
 	if !ok {
 		return
@@ -81,11 +85,7 @@ func (s *Server) listLands(w http.ResponseWriter, r *http.Request) {
 	if !knownParams(w, r, "repo", "ref", "state") {
 		return
 	}
-	switch {
-	case repo == "":
-		writeError(w, codeInvalidBody, "repo is required")
-		return
-	case c.Repo != repo:
+	if c.Repo != repo {
 		writeError(w, codeForbidden, "forbidden")
 		return
 	}
@@ -159,6 +159,10 @@ func (s *Server) listLandChecks(w http.ResponseWriter, r *http.Request) {
 func (s *Server) listChecks(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	repo := q.Get("repo")
+	if repo == "" {
+		writeError(w, codeInvalidBody, "repo is required")
+		return
+	}
 	c, ok := s.landClaims(w, r, s.d.Human, func() string { return repo })
 	if !ok {
 		return
@@ -169,8 +173,8 @@ func (s *Server) listChecks(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	switch {
-	case repo == "" || !validCommit(tree) || f.BaseTree != "" && !validCommit(f.BaseTree):
-		writeError(w, codeInvalidBody, "repo is required, tree is a 40-digit tree ID, and base_tree is one when it is set")
+	case !validCommit(tree) || f.BaseTree != "" && !validCommit(f.BaseTree):
+		writeError(w, codeInvalidBody, "tree is a 40-digit tree ID, and base_tree is one when it is set")
 	case c.Repo != repo:
 		writeError(w, codeForbidden, "forbidden")
 	default:

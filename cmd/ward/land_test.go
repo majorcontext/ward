@@ -603,6 +603,11 @@ func TestOperatorIssuesAUserTokenThatLandsUntilRevoked(t *testing.T) {
 	if code, _ := p.do("POST", "/v1/lands", made.Token, h.landBody("feature/x", map[string]any{"repo": "native:other"}), nil); code != http.StatusUnauthorized {
 		t.Errorf("land on an unlisted repository: status = %d, want 401", code)
 	}
+	for _, path := range []string{"/v1/lands", "/v1/checks?tree=" + base} {
+		if code, body := p.do("GET", path, made.Token, nil, nil); code != http.StatusBadRequest || !strings.Contains(string(body), "repo is required") {
+			t.Errorf("GET %s with no repo = %d %s, want 400 that asks for repo", path, code, body)
+		}
+	}
 	if code, body := p.do("POST", "/v1/lands", made.Token, h.landBody("feature/x", nil), nil); code != http.StatusAccepted {
 		t.Fatalf("land by a user token = %d %s", code, body)
 	}
