@@ -13,6 +13,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -22,6 +23,7 @@ import (
 	"go.majorcontext.com/ward/internal/identity"
 	"go.majorcontext.com/ward/internal/identity/identitytest"
 	"go.majorcontext.com/ward/internal/identity/oidc"
+	"go.majorcontext.com/ward/internal/token"
 )
 
 var _ identity.Authenticator = (*oidc.Authenticator)(nil)
@@ -265,6 +267,26 @@ func TestMLDSA65(t *testing.T) {
 		r.Header.Set("X-Identity-Jwt", c.prefix+signed+"."+enc(sig))
 		if got, err := a.Authenticate(r, identitytest.RepoA); got.Subject != c.subject {
 			t.Errorf("%s: subject = %q, err = %v, want %q", c.name, got.Subject, err, c.subject)
+		}
+	}
+}
+
+func TestAnySubjectLandsOnTheRepositoryOfItsClaimOnly(t *testing.T) {
+	t.Parallel()
+	iss, repoA, repoB := identitytest.NewIssuer(t, "k1"), identitytest.RepoA, identitytest.RepoB
+	auth, err := oidc.New(oidc.Config{Issuer: issuer, Audience: aud, KeysURL: iss.URL, Claim: "workload", RepoClaim: "repo", Now: func() time.Time { return now },
+		Rules: []identity.Rule{{Principals: []string{"*"}, Repos: []string{repoA}}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, b := strconv.Quote(repoA), strconv.Quote(repoB)
+	for _, c := range []struct{ claim, value, land, subject string }{
+		{"repo", a, repoA, "w1"}, {"repo", a, repoB, ""}, {"repo", b, repoA, ""}, {"repo", b, repoB, ""},
+		{"repo", `""`, "", ""}, {"repo", "null", repoA, ""}, {"repo", "[" + a + "]", repoA, ""}, {"other", a, repoA, ""},
+	} {
+		jwt := iss.Sign(t, map[string]any{"iss": issuer, "aud": aud, "workload": "w1", c.claim: json.RawMessage(c.value), "exp": now.Unix() + 60})
+		if got, err := auth.Authenticate(request(jwt), c.land); got.Subject != c.subject || err == nil && got.Scope != token.ScopeLand {
+			t.Errorf("%s = %s on %q: claims = %+v, err = %v, want the subject %q", c.claim, c.value, c.land, got, err, c.subject)
 		}
 	}
 }

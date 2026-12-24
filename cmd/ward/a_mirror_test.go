@@ -539,6 +539,8 @@ func TestConfigRefusesWhatTheSpecificationRefuses(t *testing.T) {
 		"bad ttl":               {map[string]string{"WARD_CLONE_IDLE_TTL": "soon"}, "WARD_CLONE_IDLE_TTL"},
 		"oidc without issuer":   {map[string]string{"WARD_OIDC_AUDIENCE": "a"}, "WARD_OIDC"},
 		"oidc bad algorithm":    {map[string]string{"WARD_OIDC_ISSUER": "https://i", "WARD_OIDC_AUDIENCE": "a", "WARD_OIDC_ALGS": "HS256", "WARD_OIDC_RULES": `[{"principals":["a@b"],"repos":["native:r"]}]`}, "HS256"},
+		"oidc any subject":      {map[string]string{"WARD_OIDC_ISSUER": "https://i", "WARD_OIDC_AUDIENCE": "a", "WARD_OIDC_CLAIM": "sub", "WARD_OIDC_RULES": `[{"principals":["*"],"repos":["native:r"]}]`}, "WARD_OIDC_REPO_CLAIM"},
+		"oidc rule with scope":  {map[string]string{"WARD_OIDC_ISSUER": "https://i", "WARD_OIDC_AUDIENCE": "a", "WARD_OIDC_RULES": `[{"principals":["a@b"],"repos":["native:r"],"scope":"operator"}]`}, "scope"},
 		"tls without key":       {map[string]string{"WARD_TLS_CERT": "c.pem"}, "WARD_TLS"},
 	} {
 		env := map[string]string{}

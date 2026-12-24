@@ -77,10 +77,11 @@ ward calls motte, and for CI jobs it calls the job API of a compute service. Not
 | `WARD_TRUSTED_KEYS` | JSON list of `{"kid","key","scopes"}` for caller tokens. `key` is the standard base64 of a raw ML-DSA-65 public key of 1952 bytes. The service refuses to start on any other key. `scopes` holds only `read`, `operator`, `land`, `check` and `runner`. The service refuses to start on any other scope text. |
 | `WARD_OIDC_ISSUER` | Optional. The exact `iss` claim of an OIDC issuer. Turns on OIDC identities on the land routes (see Human identity). Off by default. |
 | `WARD_OIDC_AUDIENCE` | The `aud` claim. Required with the issuer. |
-| `WARD_OIDC_RULES` | JSON list of `{"principals","repos"}`. A principal is a claim value (an email by default) or `@domain`. `repos` holds repository texts. Required with the issuer. |
+| `WARD_OIDC_RULES` | JSON list of `{"principals","repos"}`. A principal is a claim value (an email by default), `@domain`, or `*` for every subject of the issuer (needs `WARD_OIDC_REPO_CLAIM`). `repos` holds repository texts. Any other field refuses the start. Required with the issuer. |
 | `WARD_OIDC_KEYS_URL` | Optional. Address of the key set. Default: the `jwks_uri` of `<issuer>/.well-known/openid-configuration`. |
 | `WARD_OIDC_HEADER` | Optional. Header that carries the JWT. Default `Authorization` (a Bearer token, or the password of Basic). Any other header carries the JWT, bare or as `Bearer <jwt>`. |
 | `WARD_OIDC_CLAIM` | Optional. Claim that the rules match. Default `email`. |
+| `WARD_OIDC_REPO_CLAIM` | Optional. Claim that must equal the repository of the request, in addition to a rule (see Human identity). |
 | `WARD_OIDC_ALGS` | Optional. Comma-separated algorithms from `RS256`, `RS384`, `RS512`, `ES256`, `ES384`, `ML-DSA-65`. Default `RS256`. |
 | `WARD_TLS_CERT`, `WARD_TLS_KEY` | Optional. PEM files. When both are set ward serves TLS itself. When neither is set it serves plain HTTP for a reverse proxy, a tunnel or a local run. One without the other is an error. |
 | `WARD_MIRRORS` | JSON list of mirror entries (see Mirror, Configuration). Optional. |
@@ -158,6 +159,11 @@ OIDC identity (`internal/identity/oidc`). An issuer that signs with RSA or ECDSA
 - ward caches the key set. A request needs a fetch when the last good fetch is 5 minutes old or when the cache does not hold its `kid`. ward starts at most one fetch a minute and runs one at a time, and every request that needs a fetch waits for the one that runs. So the first good fetch after 5 minutes ends the use of a key that the issuer dropped, and a slow issuer delays a request by at most 5 seconds for each document that ward reads. After a failed fetch the cached keys stay in use, until 75 minutes after the last good fetch, and then every request is refused. A key set with no usable key counts as a failed fetch.
 - An `ML-DSA-65` signature is pure ML-DSA-65 with an empty context over `header.payload`. Its key in the key set has `kty` `AKP`, `alg` `ML-DSA-65` and the raw public key in `pub` as base64url without padding. ward skips an `AKP` key with any other `alg`, and a key of any other type than `RSA`, `EC` and `AKP`. A key verifies only an algorithm of its own type.
 - A rule of `WARD_OIDC_RULES` lists the principals that may land on each repository. No matching rule answers 401. The match ignores case for the claim `email` and is exact for any other claim.
+- With `WARD_OIDC_REPO_CLAIM`, the token must also hold that claim as one non-empty string that equals the repository of the request exactly. A token without it, or with any other type, answers 401. A rule must still list the repository, so a wrong claim opens no repository that ward does not list.
+- The principal `*` is for an issuer that signs for workloads whose IDs nobody can list before. It means every workload that the issuer signs for, so the limit that the issuer puts on what it signs is part of the security of ward. ward refuses to start when a rule has `*` and `WARD_OIDC_REPO_CLAIM` is not set. The audit trail shows the claim of `WARD_OIDC_CLAIM`, the ID of the workload.
+- A rule gives the scope `land` and nothing else, `*` included. It has no field for a scope, and ward refuses to start on a field that it does not know.
+- A token of a workload proves the workload, not the person who uses it. Do not match a claim that names a person unless the issuer proves it (see Planned work, Identity of a person from an issuer).
+- Before the first land with a new issuer, read its key set from the machine that runs ward, with a plain `GET` and no credential. It must answer 200 and JSON with a list `keys`, not a redirect or a sign-in page.
 - An identity-aware proxy that signs a JWT in its own header is one configuration of the same verifier: set `WARD_OIDC_HEADER`, `WARD_OIDC_ISSUER`, `WARD_OIDC_AUDIENCE` and `WARD_OIDC_KEYS_URL` to its values. For Cloudflare Access the header is `Cf-Access-Jwt-Assertion`, the issuer is `https://<team>.cloudflareaccess.com` and the key set is at `https://<team>.cloudflareaccess.com/cdn-cgi/access/certs`.
 
 Per-user tokens (`internal/identity/usertoken`). They need no issuer. An operator issues one with `POST /v1/tokens` and `{principal, scope, repos, ttl_seconds}`, or with `ward token create --principal P [--scope land] --repo R [--repo R]... [--ttl D]`. `scope` is `land` and `repos` holds at least one repository. `ttl_seconds` is at most 86400, and 0 or no value means 86400; a larger or a negative value answers 400 `invalid_body`. `--ttl` takes the same limit. A token that an earlier release issued keeps its expiry, or has none until an operator revokes it. Only a signed caller token with the scope `operator` reaches the three token routes: a human identity, and any other token, cannot issue, list or revoke.
@@ -740,6 +746,21 @@ The queue orders approved change requests for a target ref. It builds on the que
 ### CI orchestration
 
 Checks (see Checks) are flat: each runs alone, and the runner runs them. A pipeline adds jobs with dependencies and artifacts that pass between them. It extends the check file and keeps the result key, so a job whose inputs did not change reuses its pass.
+
+### Identity of a person from an issuer of workload tokens
+
+A rule for such an issuer names workloads, not persons. It could name a person only if the issuer proves all of these:
+
+- A claim of its own names the person. The issuer sets it only from a sign-in of that person that it checked, and never from a value that a workload can set, inherit or schedule. A scheduled task, a child workload, a hand-over, a message from another workload and a change of the creator do not carry it.
+- The claim is absent when the issuer cannot prove it, with no fallback to a creator or a service.
+- Its value is an opaque ID that stays with one person and is never used again. A hash of an email is not such an ID, because an address can pass to another person.
+- The person asked for this land. A token of a workload cannot prove that while another workload can run commands in it.
+- The token tells a person from an agent.
+- Tokens stop within minutes after the person loses access.
+
+The direction is a signature by the device key of the person for one land. A delegation (see Human identity) proves less: the person allowed this agent key for at most 12 hours, not that the person asked for this land.
+
+A workload that lands on more than one repository needs a claim that names more than one. `WARD_OIDC_REPO_CLAIM` takes one string, so a deployment with such workloads must solve that before it uses the claim.
 
 ### Vanity Go import host
 

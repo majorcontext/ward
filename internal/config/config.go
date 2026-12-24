@@ -326,7 +326,7 @@ func parseTrustedKeys(raw string) ([]token.Key, error) {
 func loadOIDC(getenv func(string) string) (*oidc.Config, error) {
 	issuer := getenv("WARD_OIDC_ISSUER")
 	if issuer == "" {
-		for _, k := range []string{"AUDIENCE", "RULES", "KEYS_URL", "HEADER", "CLAIM", "ALGS"} {
+		for _, k := range []string{"AUDIENCE", "RULES", "KEYS_URL", "HEADER", "CLAIM", "REPO_CLAIM", "ALGS"} {
 			if getenv("WARD_OIDC_"+k) != "" {
 				return nil, errors.New("WARD_OIDC_* variables need WARD_OIDC_ISSUER")
 			}
@@ -334,12 +334,17 @@ func loadOIDC(getenv func(string) string) (*oidc.Config, error) {
 		return nil, nil
 	}
 	cfg := &oidc.Config{Issuer: issuer, Audience: getenv("WARD_OIDC_AUDIENCE"), KeysURL: getenv("WARD_OIDC_KEYS_URL"),
-		Header: getenv("WARD_OIDC_HEADER"), Claim: getenv("WARD_OIDC_CLAIM")}
+		Header: getenv("WARD_OIDC_HEADER"), Claim: getenv("WARD_OIDC_CLAIM"), RepoClaim: getenv("WARD_OIDC_REPO_CLAIM")}
 	if algs := getenv("WARD_OIDC_ALGS"); algs != "" {
 		cfg.Algs = strings.Split(algs, ",")
 	}
-	if err := json.Unmarshal([]byte(getenv("WARD_OIDC_RULES")), &cfg.Rules); err != nil || len(cfg.Rules) == 0 {
-		return nil, errors.New("WARD_OIDC_RULES must be a non-empty JSON list of {\"principals\",\"repos\"}")
+	dec := json.NewDecoder(strings.NewReader(getenv("WARD_OIDC_RULES")))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&cfg.Rules); err != nil || len(cfg.Rules) == 0 {
+		return nil, fmt.Errorf("WARD_OIDC_RULES must be a non-empty JSON list of {\"principals\",\"repos\"}: %v", err)
+	}
+	if _, err := dec.Token(); err != io.EOF {
+		return nil, errors.New("WARD_OIDC_RULES: data follows the list")
 	}
 	if _, err := oidc.New(*cfg); err != nil {
 		return nil, fmt.Errorf("WARD_OIDC_*: %w", err)

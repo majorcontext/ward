@@ -47,6 +47,9 @@ type Config struct {
 	Header string
 	// Claim names the claim that holds the subject text that the rules match. Default email.
 	Claim string
+	// RepoClaim names the claim that must equal the repository of the request. A rule with the principal identity.Any
+	// needs it, because without it every subject of the issuer could land on every listed repository.
+	RepoClaim string
 	// Algs lists the accepted signature algorithms: RS256, RS384, RS512, ES256, ES384 or ML-DSA-65. Default RS256.
 	Algs   []string
 	Rules  []identity.Rule
@@ -78,6 +81,9 @@ func New(cfg Config) (*Authenticator, error) {
 	if err := identity.Validate(cfg.Rules); err != nil {
 		return nil, fmt.Errorf("oidc: %w", err)
 	}
+	if cfg.RepoClaim == "" && slices.ContainsFunc(cfg.Rules, func(r identity.Rule) bool { return slices.Contains(r.Principals, identity.Any) }) {
+		return nil, fmt.Errorf("oidc: the principal %q needs a repository claim, WARD_OIDC_REPO_CLAIM", identity.Any)
+	}
 	if len(cfg.Algs) == 0 {
 		cfg.Algs = []string{"RS256"}
 	}
@@ -107,6 +113,7 @@ type jwtClaims struct {
 	Exp     int64
 	Nbf     int64
 	Subject string
+	Repo    string
 }
 
 func (a *Authenticator) token(r *http.Request) string {
@@ -126,6 +133,9 @@ func (a *Authenticator) token(r *http.Request) string {
 func (a *Authenticator) Authenticate(r *http.Request, repo string) (token.Claims, error) {
 	jc, err := a.verify(a.token(r))
 	if err != nil {
+		return token.Claims{}, token.ErrToken
+	}
+	if a.cfg.RepoClaim != "" && (jc.Repo == "" || jc.Repo != repo) {
 		return token.Claims{}, token.ErrToken
 	}
 	if !identity.Allows(a.cfg.Rules, jc.Subject, repo, a.cfg.Claim == "email") {
@@ -157,6 +167,7 @@ func (a *Authenticator) verify(token string) (jwtClaims, error) {
 	_ = json.Unmarshal(raw["exp"], &jc.Exp)
 	_ = json.Unmarshal(raw["nbf"], &jc.Nbf)
 	_ = json.Unmarshal(raw[a.cfg.Claim], &jc.Subject)
+	_ = json.Unmarshal(raw[a.cfg.RepoClaim], &jc.Repo)
 	verified := emailVerified(raw["email_verified"])
 	var one string
 	if json.Unmarshal(raw["aud"], &one) == nil {

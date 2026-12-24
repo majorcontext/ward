@@ -9,11 +9,14 @@ import (
 	"go.majorcontext.com/ward/internal/token"
 )
 
-// Rule gives the scope land on Repos to Principals. A principal is a subject text, or @domain for every email of the domain.
+// Rule gives the scope land on Repos to Principals. A principal is a subject text, @domain for every email of the domain, or Any.
 type Rule struct {
 	Principals []string `json:"principals"`
 	Repos      []string `json:"repos"`
 }
+
+// Any is the principal that matches every subject of the issuer.
+const Any = "*"
 
 // Validate checks the rules.
 func Validate(rules []Rule) error {
@@ -41,7 +44,7 @@ func Allows(rules []Rule, subject, repo string, email bool) bool {
 	}
 	return slices.ContainsFunc(rules, func(r Rule) bool {
 		return slices.Contains(r.Repos, repo) &&
-			slices.ContainsFunc(r.Principals, func(p string) bool { p = fold(p); return p == subject || domain != "" && p == domain })
+			slices.ContainsFunc(r.Principals, func(p string) bool { p = fold(p); return p == Any || p == subject || domain != "" && p == domain })
 	})
 }
 
