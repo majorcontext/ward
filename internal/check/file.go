@@ -10,6 +10,7 @@ import (
 	"io/fs"
 	"regexp"
 	"slices"
+	"strings"
 
 	"github.com/tailscale/hujson"
 	"go.majorcontext.com/ward/runnerproto"
@@ -35,6 +36,11 @@ type Check = runnerproto.Check
 type Required struct {
 	Check
 	Inputs []string `json:"inputs,omitempty"`
+}
+
+type File struct {
+	Checks    []Required
+	Unchecked []string
 }
 
 type rawCheck struct {
@@ -69,32 +75,39 @@ func isNull(raw json.RawMessage) bool { return string(bytes.TrimSpace(raw)) == "
 // ParseFile decodes and checks the content of a check file. The file is HuJSON: it standardizes to JSON, and then the
 // strict decode runs. It rejects an unknown field and every null, so that a file of the wrong shape never passes as an
 // empty or a valid list.
-func ParseFile(data []byte) ([]Required, error) {
+func ParseFile(data []byte) (File, error) {
 	data, err := hujson.Standardize(data)
 	if err != nil {
-		return nil, fmt.Errorf("%s does not parse: %w", FilePath, err)
+		return File{}, fmt.Errorf("%s does not parse: %w", FilePath, err)
 	}
 	var in struct {
-		Checks json.RawMessage `json:"checks"`
+		Checks    json.RawMessage `json:"checks"`
+		Unchecked json.RawMessage `json:"unchecked"`
 	}
 	if isNull(data) {
-		return nil, fmt.Errorf("%s does not parse: the file is null", FilePath)
+		return File{}, fmt.Errorf("%s does not parse: the file is null", FilePath)
 	}
 	dec := json.NewDecoder(bytes.NewReader(data))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&in); err != nil {
-		return nil, fmt.Errorf("%s does not parse: %w", FilePath, err)
+		return File{}, fmt.Errorf("%s does not parse: %w", FilePath, err)
 	}
 	if _, err := dec.Token(); err != io.EOF {
-		return nil, fmt.Errorf("%s does not parse: data follows the object", FilePath)
+		return File{}, fmt.Errorf("%s does not parse: data follows the object", FilePath)
 	}
 	var entries []json.RawMessage
 	if in.Checks != nil {
 		if isNull(in.Checks) {
-			return nil, fmt.Errorf("%s does not parse: checks is null", FilePath)
+			return File{}, fmt.Errorf("%s does not parse: checks is null", FilePath)
 		}
 		if err := json.Unmarshal(in.Checks, &entries); err != nil {
-			return nil, fmt.Errorf("%s does not parse: checks must be a list", FilePath)
+			return File{}, fmt.Errorf("%s does not parse: checks must be a list", FilePath)
+		}
+	}
+	var unchecked []string
+	if in.Unchecked != nil {
+		if err := json.Unmarshal(in.Unchecked, &unchecked); err != nil || isNull(in.Unchecked) || slices.ContainsFunc(unchecked, func(d string) bool { return d == "." || strings.Contains(d, "/") || !fs.ValidPath(d) }) {
+			return File{}, fmt.Errorf("%s: unchecked must be a list of names of top-level directories", FilePath)
 		}
 	}
 	seen := map[string]bool{}
@@ -102,15 +115,15 @@ func ParseFile(data []byte) ([]Required, error) {
 	for _, raw := range entries {
 		c, err := parseCheck(raw)
 		if err != nil {
-			return nil, err
+			return File{}, err
 		}
 		if seen[c.Name] {
-			return nil, fmt.Errorf("check %q: name repeats", c.Name)
+			return File{}, fmt.Errorf("check %q: name repeats", c.Name)
 		}
 		seen[c.Name] = true
 		out = append(out, c)
 	}
-	return out, nil
+	return File{out, unchecked}, nil
 }
 
 func parseCheck(raw json.RawMessage) (Required, error) {

@@ -50,11 +50,12 @@ func runLocalCheck(ctx context.Context, args []string, now func() time.Time, std
 		fmt.Fprintln(stderr, "ward check:", err)
 		return 2
 	}
-	checks, err := check.ParseFile(data)
+	file, err := check.ParseFile(data)
 	if err != nil {
 		fmt.Fprintln(stderr, "ward check:", err)
 		return 2
 	}
+	checks := file.Checks
 	if *only != "" {
 		i := slices.IndexFunc(checks, func(c check.Required) bool { return c.Name == *only })
 		if i < 0 {

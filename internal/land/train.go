@@ -48,7 +48,8 @@ func (s *Service) runTrain(ctx context.Context, k Key, ls []Land) error {
 	if err != nil {
 		return s.conclude(ctx, &ls[0], s.refusal(ctx, err))
 	}
-	checks, err := requiredChecks(ctx, reader, k.Repo, tip.Commit)
+	file, err := requiredChecks(ctx, reader, k.Repo, tip.Commit)
+	checks := file.Checks
 	var fileErr fileError
 	missing := ""
 	if err == nil {
@@ -82,7 +83,7 @@ func (s *Service) runTrain(ctx context.Context, k Key, ls []Land) error {
 		if err := s.starts(ctx, reader, tip.Commit, ms); err != nil {
 			return s.conclude(ctx, ms[0].l, s.refusal(ctx, err))
 		}
-		if out := s.views(ctx, reader, ms); out.kind != proceed {
+		if ms, out = s.views(ctx, reader, ms); out.kind != proceed {
 			return s.conclude(ctx, ms[0].l, out)
 		}
 		if err := s.begin(ctx, ms); err != nil {
@@ -110,7 +111,7 @@ func (s *Service) resume(ctx context.Context, k Key, ls []Land) error {
 	}
 	reader := s.client(grant.ScopeRead, k.Repo)
 	for i, m := range ms {
-		_, out := s.leaves(ctx, reader, k, m.item.Tip)
+		_, out := s.leaves(ctx, reader, k, m.item)
 		if e := s.egressRefused(k.Repo, m.checks); e != nil && out.kind == proceed {
 			out = outcome{kind: failed, err: e}
 		}
@@ -265,7 +266,7 @@ func (s *Service) policies(ctx context.Context, reader *client.Client, k Key, ti
 		if check.BringsEgress(landed, tip) {
 			return ms[:i], outcome{}
 		}
-		left, out := s.leaves(ctx, reader, k, m.item.Tip)
+		left, out := s.leaves(ctx, reader, k, m.item)
 		if m.checks = check.Judging(tip, left); out.kind == proceed && len(m.checks) > 0 && !hasRunner {
 			out = s.refusal(ctx, check.ErrNoRunner)
 		}
@@ -281,9 +282,10 @@ func (s *Service) policies(ctx context.Context, reader *client.Client, k Key, ti
 }
 
 // leaves reads the check file that a member would leave on the ref, at the trial commit of the member. A file that does not
-// parse, breaks a rule or lacks a required check fails the member.
-func (s *Service) leaves(ctx context.Context, reader *client.Client, k Key, tip string) ([]check.Required, outcome) {
-	checks, err := requiredChecks(ctx, reader, k.Repo, tip)
+// parse, breaks a rule, lacks a required check or leaves a directory uncovered fails the member.
+func (s *Service) leaves(ctx context.Context, reader *client.Client, k Key, item api.TrialItem) ([]check.Required, outcome) {
+	file, err := requiredChecks(ctx, reader, k.Repo, item.Tip)
+	checks := file.Checks
 	var fileErr fileError
 	switch {
 	case errors.As(err, &fileErr):
@@ -297,6 +299,15 @@ func (s *Service) leaves(ctx context.Context, reader *client.Client, k Key, tip 
 	if e := s.egressRefused(k.Repo, checks); e != nil {
 		e.Message = "the check file of the change: " + e.Message
 		return nil, outcome{kind: failed, err: e}
+	}
+	if file.HasInputs() {
+		dirs, err := (&view.Builder{Reader: reader}).Directories(ctx, item.Tree)
+		if err != nil {
+			return nil, s.refusal(ctx, err)
+		}
+		if d, found := file.Uncovered(dirs); found {
+			return nil, outcome{kind: failed, err: &Error{Code: CodeInvalid, Message: fmt.Sprintf("the check file of the change: the top-level directory %q is not in the inputs of a check and not in \"unchecked\"", d)}}
+		}
 	}
 	return checks, outcome{}
 }
@@ -315,37 +326,47 @@ func (s *Service) starts(ctx context.Context, reader *client.Client, tip string,
 	return nil
 }
 
-func (s *Service) views(ctx context.Context, reader *client.Client, ms []*member) outcome {
+func makeViews(ctx context.Context, b *view.Builder, m *member) error {
+	if !slices.ContainsFunc(m.checks, func(c check.Required) bool { return len(c.Inputs) > 0 }) {
+		return nil
+	}
+	views := make([]View, len(m.checks))
+	for i, c := range m.checks {
+		v := m.view(i)
+		if len(c.Inputs) > 0 {
+			var err error
+			if v.Tree, v.Commit, err = b.Make(ctx, v.Tree, c.Inputs); err != nil {
+				return err
+			}
+			if v.BaseTree, v.Base, err = b.Make(ctx, v.BaseTree, c.Inputs); err != nil {
+				return err
+			}
+		}
+		views[i] = v
+	}
+	m.views = views
+	return nil
+}
+
+func (s *Service) views(ctx context.Context, reader *client.Client, ms []*member) ([]*member, outcome) {
 	repo := ms[0].l.Repo
 	b := &view.Builder{Reader: reader, Importer: s.client(grant.ScopeImport, repo)}
-	for _, m := range ms {
-		if !slices.ContainsFunc(m.checks, func(c check.Required) bool { return len(c.Inputs) > 0 }) {
-			continue
+	for i, m := range ms {
+		if err := makeViews(ctx, b, m); err != nil && i > 0 {
+			ms = ms[:i]
+			break
+		} else if err != nil {
+			return ms, s.refusal(ctx, err)
 		}
-		views := make([]View, len(m.checks))
-		for i, c := range m.checks {
-			v := m.view(i)
-			if len(c.Inputs) > 0 {
-				var err error
-				if v.Tree, v.Commit, err = b.Make(ctx, v.Tree, c.Inputs); err != nil {
-					return s.refusal(ctx, err)
-				}
-				if v.BaseTree, v.Base, err = b.Make(ctx, v.BaseTree, c.Inputs); err != nil {
-					return s.refusal(ctx, err)
-				}
-			}
-			views[i] = v
-		}
-		m.views = views
 	}
 	err := b.Store(ctx)
 	if errors.Is(err, client.ErrUnauthorized) || errors.Is(err, client.ErrRepoForbidden) {
-		return outcome{kind: failed, err: &Error{Code: CodeInvalid, Message: "a check has inputs, and the motte key of ward lacks the scope import that stores its view"}}
+		return ms, outcome{kind: failed, err: &Error{Code: CodeInvalid, Message: "a check has inputs, and the motte key of ward lacks the scope import that stores its view"}}
 	}
 	if err != nil {
-		return s.refusal(ctx, err)
+		return ms, s.refusal(ctx, err)
 	}
-	return outcome{}
+	return ms, outcome{}
 }
 
 // begin sets each member to checking on the tree of its trial. A member that was checking this tree keeps its mark for the

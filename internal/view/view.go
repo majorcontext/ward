@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"maps"
 	"slices"
-	"strings"
 
 	"github.com/go-git/go-git/v5/plumbing"
 	"github.com/go-git/go-git/v5/plumbing/format/idxfile"
@@ -25,7 +24,7 @@ const (
 
 type Builder struct {
 	Reader, Importer *client.Client
-	trees            map[string][]byte
+	trees            map[string][]entry
 	made             map[string]plumbing.EncodedObject
 }
 
@@ -39,24 +38,17 @@ func (b *Builder) Make(ctx context.Context, tree string, inputs []string) (viewT
 }
 
 func (b *Builder) filter(ctx context.Context, sha, prefix string, inputs []string) (id string, empty bool, err error) {
-	raw, err := b.read(ctx, sha)
+	entries, err := b.read(ctx, sha)
 	if err != nil {
 		return "", false, err
 	}
 	var out []byte
-	for len(raw) > 0 {
-		head, rest, ok := bytes.Cut(raw, []byte{0})
-		mode, name, named := strings.Cut(string(head), " ")
-		if !ok || !named || len(rest) < len(plumbing.Hash{}) {
-			return "", false, fmt.Errorf("view: tree %s is malformed", sha)
-		}
-		entry := rest[:len(plumbing.Hash{})]
-		raw = rest[len(entry):]
-		inside, above := check.MatchInputs(inputs, prefix+name)
+	for _, e := range entries {
+		inside, above := check.MatchInputs(inputs, prefix+e.name)
 		switch {
 		case inside:
-		case above && mode == dirMode:
-			sub, none, err := b.filter(ctx, hex.EncodeToString(entry), prefix+name+"/", inputs)
+		case above && e.mode == dirMode:
+			sub, none, err := b.filter(ctx, hex.EncodeToString(e.id), prefix+e.name+"/", inputs)
 			if err != nil {
 				return "", false, err
 			}
@@ -64,18 +56,32 @@ func (b *Builder) filter(ctx context.Context, sha, prefix string, inputs []strin
 				continue
 			}
 			h := plumbing.NewHash(sub)
-			entry = h[:]
+			e.id = h[:]
 		default:
 			continue
 		}
-		out = append(append(append(out, head...), 0), entry...)
+		out = append(fmt.Appendf(out, "%s %s\x00", e.mode, e.name), e.id...)
 	}
 	return b.add(plumbing.TreeObject, out), len(out) == 0, nil
 }
 
-func (b *Builder) read(ctx context.Context, sha string) ([]byte, error) {
-	if raw, ok := b.trees[sha]; ok {
-		return raw, nil
+func (b *Builder) Directories(ctx context.Context, tree string) ([]string, error) {
+	entries, err := b.read(ctx, tree)
+	if err != nil {
+		return nil, err
+	}
+	var dirs []string
+	for _, e := range entries {
+		if e.mode == dirMode {
+			dirs = append(dirs, e.name)
+		}
+	}
+	return dirs, nil
+}
+
+func (b *Builder) read(ctx context.Context, sha string) ([]entry, error) {
+	if es, ok := b.trees[sha]; ok {
+		return es, nil
 	}
 	obj, err := b.Reader.Object(ctx, sha)
 	if err != nil {
@@ -84,11 +90,15 @@ func (b *Builder) read(ctx context.Context, sha string) ([]byte, error) {
 	if obj.Type != "tree" {
 		return nil, fmt.Errorf("view: %s is a %s, not a tree", sha, obj.Type)
 	}
-	if b.trees == nil {
-		b.trees = map[string][]byte{}
+	es, err := parse(obj.Data)
+	if err != nil {
+		return nil, fmt.Errorf("the tree %s is %w", sha, err)
 	}
-	b.trees[sha] = obj.Data
-	return obj.Data, nil
+	if b.trees == nil {
+		b.trees = map[string][]entry{}
+	}
+	b.trees[sha] = es
+	return es, nil
 }
 
 func (b *Builder) add(t plumbing.ObjectType, data []byte) string {

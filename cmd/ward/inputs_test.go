@@ -1,7 +1,10 @@
 package main
 
 import (
+	"bytes"
 	"context"
+	"encoding/hex"
+	"fmt"
 	"maps"
 	"net/http"
 	"net/http/httptest"
@@ -12,6 +15,7 @@ import (
 	"strings"
 	"testing"
 
+	"go.majorcontext.com/motte/client"
 	"go.majorcontext.com/ward/internal/runner"
 	"go.majorcontext.com/ward/runnerdiff"
 )
@@ -108,7 +112,9 @@ func TestALandKeepsItsPassWhenTheLandBeforeItInTheTrainFailsInAnotherProject(t *
 	h.branchFrom(tip, "feature/good", "site/2", "2\n")
 	block := h.postLand(p, "main", "feature/block", nil)
 	req := run.next()
+	h.push("feature/odd", h.commitOdd(tip, h.hist.files[tip], "100644 l.txt", "100664 l.txt"), false)
 	bad, good := h.postLand(p, "main", "feature/bad", nil), h.postLand(p, "main", "feature/good", nil)
+	odd := h.postLand(p, "main", "feature/odd", nil)
 	p.answer(req, "pass", "ok")
 	h.awaitLand(p, block.ID, "landed")
 	if got := run.prove(p, 3); !slices.Equal(got, []string{"app-test", "lib-test", "site-test"}) {
@@ -118,6 +124,9 @@ func TestALandKeepsItsPassWhenTheLandBeforeItInTheTrainFailsInAnotherProject(t *
 		t.Fatalf("bad = %+v", l.Error)
 	}
 	h.awaitLand(p, good.ID, "landed")
+	if l := h.awaitLand(p, odd.ID, "failed"); l.Error.Code != "land_invalid" || !strings.Contains(l.Error.Message, "not canonical") {
+		t.Fatalf("odd = %+v", l.Error)
+	}
 	if more := run.extra(); len(more) != 0 || h.mainFile("site/2") != "2" {
 		t.Fatalf("the land after the failed one ran again: %+v", more)
 	}
@@ -157,7 +166,7 @@ func TestAChangeProvesTheChecksAndInputsThatItAddsAndTheInputsThatItNarrows(t *t
 	p := h.startWard(wardOpts{noMirror: true, runner: run})
 	tip := h.seedProjects(p, run, threeProjects)
 	for name, c := range map[string]struct{ file, want string }{
-		"drops-a-needed-input": {strings.Replace(threeProjects, `"app","lib"`, `"app"`, 1), "app-test"},
+		"drops-a-needed-input": {strings.TrimSuffix(strings.Replace(threeProjects, `"app","lib"`, `"app"`, 1), "}") + `,"unchecked":["lib"]}`, "app-test"},
 		"adds-a-failing-check": {strings.TrimSuffix(threeProjects, "]}") + `{"name":"blind","inputs":["app"],"run":["cat","app/a.txt","lib/l.txt"]}]}`, "blind"},
 	} {
 		h.branchFrom(tip, "feature/"+name, ".ward/checks.json", c.file)
@@ -166,6 +175,58 @@ func TestAChangeProvesTheChecksAndInputsThatItAddsAndTheInputsThatItNarrows(t *t
 		if got := h.awaitLand(p, l.ID, "failed"); got.Error.Code != "check_failed" || got.Error.Details["check"] != c.want {
 			t.Errorf("%s: %+v, want a failure of %s", name, got.Error, c.want)
 		}
+	}
+}
+
+// commitOdd replaces old in the bytes of the one tree at the root or right below it that has it.
+func (h *harness) commitOdd(parent string, files map[string]string, old, odd string) string {
+	h.t.Helper()
+	objs, root := treeObjs(files)
+	i := slices.IndexFunc(objs, func(o gitObj) bool { return o.kind == "tree" && bytes.Contains(o.data, []byte(old)) })
+	tree := newObj("tree", bytes.Replace(objs[i].data, []byte(old), []byte(odd), 1))
+	if objs[i].id == root.id {
+		root = tree
+	} else {
+		from, _ := hex.DecodeString(objs[i].id)
+		to, _ := hex.DecodeString(tree.id)
+		root = newObj("tree", bytes.Replace(root.data, from, to, 1))
+	}
+	who := "a <a@example.com> 1700000000 +0000"
+	c := newObj("commit", fmt.Appendf(nil, "tree %s\nparent %s\nauthor %s\ncommitter %s\n\nodd\n", root.id, parent, who, who))
+	var put []client.Object
+	for _, o := range append(objs, tree, root, c) {
+		put = append(put, client.Object{Type: o.kind, Data: o.data})
+	}
+	if _, err := h.hist.node.PutObjects(h.t.Context(), put); err != nil {
+		h.t.Fatal(err)
+	}
+	h.hist.files[c.id] = files
+	return c.id
+}
+
+func TestALandLeavesNoDirectoryThatNoInputCoversAndADirectoryGoesInTwoLands(t *testing.T) {
+	h, run := newLandHarness(t), newRunner(t)
+	p := h.startWard(wardOpts{noMirror: true, runner: run})
+	tip := h.seedProjects(p, run, threeProjects)
+	h.branchFrom(tip, "feature/new", "docs/d.txt", "d\n")
+	if l := h.awaitLand(p, h.postLand(p, "main", "feature/new", nil).ID, "failed"); l.Error.Code != "land_invalid" || !strings.Contains(l.Error.Message, `directory "docs"`) {
+		t.Fatalf("land = %+v", l.Error)
+	}
+	odd := h.with(tip, "docs/d.txt", "d\n")
+	odd["zdocs/d.txt"] = "d\n"
+	h.push("feature/odd", h.commitOdd(tip, odd, "40000 docs", "40000 "), false)
+	if l := h.awaitLand(p, h.postLand(p, "main", "feature/odd", nil).ID, "failed"); l.Error.Code != "land_invalid" || !strings.Contains(l.Error.Message, "not canonical") {
+		t.Fatalf("land of a directory with no name = %+v", l.Error)
+	}
+	head, _, _ := strings.Cut(threeProjects, `	{"name":"site-test"`)
+	files := h.branchFiles(tip, "feature/move", map[string]string{".ward/checks.json": head + `],"unchecked":["site"]}`})
+	h.awaitLand(p, h.postLand(p, "main", "feature/move", nil).ID, "landed")
+	delete(files, "site/s.txt")
+	files[".ward/checks.json"] = head + "]}"
+	h.push("feature/delete", h.commitOn(h.mainTip(), files, "delete"), false)
+	h.awaitLand(p, h.postLand(p, "main", "feature/delete", nil).ID, "landed")
+	if more := run.extra(); len(more) != 0 || !h.mainLacks("site/s.txt") {
+		t.Fatalf("the two lands ran %+v", more)
 	}
 }
 

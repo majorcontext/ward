@@ -1,6 +1,7 @@
 package check
 
 import (
+	"path"
 	"slices"
 	"strings"
 )
@@ -14,6 +15,23 @@ func MatchInputs(inputs []string, path string) (inside, above bool) {
 }
 
 func narrow(c Required) bool { return len(c.Inputs) > 0 }
+
+func (f File) HasInputs() bool { return slices.ContainsFunc(f.Checks, narrow) }
+
+// Uncovered gives the first directory that is not covered. A check without inputs covers none, because it would hide each project
+// that nobody gave a check.
+func (f File) Uncovered(dirs []string) (dir string, found bool) {
+	covered := append([]string{path.Dir(FilePath)}, f.Unchecked...)
+	for _, c := range f.Checks {
+		covered = append(covered, c.Inputs...)
+	}
+	for _, d := range dirs {
+		if !slices.Contains(covered, d) {
+			return d, true
+		}
+	}
+	return "", false
+}
 
 func BringsEgress(landed, file []Required) bool {
 	return slices.ContainsFunc(file, func(c Required) bool {

@@ -50,6 +50,10 @@ func TestParseFile(t *testing.T) {
 		{"null input", `{"checks":[{"name":"a","run":["x"],"inputs":["b",null]}]}`, "inputs must be", 0},
 		{"input that leaves the tree", `{"checks":[{"name":"a","run":["x"],"inputs":["../b"]}]}`, "inputs must be", 0},
 		{"input with a final slash", `{"checks":[{"name":"a","run":["x"],"inputs":["b/"]}]}`, "inputs must be", 0},
+		{"unchecked", `{"checks":[],"unchecked":["docs"]}`, "", 0},
+		{"null unchecked", `{"checks":[],"unchecked":null}`, "unchecked must be", 0},
+		{"null in unchecked", `{"checks":[],"unchecked":[null]}`, "unchecked must be", 0},
+		{"unchecked below the top level", `{"checks":[],"unchecked":["a/b"]}`, "unchecked must be", 0},
 		{"timeout zero", `{"checks":[{"name":"a","run":["x"],"timeout_seconds":0}]}`, "timeout_seconds", 0},
 		{"timeout too long", `{"checks":[{"name":"a","run":["x"],"timeout_seconds":3601}]}`, "timeout_seconds", 0},
 	}
@@ -65,7 +69,7 @@ func TestParseFile(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if len(got) > 0 && got[0].TimeoutSeconds != tt.wantTimeout {
+			if got := got.Checks; len(got) > 0 && got[0].TimeoutSeconds != tt.wantTimeout {
 				t.Fatalf("timeout = %d, want %d", got[0].TimeoutSeconds, tt.wantTimeout)
 			}
 		})
@@ -91,7 +95,7 @@ func TestHuJSONFileHasTheChecksAndTheHashOfItsPlainJSONForm(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(hu) != 1 || len(plain) != 1 || hu[0].Hash() != plain[0].Hash() || hu[0].TimeoutSeconds != 1800 {
+	if h, p := hu.Checks, plain.Checks; len(h) != 1 || len(p) != 1 || h[0].Hash() != p[0].Hash() || h[0].TimeoutSeconds != 1800 {
 		t.Fatalf("hujson %+v, plain %+v", hu, plain)
 	}
 }
@@ -103,7 +107,7 @@ func TestKeyChangesTheHashOnlyWhenItIsChange(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		return cs[0].Check
+		return cs.Checks[0].Check
 	}
 	plain, tree, change, diff := parse(""), parse(`,"key":"tree"`), parse(`,"key":"change"`), parse(`,"key":"diff"`)
 	if plain.Hash() != tree.Hash() || plain.Hash() == change.Hash() || diff.Key != check.KeyDiff || diff.Hash() == change.Hash() || diff.Hash() == plain.Hash() {

@@ -20,6 +20,7 @@ import (
 
 	"go.majorcontext.com/ward/internal/check"
 	"go.majorcontext.com/ward/internal/mottediff"
+	"go.majorcontext.com/ward/internal/view"
 	"go.majorcontext.com/ward/runnerdiff"
 )
 
@@ -103,6 +104,8 @@ func (s *Service) refusal(ctx context.Context, err error) outcome {
 		return outcome{kind: failed, err: &Error{Code: CodeConflict, Message: "the branch changes paths that changed on the ref", Details: map[string]any{"paths": paths}}}
 	case errors.Is(err, client.ErrLandInvalid), errors.Is(err, ErrNoMergeBase), errors.Is(err, client.ErrNotFound), errors.Is(err, client.ErrObjectTooLarge):
 		return outcome{kind: failed, err: &Error{Code: CodeInvalid, Message: "the branch cannot land on the ref"}}
+	case errors.Is(err, view.ErrNotCanonical):
+		return outcome{kind: failed, err: &Error{Code: CodeInvalid, Message: err.Error()}}
 	case errors.Is(err, client.ErrLandStale):
 		return outcome{kind: retry, retryCode: CodeStale}
 	case errors.Is(err, client.ErrLandTimeout), errors.Is(err, context.DeadlineExceeded):

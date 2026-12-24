@@ -29,6 +29,16 @@ func TestBringsEgressSeesOnlyAnEgressCommandThatHasNotLanded(t *testing.T) {
 	}
 }
 
+func TestOnlyAnInputOrUncheckedCoversADirectory(t *testing.T) {
+	t.Parallel()
+	f := check.File{Checks: []check.Required{{Inputs: []string{"app", "services/api", "li"}}, {}}, Unchecked: []string{"docs"}}
+	for dirs, want := range map[string]string{".ward app docs": "", "app services": "services", "lib": "lib", ".github": ".github"} {
+		if got, found := f.Uncovered(strings.Fields(dirs)); got != want || found != (want != "") {
+			t.Errorf("%s: %q, want %q", dirs, got, want)
+		}
+	}
+}
+
 func TestJudgingAddsChecksAndInputsOfAChangeAndRemovesNone(t *testing.T) {
 	t.Parallel()
 	parse := func(file string) []check.Required {
