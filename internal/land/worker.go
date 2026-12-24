@@ -117,8 +117,26 @@ func (s *Service) refusal(ctx context.Context, err error) outcome {
 	return outcome{kind: failed, err: &Error{Code: CodeInternal, Message: "internal error"}}
 }
 
+// verdict reads the verdict of check ci of m, and the diff ID that its key needs.
+func (s *Service) verdict(ctx context.Context, m *member, ci int) (check.Verdict, string, error) {
+	on, c := m.view(ci), m.checks[ci].Check
+	diffID, read := m.diffIDs[on]
+	if c.Key == check.KeyDiff && !read {
+		var err error
+		if diffID, err = s.diffID(ctx, m.l.Repo, on.BaseTree, on.Tree); err != nil {
+			return check.Verdict{}, "", err
+		}
+		if m.diffIDs == nil {
+			m.diffIDs = map[View]string{}
+		}
+		m.diffIDs[on] = diffID
+	}
+	v, err := s.checks.Verdict(ctx, m.l.Repo, on.Tree, on.BaseTree, diffID, c, m.l.Mark)
+	return v, diffID, err
+}
+
 func (s *Service) judge(ctx context.Context, repo string, ms []*member) (pass int, out outcome) {
-	asked := map[string]bool{}
+	asked := map[string]string{}
 	ctx, end := span(ctx, "ward.land.checks", attribute.Int("trees", len(ms)))
 	defer func() {
 		var err error
@@ -131,47 +149,41 @@ func (s *Service) judge(ctx context.Context, repo string, ms []*member) (pass in
 	for i, m := range ms {
 		dirty, waits := false, false
 		for ci, c := range m.checks {
-			if st := s.initialState(Key{repo, m.l.Ref}, c.Name); st.State == check.Waived {
-				dirty = dirty || m.l.Checks[ci] != st
+			before := m.l.Checks[ci]
+			st := s.initialState(Key{repo, m.l.Ref}, c.Name)
+			st.Tree, st.View = before.Tree, before.View
+			if st.State == check.Waived {
+				dirty = dirty || before != st
 				m.l.Checks[ci] = st
 				continue
 			}
 			on := m.view(ci)
-			diffID, read := m.diffIDs[on]
-			if c.Key == check.KeyDiff && !read {
-				var err error
-				if diffID, err = s.diffID(ctx, repo, on.BaseTree, on.Tree); err != nil {
-					return 0, s.storeFailure(ctx, err)
-				}
-				if m.diffIDs == nil {
-					m.diffIDs = map[View]string{}
-				}
-				m.diffIDs[on] = diffID
-			}
-			v, err := s.checks.Verdict(ctx, repo, on.Tree, on.BaseTree, diffID, c.Check, m.l.Mark)
+			v, diffID, err := s.verdict(ctx, m, ci)
 			if err != nil {
 				return 0, s.storeFailure(ctx, err)
 			}
-			st := CheckState{Name: c.Name, State: v.State}
-			dirty = dirty || m.l.Checks[ci] != st
-			m.l.Checks[ci] = st
+			st.State, st.RequestID, st.Reused = v.State, v.Result.RequestID, before.Reused
 			switch {
 			case v.State == check.Fail && failAt < 0:
 				failAt = i
 				failure = outcome{kind: failed, err: &Error{Code: CodeCheckFailed, Message: fmt.Sprintf("check %q failed", c.Name),
-					Details: map[string]any{"check": c.Name, "summary": v.Result.Summary, "log_url": v.Result.LogURL}}}
+					Details: map[string]any{"check": c.Name, "tree": on.Tree, "summary": v.Result.Summary, "log_url": v.Result.LogURL}}}
 			case v.State == check.Pending && failAt < 0:
 				waits = true
 				keyTree, keyBase := check.ResultKey(c.Check, on.Tree, on.BaseTree, diffID)
 				key := keyTree + " " + c.Hash() + " " + keyBase
-				if asked[key] {
-					continue
+				if _, ok := asked[key]; !ok {
+					if asked[key], err = s.checks.EnsureAfter(ctx, m.l.Mark, repo, on.Tree, on.Commit, on.Base, on.BaseTree, diffID, c.Check); err != nil {
+						return 0, s.storeFailure(ctx, err)
+					}
 				}
-				asked[key] = true
-				if err := s.checks.EnsureAfter(ctx, m.l.Mark, repo, on.Tree, on.Commit, on.Base, on.BaseTree, diffID, c.Check); err != nil {
-					return 0, s.storeFailure(ctx, err)
-				}
+				st.RequestID = asked[key]
 			}
+			if st.Tree == "" {
+				st.RequestID = ""
+			}
+			dirty = dirty || before != st
+			m.l.Checks[ci] = st
 		}
 		if dirty {
 			if err := s.save(ctx, m.l, m.l.State); err != nil {

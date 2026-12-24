@@ -15,6 +15,7 @@ import (
 
 	"go.majorcontext.com/ward/internal/token"
 	"go.majorcontext.com/ward/runnerproto"
+	"go.majorcontext.com/ward/wardapi"
 )
 
 const (
@@ -103,7 +104,7 @@ func (p *wardProc) answer(req runnerRequest, status, summary string) {
 
 type landState struct {
 	ID, Repo, Ref, Branch, State, Tree string
-	Checks                             []struct{ Name, State, Until string }
+	Checks                             []wardapi.LandCheck
 	Tip                                string
 	Generation                         int64
 	FastForward                        bool `json:"fast_forward"`

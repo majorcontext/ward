@@ -24,6 +24,7 @@ import (
 	"go.majorcontext.com/ward/runnerdiff"
 	"go.majorcontext.com/ward/runnerdiff/runnerdifftest"
 	"go.majorcontext.com/ward/runnerproto"
+	"go.majorcontext.com/ward/wardapi"
 )
 
 func TestLandWaitsForAPassAndThenLandsTheCheckedTree(t *testing.T) {
@@ -47,7 +48,7 @@ func TestLandWaitsForAPassAndThenLandsTheCheckedTree(t *testing.T) {
 
 	p.answer(req, "pass", "ok")
 	done := h.awaitLand(p, l.ID, "landed")
-	if h.treeOf(h.mainTip()) != req.Tree || done.Tip != h.mainTip() || done.Tree != req.Tree || done.Checks[0].State != "pass" {
+	if h.treeOf(h.mainTip()) != req.Tree || done.Tip != h.mainTip() || done.Tree != req.Tree || done.Checks[0] != (wardapi.LandCheck{Name: "unit", State: "pass", Tree: req.Tree, RequestID: req.RequestID}) {
 		t.Fatalf("landed = %+v, main tree %s, checked tree %s", done, h.treeOf(h.mainTip()), req.Tree)
 	}
 }
@@ -62,7 +63,7 @@ func TestLandEndsOnAFailAndMovesNothing(t *testing.T) {
 	p.answer(req, "fail", "2 tests failed")
 	failed := h.awaitLand(p, l.ID, "failed")
 	d := failed.Error.Details
-	if failed.Error.Code != "check_failed" || d["check"] != "unit" || d["summary"] != "2 tests failed" || d["log_url"] != "https://logs.example/"+req.RequestID || failed.Checks[0].State != "fail" {
+	if failed.Error.Code != "check_failed" || d["check"] != "unit" || d["tree"] != req.Tree || d["summary"] != "2 tests failed" || d["log_url"] != "https://logs.example/"+req.RequestID || failed.Checks[0].State != "fail" {
 		t.Fatalf("land = %+v", failed)
 	}
 	if h.mainTip() != base {
@@ -290,7 +291,7 @@ func TestLandResumesAfterARestartWithoutAskingAgain(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = db.ExecContext(t.Context(), `UPDATE lands SET body = json_remove(body, '$.actor')`)
+	_, err = db.ExecContext(t.Context(), `UPDATE lands SET body = json_remove(body, '$.actor', '$.checks[0].tree', '$.checks[0].request_id')`)
 	if err = errors.Join(err, db.Close()); err != nil {
 		t.Fatal(err)
 	}
@@ -298,8 +299,8 @@ func TestLandResumesAfterARestartWithoutAskingAgain(t *testing.T) {
 	p = h.startWard(wardOpts{noMirror: true, runner: run})
 	p.answer(req, "pass", "ok")
 	done := h.awaitLand(p, l.ID, "landed")
-	if h.treeOf(h.mainTip()) != req.Tree || done.Tree != req.Tree {
-		t.Fatalf("land = %+v", done)
+	if h.treeOf(h.mainTip()) != req.Tree || done.Tree != req.Tree || done.Checks[0] != (wardapi.LandCheck{Name: "unit", State: "pass"}) {
+		t.Fatalf("land = %+v, want no tree and no request on a check that an earlier release stored", done)
 	}
 	if code, out := p.do("GET", "/v1/audit", h.token(token.ScopeOperator, ""), nil, nil); code != http.StatusOK || !strings.Contains(string(out), `"result":"landed","principal":"",`) {
 		t.Errorf("audit of a land that an earlier release stored = %d %s, want one row with no principal", code, out)
@@ -785,7 +786,9 @@ func (h *harness) diffLands(p *wardProc, run *fakeRunner, asked []bool, edits ..
 		} else if extra := run.extra(); len(extra) != 0 {
 			h.t.Fatalf("edit %d: requests %+v, want the pass that exists", i, extra)
 		}
-		h.awaitLand(p, l.ID, "landed")
+		if ck := h.awaitLand(p, l.ID, "landed").Checks[0]; ck.Reused == asked[i] || ck.Tree != h.treeOf(c) || ck.RequestID == "" {
+			h.t.Fatalf("edit %d: check %+v, want the tree of the land and reused %v", i, ck, !asked[i])
+		}
 	}
 	if extra := run.extra(); len(extra) != 0 {
 		h.t.Fatalf("requests %+v were not expected", extra)
@@ -1030,7 +1033,7 @@ func TestLandDoesNotAskForAWaivedCheckAndIgnoresAnEndedWaiver(t *testing.T) {
 	}
 	p.answer(req, "pass", "ok")
 	landed := h.awaitLand(p, l.ID, "landed")
-	review := landed.Checks[slices.IndexFunc(landed.Checks, func(c struct{ Name, State, Until string }) bool { return c.Name == "review" })]
+	review := landed.Checks[slices.IndexFunc(landed.Checks, func(c wardapi.LandCheck) bool { return c.Name == "review" })]
 	if review.State != "waived" || review.Until != until || len(run.extra()) != 0 || !ended.Load() {
 		t.Fatalf("review %+v, ended waiver logged %v", review, ended.Load())
 	}

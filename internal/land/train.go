@@ -371,7 +371,7 @@ func (s *Service) views(ctx context.Context, reader *client.Client, ms []*member
 }
 
 // begin sets each member to checking on the tree of its trial. A member that was checking this tree keeps its mark for the
-// fails, so a fail from before a restart still ends it. The others take a new mark.
+// fails, so a fail from before a restart still ends it. The others take a new mark, and show each pass that is there already as reused.
 func (s *Service) begin(ctx context.Context, ms []*member) error {
 	var fresh int64
 	for _, m := range ms {
@@ -386,7 +386,18 @@ func (s *Service) begin(ctx context.Context, ms []*member) error {
 		}
 		m.l.Mark, m.l.Tree, m.l.Call, m.l.Checks = fresh, m.item.Tree, nil, make([]CheckState, len(m.checks))
 		for i, c := range m.checks {
-			m.l.Checks[i] = s.initialState(Key{m.l.Repo, m.l.Ref}, c.Name)
+			st := s.initialState(Key{m.l.Repo, m.l.Ref}, c.Name)
+			st.Tree, st.View = m.view(i).Tree, len(c.Inputs) > 0
+			if st.State != check.Waived {
+				v, _, err := s.verdict(ctx, m, i)
+				if err != nil {
+					return err
+				}
+				if v.State == check.Pass || v.State == check.Flaky {
+					st.State, st.RequestID, st.Reused = v.State, v.Result.RequestID, true
+				}
+			}
+			m.l.Checks[i] = st
 		}
 	}
 	cs := make([]change, len(ms))

@@ -19,6 +19,7 @@ import (
 	"go.majorcontext.com/motte/client"
 	"go.majorcontext.com/ward/internal/runner"
 	"go.majorcontext.com/ward/runnerdiff"
+	"go.majorcontext.com/ward/wardapi"
 )
 
 const threeProjects = `{"checks":[
@@ -87,7 +88,11 @@ func TestProjectsThatShareARepositoryRunOnlyTheChecksThatALandCanAffect(t *testi
 		files := h.branchFiles(tip, branch, map[string]string{c.file: c.content})
 		l := h.postLand(p, "main", branch, nil)
 		got := run.prove(p, len(c.want))
-		h.awaitLand(p, l.ID, "landed")
+		for _, ck := range h.awaitLand(p, l.ID, "landed").Checks {
+			if !ck.View || ck.Tree == "" || ck.RequestID == "" || ck.Reused == slices.Contains(c.want, ck.Name) {
+				t.Errorf("a change of %s shows %+v, want a view that is reused unless it ran", c.file, ck)
+			}
+		}
 		h.hist.files[h.mainTip()] = files
 		if !slices.Equal(got, c.want) {
 			t.Errorf("a change of %s ran %v, want %v", c.file, got, c.want)
@@ -110,8 +115,9 @@ func (h *harness) provesWhatAChangeAddsAndNarrows(p *wardProc, run *fakeRunner) 
 		h.branchFrom(tip, "feature/"+name, ".ward/checks.json", c.file)
 		l := h.postLand(p, "main", "feature/"+name, nil)
 		run.prove(p, 1)
-		if got := h.awaitLand(p, l.ID, "failed"); got.Error.Code != "check_failed" || got.Error.Details["check"] != c.want {
-			h.t.Errorf("%s: %+v, want a failure of %s", name, got.Error, c.want)
+		if got := h.awaitLand(p, l.ID, "failed"); got.Error.Code != "check_failed" || got.Error.Details["check"] != c.want ||
+			!slices.ContainsFunc(got.Checks, func(ck wardapi.LandCheck) bool { return ck.State == "fail" && ck.Tree == got.Error.Details["tree"] }) {
+			h.t.Errorf("%s: %+v, want a failure of %s on the tree of its check", name, got, c.want)
 		}
 	}
 }

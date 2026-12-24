@@ -71,6 +71,7 @@ func TestLandCommandReadsAnAcceptedLandAgainAndNeverSendsAPostAgain(t *testing.T
 		"recovers at the end":   {queued, append(slices.Repeat([]step{drop}, 16), landed), 0, 18, "tip abc123\n"},
 		"poll that stalls":      {queued, []step{drop, stall}, 1, 0, "land L1"},
 		"waived and landed":     {queued, []step{resp(200, `{"id":"L1","state":"landed","tip":"abc123","checks":[{"name":"review","state":"waived","until":"2026-12-08T00:00:00Z"}]}`)}, 0, 2, "waived review (until 2026-12-08T00:00:00Z)\n"},
+		"reused and landed":     {queued, []step{resp(200, `{"id":"L1","state":"landed","tip":"abc123","checks":[{"name":"unit","state":"pass","tree":"1a2b3c4d5e6f7","reused":true},{"name":"unit","state":"pass","tree":"1a2b3c4d5e6f7","view":true,"reused":true}]}`)}, 0, 2, "reused unit\nreused unit on its inputs (tree 1a2b3c4d5e6f)\n"},
 		"waived while checking": {resp(202, `{"id":"L1","state":"checking","checks":[{"name":"unit","state":"pending"},{"name":"review","state":"waived","until":"2026-12-08T00:00:00Z"}]}`), []step{landed}, 0, 2, "waived review (until 2026-12-08T00:00:00Z)\nchecking unit\n"},
 	} {
 		t.Run(name, func(t *testing.T) {

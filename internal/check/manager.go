@@ -43,7 +43,7 @@ const (
 	Flaky   = wardapi.CheckFlaky
 )
 
-// Verdict is the state of one check, and the failing result when the state is Fail.
+// Verdict is the state of one check, and the result behind it: a pass when the state is Pass or Flaky, the fail when it is Fail.
 type Verdict struct {
 	State  State
 	Result Result
@@ -132,10 +132,10 @@ func (m *Manager) Verdict(ctx context.Context, repo, tree, baseTree, diffID stri
 		return Verdict{}, err
 	}
 	var pass, fail bool
-	var failed Result
+	var passed, failed Result
 	for _, res := range results {
 		if res.Status == StatusPass {
-			pass = true
+			pass, passed = true, res
 			continue
 		}
 		fail = true
@@ -145,9 +145,9 @@ func (m *Manager) Verdict(ctx context.Context, repo, tree, baseTree, diffID stri
 	}
 	switch {
 	case pass && fail:
-		return Verdict{State: Flaky}, nil
+		return Verdict{State: Flaky, Result: passed}, nil
 	case pass:
-		return Verdict{State: Pass}, nil
+		return Verdict{State: Pass, Result: passed}, nil
 	case failed.ID != 0:
 		return Verdict{State: Fail, Result: failed}, nil
 	}
@@ -156,19 +156,19 @@ func (m *Manager) Verdict(ctx context.Context, repo, tree, baseTree, diffID stri
 
 // EnsureAfter makes sure that a request for check c of tree is open, and starts its delivery when it opens one. It opens no
 // request when the key has a fail after the mark, so a fail that arrives while a land reads its verdicts does not make a
-// second request.
-func (m *Manager) EnsureAfter(ctx context.Context, mark int64, repo, tree, commit, base, baseTree, diffID string, c Check) error {
+// second request. It returns the ID of the open request, or the empty string when none is open.
+func (m *Manager) EnsureAfter(ctx context.Context, mark int64, repo, tree, commit, base, baseTree, diffID string, c Check) (string, error) {
 	return m.ensure(ctx, repo, tree, commit, base, baseTree, diffID, c, &mark)
 }
 
-func (m *Manager) ensure(ctx context.Context, repo, tree, commit, base, baseTree, diffID string, c Check, failedAfter *int64) error {
+func (m *Manager) ensure(ctx context.Context, repo, tree, commit, base, baseTree, diffID string, c Check, failedAfter *int64) (string, error) {
 	r, ok := m.runners[repo]
 	if !ok {
-		return ErrNoRunner
+		return "", ErrNoRunner
 	}
 	id, err := newID()
 	if err != nil {
-		return err
+		return "", err
 	}
 	keyTree, keyBase := ResultKey(c, tree, baseTree, diffID)
 	if keyTree == tree {
@@ -176,12 +176,12 @@ func (m *Manager) ensure(ctx context.Context, repo, tree, commit, base, baseTree
 	}
 	open, created, err := m.store.OpenRequest(ctx, Request{ID: id, Repo: repo, Tree: tree, Commit: commit, Check: c, Hash: c.Hash(), Env: r.Env, Base: base, BaseTree: baseTree, KeyTree: keyTree, KeyBase: keyBase, Open: true, FailedAfter: failedAfter})
 	if err != nil {
-		return err
+		return "", err
 	}
 	if created || open.ID != id {
-		return m.kick(repo)
+		return open.ID, m.kick(repo)
 	}
-	return nil
+	return "", nil
 }
 
 // Post records a result that the runner kid posted for a repository. A second result for a request changes nothing. For a

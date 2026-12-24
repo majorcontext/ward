@@ -63,11 +63,16 @@ const (
 	CheckWaived  CheckStatus = "waived"
 )
 
-// LandCheck is one required check of a land and its status.
+// LandCheck is one required check of a land and its status. An empty Tree means that an earlier release judged the land and
+// recorded none, so View and Reused say nothing then.
 type LandCheck struct {
-	Name  string      `json:"name"`
-	State CheckStatus `json:"state"`
-	Until string      `json:"until,omitempty"`
+	Name      string      `json:"name"`
+	State     CheckStatus `json:"state"`
+	Until     string      `json:"until,omitempty"`
+	Tree      string      `json:"tree,omitempty"`
+	View      bool        `json:"view,omitempty"`
+	RequestID string      `json:"request_id,omitempty"`
+	Reused    bool        `json:"reused,omitempty"`
 }
 
 // LandRequest is the body of POST /v1/lands.

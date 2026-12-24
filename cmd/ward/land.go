@@ -99,19 +99,23 @@ func runLand(ctx context.Context, args []string, getenv func(string) string, now
 	if code != 0 {
 		return code
 	}
-	announced, waived := false, map[string]bool{}
+	announced, waived, reused := false, map[string]bool{}, map[string]bool{}
 	for {
 		for _, ck := range cur.Checks {
 			if ck.State == wardapi.CheckWaived && !waived[ck.Name] {
 				waived[ck.Name] = true
 				fmt.Fprintf(stdout, "waived %s (until %s)\n", ck.Name, ck.Until)
 			}
+			if text := judged(ck); ck.Reused && !reused[text] {
+				reused[text] = true
+				fmt.Fprintln(stdout, "reused", text)
+			}
 		}
 		if !announced && cur.State == wardapi.LandChecking {
 			announced = true
 			for _, ck := range cur.Checks {
 				if ck.State != wardapi.CheckPass && ck.State != wardapi.CheckFlaky && ck.State != wardapi.CheckWaived {
-					fmt.Fprintln(stdout, "checking", ck.Name)
+					fmt.Fprintln(stdout, "checking", judged(ck))
 				}
 			}
 		}
@@ -258,4 +262,12 @@ func printLandError(stderr io.Writer, e *wardapi.Error) int {
 		}
 	}
 	return 1
+}
+
+// judged names a check of a land, with the tree when that is a view, because one name can stand for two entries.
+func judged(ck wardapi.LandCheck) string {
+	if !ck.View {
+		return ck.Name
+	}
+	return fmt.Sprintf("%s on its inputs (tree %.12s)", ck.Name, ck.Tree)
 }
