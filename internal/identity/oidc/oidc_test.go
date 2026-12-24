@@ -3,11 +3,13 @@ package oidc_test
 import (
 	"crypto/ecdsa"
 	"crypto/elliptic"
+	"crypto/mldsa"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"sync/atomic"
@@ -206,6 +208,38 @@ func TestAcceptsES256AndRefusesAnUnlistedAlgorithm(t *testing.T) {
 		}
 		if _, err := a.Authenticate(request(jwt), identitytest.RepoA); (err == nil) != wantOK {
 			t.Errorf("algorithms %s: err = %v, want ok = %v", algs, err, wantOK)
+		}
+	}
+}
+
+func TestMLDSA65(t *testing.T) {
+	t.Parallel()
+	key, _ := mldsa.GenerateKey(mldsa.MLDSA65())
+	enc, p256 := base64.RawURLEncoding.EncodeToString, elliptic.P256().Params()
+	set := fmt.Sprintf(`{"keys":[{"kid":"m1","kty":"AKP","alg":"ML-DSA-65","pub":%[1]q},{"kid":"m2","kty":"AKP","alg":"ML-DSA-87","pub":%[1]q},{"kid":"e1","kty":"EC","crv":"P-256","x":%[2]q,"y":%[3]q}]}`,
+		enc(key.PublicKey().Bytes()), enc(p256.Gx.Bytes()), enc(p256.Gy.Bytes()))
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte(set)) }))
+	t.Cleanup(srv.Close)
+	a, err := oidc.New(oidc.Config{Issuer: issuer, Audience: aud, KeysURL: srv.URL, Header: "X-Identity-Jwt", Algs: []string{"ES256", "ML-DSA-65"}, Now: func() time.Time { return now },
+		Rules: []identity.Rule{{Principals: []string{"@dev.test"}, Repos: []string{identitytest.RepoA}}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct{ name, alg, kid, prefix, context, subject string }{
+		{"bare", "ML-DSA-65", "m1", "", "", "dev@dev.test"},
+		{"bearer", "ML-DSA-65", "m1", "Bearer ", "", "dev@dev.test"},
+		{"signed under a context", "ML-DSA-65", "m1", "", "other", ""},
+		{"key of another parameter set", "ML-DSA-65", "m2", "", "", ""},
+		{"EC key", "ML-DSA-65", "e1", "", "", ""},
+		{"ES256 with an ML-DSA key", "ES256", "m1", "", "", ""},
+	} {
+		body, _ := json.Marshal(claims("dev@dev.test", now.Add(time.Hour)))
+		signed := enc(fmt.Appendf(nil, `{"alg":%q,"kid":%q}`, c.alg, c.kid)) + "." + enc(body)
+		sig, _ := key.Sign(nil, []byte(signed), &mldsa.Options{Context: c.context})
+		r := httptest.NewRequest(http.MethodGet, "/", nil)
+		r.Header.Set("X-Identity-Jwt", c.prefix+signed+"."+enc(sig))
+		if got, err := a.Authenticate(r, identitytest.RepoA); got.Subject != c.subject {
+			t.Errorf("%s: subject = %q, err = %v, want %q", c.name, got.Subject, err, c.subject)
 		}
 	}
 }

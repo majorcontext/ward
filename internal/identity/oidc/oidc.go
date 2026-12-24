@@ -6,6 +6,7 @@ import (
 	"crypto"
 	"crypto/ecdsa"
 	"crypto/elliptic"
+	"crypto/mldsa"
 	"crypto/rsa"
 	"encoding/base64"
 	"encoding/json"
@@ -42,11 +43,11 @@ type Config struct {
 	// document at <Issuer>/.well-known/openid-configuration.
 	KeysURL string
 	// Header names the header that carries the JWT. Default Authorization, as a Bearer token or the password of a
-	// Basic credential. Any other header carries the bare JWT.
+	// Basic credential. Any other header carries the JWT, bare or as a Bearer token.
 	Header string
 	// Claim names the claim that holds the subject text that the rules match. Default email.
 	Claim string
-	// Algs lists the accepted signature algorithms: RS256, RS384, RS512, ES256 or ES384. Default RS256.
+	// Algs lists the accepted signature algorithms: RS256, RS384, RS512, ES256, ES384 or ML-DSA-65. Default RS256.
 	Algs   []string
 	Rules  []identity.Rule
 	Client *http.Client
@@ -65,6 +66,8 @@ type Authenticator struct {
 	fetching chan struct{}
 }
 
+const mlDSA65 = "ML-DSA-65"
+
 var hashes = map[string]crypto.Hash{"RS256": crypto.SHA256, "RS384": crypto.SHA384, "RS512": crypto.SHA512, "ES256": crypto.SHA256, "ES384": crypto.SHA384}
 
 // New checks cfg. A human identity may only land: it reads no status, posts no check result and mints no token.
@@ -79,7 +82,7 @@ func New(cfg Config) (*Authenticator, error) {
 		cfg.Algs = []string{"RS256"}
 	}
 	for _, a := range cfg.Algs {
-		if _, ok := hashes[a]; !ok {
+		if _, ok := hashes[a]; !ok && a != mlDSA65 {
 			return nil, fmt.Errorf("oidc: algorithm %q is not supported", a)
 		}
 	}
@@ -108,11 +111,11 @@ type jwtClaims struct {
 
 func (a *Authenticator) token(r *http.Request) string {
 	v := r.Header.Get(a.cfg.Header)
-	if !strings.EqualFold(a.cfg.Header, "Authorization") {
-		return v
-	}
 	if scheme, tok, ok := strings.Cut(v, " "); ok && strings.EqualFold(scheme, "Bearer") {
 		return strings.TrimSpace(tok)
+	}
+	if !strings.EqualFold(a.cfg.Header, "Authorization") {
+		return v
 	}
 	if _, pass, ok := r.BasicAuth(); ok {
 		return pass
@@ -146,10 +149,7 @@ func (a *Authenticator) verify(token string) (jwtClaims, error) {
 	if err != nil || err2 != nil {
 		return jwtClaims{}, errors.New("bad signature or key")
 	}
-	h := hashes[head.Alg]
-	hash := h.New()
-	hash.Write([]byte(parts[0] + "." + parts[1]))
-	if !verifySig(head.Alg, key, h, hash.Sum(nil), sig) {
+	if !verifySig(head.Alg, key, []byte(parts[0]+"."+parts[1]), sig) {
 		return jwtClaims{}, errors.New("signature mismatch")
 	}
 	jc := jwtClaims{}
@@ -184,7 +184,14 @@ func emailVerified(v json.RawMessage) bool {
 	return json.Unmarshal(v, &s) == nil && s == "true"
 }
 
-func verifySig(alg string, key crypto.PublicKey, h crypto.Hash, sum, sig []byte) bool {
+func verifySig(alg string, key crypto.PublicKey, signed, sig []byte) bool {
+	if k, ok := key.(*mldsa.PublicKey); ok || alg == mlDSA65 {
+		return ok && alg == mlDSA65 && mldsa.Verify(k, signed, sig, nil) == nil
+	}
+	h := hashes[alg]
+	hash := h.New()
+	hash.Write(signed)
+	sum := hash.Sum(nil)
 	switch k := key.(type) {
 	case *rsa.PublicKey:
 		return strings.HasPrefix(alg, "RS") && rsa.VerifyPKCS1v15(k, h, sum, sig) == nil
@@ -274,7 +281,7 @@ func (a *Authenticator) fetch() (map[string]crypto.PublicKey, error) {
 		url = doc.JWKSURI
 	}
 	var set struct {
-		Keys []struct{ Kid, Kty, N, E, Crv, X, Y string } `json:"keys"`
+		Keys []jwk `json:"keys"`
 	}
 	if err := a.getJSON(url, &set); err != nil {
 		return nil, fmt.Errorf("key set: %w", err)
@@ -284,7 +291,7 @@ func (a *Authenticator) fetch() (map[string]crypto.PublicKey, error) {
 		if k.Kid == "" {
 			continue
 		}
-		if pub := parseKey(k.Kty, k.N, k.E, k.Crv, k.X, k.Y); pub != nil {
+		if pub := parseKey(k); pub != nil {
 			keys[k.Kid] = pub
 		}
 	}
@@ -294,7 +301,9 @@ func (a *Authenticator) fetch() (map[string]crypto.PublicKey, error) {
 	return keys, nil
 }
 
-func parseKey(kty, n, e, crv, x, y string) crypto.PublicKey {
+type jwk struct{ Kid, Kty, Alg, N, E, Crv, X, Y, Pub string }
+
+func parseKey(k jwk) crypto.PublicKey {
 	b := func(s string) *big.Int {
 		raw, err := base64.RawURLEncoding.DecodeString(s)
 		if err != nil {
@@ -302,20 +311,28 @@ func parseKey(kty, n, e, crv, x, y string) crypto.PublicKey {
 		}
 		return new(big.Int).SetBytes(raw)
 	}
-	switch kty {
+	switch k.Kty {
 	case "RSA":
-		N, E := b(n), b(e)
+		N, E := b(k.N), b(k.E)
 		if N == nil || E == nil || !E.IsInt64() || E.Int64() > 1<<31-1 {
 			return nil
 		}
 		return &rsa.PublicKey{N: N, E: int(E.Int64())}
 	case "EC":
-		curve := map[string]elliptic.Curve{"P-256": elliptic.P256(), "P-384": elliptic.P384()}[crv]
-		X, Y := b(x), b(y)
+		curve := map[string]elliptic.Curve{"P-256": elliptic.P256(), "P-384": elliptic.P384()}[k.Crv]
+		X, Y := b(k.X), b(k.Y)
 		if curve == nil || X == nil || Y == nil || !curve.IsOnCurve(X, Y) {
 			return nil
 		}
 		return &ecdsa.PublicKey{Curve: curve, X: X, Y: Y}
+	case "AKP":
+		raw, err := base64.RawURLEncoding.DecodeString(k.Pub)
+		if err != nil || k.Alg != mlDSA65 {
+			return nil
+		}
+		if pub, err := mldsa.NewPublicKey(mldsa.MLDSA65(), raw); err == nil {
+			return pub
+		}
 	}
 	return nil
 }
