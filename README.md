@@ -23,7 +23,7 @@ ward never runs a check. A runner does, and ward needs one runner entry for each
 
 A runner can live on any bare-metal Linux host of any provider, or on your own hardware. ward holds no provider code. The host needs a container engine, `runsc` with `/dev/kvm`, a cache directory on local disk and outbound HTTPS. `ward runner install` checks the host, writes the systemd unit and the environment file, and prints what is missing.
 
-No specific vendor is required for either. See `docs/standalone-runner.md` to run `ward runner` on Kubernetes (the chart value `runner.enabled`) or on a Linux machine. The wire and the variables are in `docs/architecture.md`, Runner protocol and Standalone runner.
+No specific vendor is required for either. See `docs/standalone-runner.md` to run `ward runner` on Kubernetes (the chart value `runner.enabled`) or on a Linux machine. The wire and the variables are in `docs/architecture.md`, Runner protocol and Standalone runner. See `docs/home-on-another-server.md` for a repository that motte keeps on another server.
 
 ## Developing ward
 
