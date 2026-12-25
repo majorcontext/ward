@@ -55,6 +55,8 @@ type Deps struct {
 	Keys        devicekey.Store
 	KeyVerifier *registry.Verifier
 	Audit       audit.Store
+	// Servers authenticates the key of another server on POST /v1/lands and GET /v1/lands/{id}. It is nil when Keys is.
+	Servers identity.Authenticator
 	// UserTokens, when set, serves the administration of per-user tokens to an operator token.
 	UserTokens usertoken.Store
 	Registry   *prometheus.Registry
@@ -106,6 +108,7 @@ func New(d Deps) *Server {
 		s.lander = identity.Chain(devicekey.Authenticator{Keys: d.KeyVerifier, Now: d.Now}, d.Human)
 		s.mux.HandleFunc("POST /v1/keys", s.createKey)
 		s.mux.HandleFunc("GET /v1/keys", s.listKeys)
+		s.mux.HandleFunc("PUT /v1/keys/{kid}/repos", s.setKeyRepos)
 		s.mux.HandleFunc("DELETE /v1/keys/{kid}", s.revokeKey)
 		s.mux.HandleFunc("GET /v1/audit", s.listAudit)
 	}

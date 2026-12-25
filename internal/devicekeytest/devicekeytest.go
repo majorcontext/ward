@@ -84,4 +84,31 @@ func Run(t *testing.T, newStore func(t *testing.T) Store) {
 			t.Errorf("audit = %q, %v, want one row for each change and none for a refused one: %q", changes, err, want)
 		}
 	})
+	t.Run("the repositories of an active key of a server change and no other key changes", func(t *testing.T) {
+		s, server, repos := newStore(t), key("sk_a", at), []string{"native:repo_C"}
+		server.Class = meta.KeyServer
+		if err := errors.Join(s.CreateKey(ctx, key("dk_a", at), op), s.CreateKey(ctx, server, op), s.SetKeyRepos(ctx, "sk_a", repos, at.Add(time.Minute), op)); err != nil {
+			t.Fatal(err)
+		}
+		server.Repos = []string{"native:repo_C"}
+		repos[0] = "changed by the caller"
+		if got, ok, err := s.ServerKey(ctx, "sk_a"); err != nil || !ok || !reflect.DeepEqual(got, server) {
+			t.Errorf("server key = %+v, %v, %v, want %+v", got, ok, err, server)
+		}
+		if err := s.RevokeKey(ctx, "sk_a", at.Add(time.Hour), op); err != nil {
+			t.Fatal(err)
+		}
+		for _, kid := range []string{"sk_a", "sk_none", "dk_a"} {
+			if err := s.SetKeyRepos(ctx, kid, repos, at, op); !errors.Is(err, meta.ErrNotFound) {
+				t.Errorf("repositories of %s: err = %v, want ErrNotFound", kid, err)
+			}
+			if got, ok, err := s.ServerKey(ctx, kid); ok || err != nil {
+				t.Errorf("server key %s = %+v, %v, want none", kid, got, err)
+			}
+		}
+		rows, _, err := s.Audit(ctx, meta.AuditFilter{}, "", 0)
+		if err != nil || len(rows) != 4 || rows[1].Route != "key-repos" || rows[1].Ref != "sk_a" || rows[1].Actor != op {
+			t.Errorf("audit = %+v, %v, want one row key-repos between the adds and the revoke", rows, err)
+		}
+	})
 }

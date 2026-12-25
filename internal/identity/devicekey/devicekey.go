@@ -32,6 +32,12 @@ type Store interface {
 	// Any other unknown kid is meta.ErrNotFound. A revoke that succeeds, a repeat included, stores the audit row meta.KeyAudit
 	// of actor at the time at in the same transaction.
 	RevokeKey(ctx context.Context, kid string, at time.Time, actor meta.Actor) error
+	// SetKeyRepos replaces the repositories of the key kid of the class server and, in the same transaction, stores the
+	// audit row meta.KeyAudit of actor at the time at. meta.ErrNotFound when no such key exists or it is revoked, and then
+	// it stores neither.
+	SetKeyRepos(ctx context.Context, kid string, repos []string, at time.Time, actor meta.Actor) error
+	// ServerKey returns the key kid of the class server, and false when no such key exists or it is revoked.
+	ServerKey(ctx context.Context, kid string) (meta.Key, bool, error)
 }
 
 // Valid reports whether a key may hold scopes on repos: the scope land alone, on at least one repository.

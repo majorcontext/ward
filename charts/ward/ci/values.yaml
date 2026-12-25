@@ -1,6 +1,7 @@
 image:
   tag: v0.0.0
 publicUrl: http://ward.example
+audience: https://ward.example
 motte:
   url: http://motte.example
   kid: ward

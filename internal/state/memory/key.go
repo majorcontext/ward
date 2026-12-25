@@ -45,6 +45,31 @@ func (s *Store) Keys(context.Context) ([]meta.Key, error) {
 	return out, nil
 }
 
+func (s *Store) serverKey(kid string) (int, bool) {
+	i := s.findKey(kid)
+	return i, i >= 0 && s.keys[i].Class == meta.KeyServer && s.keys[i].RevokedAt.IsZero()
+}
+
+func (s *Store) SetKeyRepos(_ context.Context, kid string, repos []string, at time.Time, actor meta.Actor) error {
+	defer s.lock()()
+	i, ok := s.serverKey(kid)
+	if !ok {
+		return meta.ErrNotFound
+	}
+	s.keys[i].Repos = slices.Clone(repos)
+	s.auditKey(at, meta.KeyAudit(meta.KeyReposRoute, meta.KeyReplaced, kid, actor))
+	return nil
+}
+
+func (s *Store) ServerKey(_ context.Context, kid string) (meta.Key, bool, error) {
+	defer s.lock()()
+	i, ok := s.serverKey(kid)
+	if !ok {
+		return meta.Key{}, false, nil
+	}
+	return cloneKey(s.keys[i]), true, nil
+}
+
 func (s *Store) RevokeKey(_ context.Context, kid string, at time.Time, actor meta.Actor) error {
 	defer s.lock()()
 	i := s.findKey(kid)

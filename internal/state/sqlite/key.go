@@ -1,7 +1,9 @@
 package sqlite
 
 import (
+	"cmp"
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"time"
@@ -48,6 +50,42 @@ func (s *Store) CreateKey(ctx context.Context, k meta.Key, actor meta.Actor) err
 	})
 }
 
+func decodeKey(row scanner) (meta.Key, error) {
+	var k meta.Key
+	var scopes, repos string
+	var created, revoked int64
+	if err := row.Scan(&k.Kid, &k.Principal, &k.Public, &k.Class, &scopes, &repos, &created, &revoked); err != nil {
+		return meta.Key{}, err
+	}
+	k.CreatedAt, k.RevokedAt = fromMicro(created), fromMicro(revoked)
+	return k, errors.Join(json.Unmarshal([]byte(scopes), &k.Scopes), json.Unmarshal([]byte(repos), &k.Repos))
+}
+
+func (s *Store) ServerKey(ctx context.Context, kid string) (meta.Key, bool, error) {
+	k, err := decodeKey(s.q.QueryRowContext(ctx, `SELECT kid, principal, public_key, class, scopes, repos, created_at, revoked_at FROM keys WHERE kid = ? AND class = 'server' AND revoked_at = 0`, kid))
+	if errors.Is(err, sql.ErrNoRows) {
+		return meta.Key{}, false, nil
+	}
+	return k, err == nil, err
+}
+
+func (s *Store) SetKeyRepos(ctx context.Context, kid string, repos []string, at time.Time, actor meta.Actor) error {
+	list, err := json.Marshal(append([]string{}, repos...))
+	if err != nil {
+		return err
+	}
+	return s.tx(ctx, func(tx stmtTx) error {
+		res, err := tx.ExecContext(ctx, `UPDATE keys SET repos = ? WHERE kid = ? AND class = 'server' AND revoked_at = 0`, string(list), kid)
+		if err != nil {
+			return err
+		}
+		if n, err := res.RowsAffected(); err != nil || n == 0 {
+			return cmp.Or(err, meta.ErrNotFound)
+		}
+		return auditKey(ctx, tx, at, meta.KeyAudit(meta.KeyReposRoute, meta.KeyReplaced, kid, actor))
+	})
+}
+
 func (s *Store) Keys(ctx context.Context) ([]meta.Key, error) {
 	rows, err := s.q.QueryContext(ctx, `SELECT kid, principal, public_key, class, scopes, repos, created_at, revoked_at FROM keys ORDER BY created_at, kid`)
 	if err != nil {
@@ -56,16 +94,10 @@ func (s *Store) Keys(ctx context.Context) ([]meta.Key, error) {
 	defer func() { _ = rows.Close() }()
 	var out []meta.Key
 	for rows.Next() {
-		var k meta.Key
-		var scopes, repos string
-		var created, revoked int64
-		if err := rows.Scan(&k.Kid, &k.Principal, &k.Public, &k.Class, &scopes, &repos, &created, &revoked); err != nil {
+		k, err := decodeKey(rows)
+		if err != nil {
 			return nil, err
 		}
-		if err := errors.Join(json.Unmarshal([]byte(scopes), &k.Scopes), json.Unmarshal([]byte(repos), &k.Repos)); err != nil {
-			return nil, err
-		}
-		k.CreatedAt, k.RevokedAt = fromMicro(created), fromMicro(revoked)
 		out = append(out, k)
 	}
 	return out, rows.Err()

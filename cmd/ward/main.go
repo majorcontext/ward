@@ -21,6 +21,7 @@ import (
 	"go.majorcontext.com/ward/internal/gitremote/gitbin"
 	"go.majorcontext.com/ward/internal/identity"
 	"go.majorcontext.com/ward/internal/identity/oidc"
+	"go.majorcontext.com/ward/internal/identity/serverkey"
 	"go.majorcontext.com/ward/internal/identity/usertoken"
 	"go.majorcontext.com/ward/internal/land"
 	"go.majorcontext.com/ward/internal/mirror"
@@ -37,7 +38,7 @@ import (
 // version is set at build time with -ldflags "-X main.version=...".
 var version = "dev"
 
-const rootUsage = "usage: ward [version | runner [install FLAGS] | land [--ref REF] [--delete-branch=false] REPO BRANCH | token create|list|revoke | key add|list|revoke | login [--print] | audit [FLAGS] | keygen --public FILE | check [--dir PATH] [--only NAME]]"
+const rootUsage = "usage: ward [version | runner [install FLAGS] | land [--ref REF] [--delete-branch=false] REPO BRANCH | token create|list|revoke | key add|list|repos|revoke | login [--print] | audit [FLAGS] | keygen --public FILE | check [--dir PATH] [--only NAME]]"
 
 const shutdownGrace = 10 * time.Second
 
@@ -199,7 +200,7 @@ func run(ctx context.Context, getenv func(string) string, ln net.Listener, opts 
 			return lands.Start(ctx)
 		}, stop: func() { lands.Wait() }},
 		component{name: "http", start: func(ctx context.Context) error {
-			deps := server.Deps{Store: store, Verifier: token.NewVerifier(cfg.TrustedKeys...).AcceptWD1(cfg.TrustedKeysWD1...), Logger: opts.Logger, Land: lands, Checks: checks, UserTokens: store, Keys: store, KeyVerifier: keys, Audit: store, Now: time.Now}
+			deps := server.Deps{Store: store, Verifier: token.NewVerifier(cfg.TrustedKeys...).AcceptWD1(cfg.TrustedKeysWD1...), Logger: opts.Logger, Land: lands, Checks: checks, UserTokens: store, Keys: store, KeyVerifier: keys, Servers: serverkey.Authenticator{Keys: store, Audience: cfg.Audience, Now: time.Now}, Audit: store, Now: time.Now}
 			var viaOIDC identity.Authenticator
 			if cfg.OIDC != nil {
 				var err error

@@ -40,12 +40,13 @@ func (s *Server) createKey(w http.ResponseWriter, r *http.Request) {
 	raw, rawErr := base64.StdEncoding.DecodeString(req.PublicKey)
 	pub, pubErr := signing.ParsePublicRaw(raw)
 	class := meta.KeyClass(req.Class)
-	if err != nil || rawErr != nil || pubErr != nil || !validPrincipal(req.Principal) || class != meta.KeyEnclave && class != meta.KeyFile ||
-		!devicekey.Valid(req.Scopes, req.Repos) || len(req.Repos) > maxTokenRepos || slices.Contains(req.Repos, "") {
-		writeError(w, codeInvalidBody, "the body needs principal, public_key, class enclave or file, scopes with land alone, and repos")
+	tag, known := map[meta.KeyClass]string{meta.KeyEnclave: "dk_", meta.KeyFile: "dk_", meta.KeyServer: meta.ServerKidPrefix}[class]
+	if err != nil || rawErr != nil || pubErr != nil || !validPrincipal(req.Principal) || !known ||
+		!devicekey.Valid(req.Scopes, req.Repos) || !validKeyRepos(req.Repos) {
+		writeError(w, codeInvalidBody, "the body needs principal, public_key, class enclave, file or server, scopes with land alone, and repos")
 		return
 	}
-	k := meta.Key{Kid: signing.KeyID("dk_", pub), Principal: req.Principal, Public: raw, Class: class, Scopes: req.Scopes, Repos: req.Repos, CreatedAt: s.d.Now()}
+	k := meta.Key{Kid: signing.KeyID(tag, pub), Principal: req.Principal, Public: raw, Class: class, Scopes: req.Scopes, Repos: req.Repos, CreatedAt: s.d.Now()}
 	switch err := s.d.Keys.CreateKey(r.Context(), k, actorOf(c)); {
 	case err == nil:
 		s.reloadKeys(r)
@@ -54,6 +55,34 @@ func (s *Server) createKey(w http.ResponseWriter, r *http.Request) {
 		writeError(w, codeKeyExists, "the key is already registered")
 	default:
 		s.d.Logger.Error("create key", "error", err.Error())
+		writeError(w, codeInternal, "internal error")
+	}
+}
+
+func validKeyRepos(repos []string) bool {
+	return len(repos) > 0 && len(repos) <= maxTokenRepos && !slices.Contains(repos, "")
+}
+
+func (s *Server) setKeyRepos(w http.ResponseWriter, r *http.Request) {
+	c, ok := s.operatorClaims(w, r)
+	if !ok {
+		return
+	}
+	var req api.KeyRepos
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxKeyBody))
+	dec.DisallowUnknownFields()
+	kid := r.PathValue("kid")
+	if dec.Decode(&req) != nil || dec.Decode(new(json.RawMessage)) != io.EOF || !validKeyRepos(req.Repos) || len(kid) > maxKid {
+		writeError(w, codeInvalidBody, "the body needs 1 to 64 repos")
+		return
+	}
+	switch err := s.d.Keys.SetKeyRepos(r.Context(), kid, req.Repos, s.d.Now(), actorOf(c)); {
+	case err == nil:
+		w.WriteHeader(http.StatusNoContent)
+	case errors.Is(err, meta.ErrNotFound):
+		writeError(w, codeNotFound, "no active key of another server has this kid")
+	default:
+		s.d.Logger.Error("replace the repositories of a key", "error", err.Error())
 		writeError(w, codeInternal, "internal error")
 	}
 }

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"go.majorcontext.com/motte/signing"
 	"io"
+	"net"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -38,9 +39,11 @@ type Config struct {
 	// TrustedKeysWD1 holds the keys of wd1 tokens; it is empty when WARD_ACCEPT_WD1 is 0.
 	TrustedKeysWD1 []token.Key
 	OIDC           *oidc.Config
-	TLSCert        string
-	TLSKey         string
-	OTLP           bool
+	// Audience is the public URL of this ward that a token of another server must name.
+	Audience string
+	TLSCert  string
+	TLSKey   string
+	OTLP     bool
 }
 
 // Load reads the configuration from getenv. It refuses a value that the specification calls an error.
@@ -104,6 +107,9 @@ func Load(getenv func(string) string) (Config, error) {
 	}
 	if c.OIDC, err = loadOIDC(getenv); err != nil {
 		return c, err
+	}
+	if c.Audience = getenv("WARD_AUDIENCE"); c.Audience != "" && !serverURL(c.Audience) {
+		return c, errors.New("WARD_AUDIENCE must be an https URL, or an http URL of a loopback address, with no user, query or fragment")
 	}
 	c.TLSCert, c.TLSKey = getenv("WARD_TLS_CERT"), getenv("WARD_TLS_KEY")
 	if (c.TLSCert == "") != (c.TLSKey == "") {
@@ -183,6 +189,16 @@ func (c *Config) loadMirrorEnv(getenv func(string) string) error {
 		c.Mirror.SeedMaxInflated = n
 	}
 	return nil
+}
+
+// serverURL reports whether v is the public URL of a server. Grants and lands go there, so http is for loopback alone.
+func serverURL(v string) bool {
+	u, err := url.Parse(v)
+	if err != nil || u.Hostname() == "" || u.User != nil || strings.ContainsAny(v, "?#") {
+		return false
+	}
+	ip := net.ParseIP(u.Hostname())
+	return u.Scheme == "https" || u.Scheme == "http" && ip != nil && ip.IsLoopback()
 }
 
 // ReadPrivateKey reads a private key file: a PKCS#8 PEM block of an ML-DSA-65 key.

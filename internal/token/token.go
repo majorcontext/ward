@@ -8,7 +8,9 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode"
 
+	"go.majorcontext.com/motte/grant"
 	"go.majorcontext.com/motte/signing"
 )
 
@@ -43,7 +45,17 @@ type Claims struct {
 	Repo    string `json:"repo,omitempty"`
 	Subject string `json:"subject,omitempty"`
 	Exp     int64  `json:"exp"`
-	Actor   Actor  `json:"-"`
+	// Aud is the public URL of the ward that a token of another server is for. Only such a token has it, and it then has
+	// the scope land and names the person in OnBehalf.
+	Aud      string    `json:"aud,omitempty"`
+	OnBehalf *OnBehalf `json:"on_behalf,omitempty"`
+	Actor    Actor     `json:"-"`
+}
+
+// OnBehalf names the person that another server acts for. That server asserts it, and nobody here verifies it.
+type OnBehalf struct {
+	Principal string `json:"principal"`
+	Label     string `json:"label,omitempty"`
 }
 
 // Actor names the registered key that signed a request for the principal in Subject: the kid of the device key, its
@@ -53,6 +65,10 @@ type Actor struct {
 }
 
 func (c Claims) valid() bool {
+	if o := c.OnBehalf; c.Aud != "" || o != nil {
+		return c.Aud != "" && o != nil && o.Principal != "" && c.Scope == ScopeLand && c.Repo != "" &&
+			len(o.Label) <= grant.MaxLabelBytes && !strings.ContainsFunc(o.Label, unicode.IsControl)
+	}
 	switch c.Scope {
 	case ScopeRead, ScopeLand, ScopeCheck:
 		return c.Repo != ""
@@ -126,7 +142,7 @@ func (v *Verifier) AcceptWD1(keys ...Key) *Verifier {
 func (v *Verifier) Verify(tok string, now time.Time) (Claims, error) {
 	at := func() time.Time { return now }
 	if strings.HasPrefix(tok, legacyPrefix) {
-		return verify(tok, legacyPrefix, legacyContext, at, func(kid string) (Key, bool) { k, ok := v.legacy[kid]; return k, ok })
+		return verify(tok, legacyPrefix, legacyContext, "", at, func(kid string) (Key, bool) { k, ok := v.legacy[kid]; return k, ok })
 	}
 	return VerifyWith(tok, at, func(kid string) (Key, bool) { k, ok := v.keys[kid]; return k, ok })
 }
@@ -134,10 +150,19 @@ func (v *Verifier) Verify(tok string, now time.Time) (Claims, error) {
 // VerifyWith is Verify of a wd2 token for a key that the caller finds by the kid of the token. lookup may block, so the
 // expiry is checked against the clock after it returns.
 func VerifyWith(tok string, now func() time.Time, lookup func(kid string) (Key, bool)) (Claims, error) {
-	return verify(tok, prefix, Context, now, lookup)
+	return verify(tok, prefix, Context, "", now, lookup)
 }
 
-func verify(tok, prefix, ctx string, now func() time.Time, lookup func(kid string) (Key, bool)) (Claims, error) {
+// VerifyServer is VerifyWith of a token that the key of another server signed for the ward at audience. Every other
+// verification refuses such a token, so a token for one ward never works at another one.
+func VerifyServer(tok, audience string, now func() time.Time, lookup func(kid string) (Key, bool)) (Claims, error) {
+	if audience == "" {
+		return Claims{}, ErrToken
+	}
+	return verify(tok, prefix, Context, audience, now, lookup)
+}
+
+func verify(tok, prefix, ctx, audience string, now func() time.Time, lookup func(kid string) (Key, bool)) (Claims, error) {
 	if len(tok) > MaxTokenBytes {
 		return Claims{}, ErrToken
 	}
@@ -151,7 +176,7 @@ func verify(tok, prefix, ctx string, now func() time.Time, lookup func(kid strin
 		return Claims{}, ErrToken
 	}
 	var c Claims
-	if json.Unmarshal(body, &c) != nil {
+	if json.Unmarshal(body, &c) != nil || c.Aud != audience {
 		return Claims{}, ErrToken
 	}
 	key, ok := lookup(c.Kid)

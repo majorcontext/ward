@@ -78,6 +78,11 @@ type Land struct {
 	Actor meta.Actor `json:"actor,omitzero"`
 }
 
+// StartedBy reports whether the key kid of another server made the land.
+func (l Land) StartedBy(kid string) bool {
+	return l.Actor.Class == meta.KeyServer && l.Actor.Device == kid
+}
+
 // AuditEntry returns the audit row of a land that ended at the time at: its result is landed, or the code of the failure.
 func (l Land) AuditEntry(at time.Time) meta.AuditEntry {
 	e := meta.LandAudit(l.Repo, l.Ref, l.Actor)

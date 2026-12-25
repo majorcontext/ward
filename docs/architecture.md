@@ -21,7 +21,7 @@ Non-goals:
 | `cmd/ward` | Process: `ward` serves, `ward version` prints the version, `ward land` lands a branch (see Land), `ward token` and `ward login` manage the credential of a person and `ward key` the registry of device keys (see Human identity), `ward audit` prints the audit trail (see Audit), `ward check` runs the checks of a working tree locally (see Local check), `ward runner` runs a check runner (see Standalone runner). It also serves as the `GIT_ASKPASS` helper (see Git access). A help flag (`-h` or `--help`) of the command or of a subcommand prints the usage to standard output and exits 0. A usage error, such as an unknown flag, prints the error and the usage to standard error and exits 2. | W2, W3 |
 | `internal/config` | Reads the environment (see Service). | W2 |
 | `internal/token` | Caller token verifier (see Caller token). | W2 |
-| `internal/identity` | The seam that turns the credential of a request into claims, its suite and its four implementations, and the stores of per-user tokens and of device keys (see Provider seams). | W5 |
+| `internal/identity` | The seam that turns the credential of a request into claims, its suite and its five implementations, and the stores of per-user tokens and of registered keys (see Provider seams). | W5 |
 | `internal/workflow` | The seam `workflow.Driver` (resumable steps over durable state, one run of a key at a time), its suite and its implementations `local` and `manual` (see Durable work). | W7 |
 | `wardapi` | The public wire types: the land request, the land view, the lists of lands and check runs, the error body and the error codes. `ward land` and the server both use them, so no type is copied. | W3 |
 | `internal/server` | HTTP routes, error envelope, token checks, status API, land route. | W2, W3, W4 |
@@ -75,6 +75,7 @@ ward calls motte, and for CI jobs it calls the job API of a compute service. Not
 | `WARD_TRUSTED_KEYS_WD1` | Same format as `WARD_TRUSTED_KEYS`, for the keys of `wd1.` tokens. ward reads it only when `WARD_ACCEPT_WD1` is `1`. |
 | `WARD_ACCEPT_WD1` | `1` (default) or `0`. When `0`, ward refuses every `wd1.` token, even one that a listed key signed, and ignores `WARD_TRUSTED_KEYS_WD1`. Any other value is a start error. |
 | `WARD_TRUSTED_KEYS` | JSON list of `{"kid","key","scopes"}` for caller tokens. `key` is the standard base64 of a raw ML-DSA-65 public key of 1952 bytes. The service refuses to start on any other key. `scopes` holds only `read`, `operator`, `land`, `check` and `runner`. The service refuses to start on any other scope text. |
+| `WARD_AUDIENCE` | Optional. The public URL of this ward that a token of another server must name in `aud` (see Human identity, Keys of other servers): an `https` URL, or an `http` URL of a loopback address, with no user, query or fragment. Any other value is a start error. With no value, ward refuses every token of another server. |
 | `WARD_OIDC_ISSUER` | Optional. The exact `iss` claim of an OIDC issuer. Turns on OIDC identities on the land routes (see Human identity). Off by default. |
 | `WARD_OIDC_AUDIENCE` | The `aud` claim. Required with the issuer. |
 | `WARD_OIDC_RULES` | JSON list of `{"principals","repos"}`. A principal is a claim value (an email by default), `@domain`, or `*` for every subject of the issuer (needs `WARD_OIDC_REPO_CLAIM`). `repos` holds repository texts. Any other field refuses the start. Required with the issuer. |
@@ -126,12 +127,13 @@ A caller token has the same encoding as a motte grant: `wd2.<base64url payload>.
 | `repo` | Repository text of motte. Required for `read`, `land` and `check`. |
 | `subject` | The caller identity, for logs, traces and the audit trail (see Audit). It grants nothing. |
 | `exp` | Expiry as Unix seconds. A token is valid while `now < exp`. |
+| `aud`, `on_behalf` | Only in a token of the key of another server (see Human identity, Keys of other servers), always both and only with the scope `land`. `aud` is the public URL of the ward that the token is for. `on_behalf` is `{principal, label}`, the person that asked the other server. Any other key that signs a token with one of them is refused. |
 
 `read` names one repository and may read its mirror status. `operator` may read every status and may trigger a repair. `land` names one repository and may land a branch of it, read its lands and list its lands and check runs (see Land); it reads no status. `check` names one repository and may post check results of it (see Checks); it does nothing else. `runner` names no repository: it identifies a pull runner by its `kid` and may poll for a lease and renew it (see Dispatch). The repositories of a `runner` token come from the `kids` of the `WARD_RUNNERS` entries, never from the token. The verifier holds only public keys, each with a set of allowed scopes. Every rejection answers 401 `unauthorized` with the same body, and the response never carries the token. ward takes the repository from the token, never from an unchecked request field. The bearer authenticator refuses with `token.ErrToken` a nonempty requested repository that differs from the repository of the verified claims, and for an empty requested repository it gives the claims of the token.
 
 ## Human identity
 
-A person lands with no caller token of a trusted key in one of three ways, and none needs a vendor. Each is an `identity.Authenticator`. ward tries the credential of a request in this order: caller token, device or agent key, OIDC identity, per-user token. A human identity gives only the scope `land` on a listed repository, with the principal as `subject`. It reads no status, posts no check result, triggers no repair, mints no token and never gets a grant of motte. ward lands with its own `merge` grant, so `main` stays land-only.
+A person lands with no caller token of a trusted key in one of three ways, and none needs a vendor. Each is an `identity.Authenticator`. ward tries the credential of a request in this order: key of another server, caller token, device or agent key, OIDC identity, per-user token. A human identity gives only the scope `land` on a listed repository, with the principal as `subject`. It reads no status, posts no check result, triggers no repair, mints no token and never gets a grant of motte. ward lands with its own `merge` grant, so `main` stays land-only.
 
 Only `POST /v1/lands`, `GET /v1/lands/{id}` and the lists of lands and check runs (see Land, Lists) accept a human identity. The lists refuse a device or agent key with 401. `GET /v1/lands` and `GET /v1/checks` with no `repo` answer 400 before ward reads the credential. The repository is the `repo` of the body or of the query, or the repository of the land that `{id}` names. An unknown `id` answers 401 for a human identity, so an id is no oracle.
 
@@ -147,11 +149,22 @@ Device and agent keys (`internal/identity/devicekey`). A person holds one ML-DSA
 
 An operator token manages the registry. Another caller token gets 403, and a human identity 401. The wire types are those of motte.
 
-- `POST /v1/keys` with `{principal, public_key, class, scopes, repos}` registers a key and answers 201 `{kid, key}` with the derived `kid`. `public_key` is the raw public key in standard base64, `class` is `enclave` or `file`, `scopes` is `["land"]`, and `repos` holds 1 to 64 repositories. Any other value answers 400 `invalid_body`. A key that is registered, revoked or not, answers 409 `key_exists`.
+- `POST /v1/keys` with `{principal, public_key, class, scopes, repos}` registers a key and answers 201 `{kid, key}` with the derived `kid`. `public_key` is the raw public key in standard base64, `class` is `enclave`, `file` or `server`, `scopes` is `["land"]`, and `repos` holds 1 to 64 repositories. Any other value answers 400 `invalid_body`. A key that is registered, revoked or not, answers 409 `key_exists`.
 - `GET /v1/keys` lists every key, oldest first, as `{keys}`. A revoked key has `revoked_at`.
 - `DELETE /v1/keys/{kid}` revokes a key and answers 204, or 404 `not_found` for an unknown kid. A repeat keeps the first revocation time. An unknown kid of an agent, `ak_` and 32 lowercase hex characters, is recorded as a revoked key of the class `agent`, so an operator can refuse one agent and keep its device. The revoke of a device key ends every delegation that it signed.
 - ward reads the registry again before it answers a registration or a revoke, so the change is in force when the answer arrives. If that read fails, ward logs it, and the next periodic read applies the change.
-- `ward key add --principal P --public-key FILE|- --class enclave|file [--scope land] --repo R [--repo R]...`, `ward key list` and `ward key revoke KID` call the three routes with the credential of `ward token`. `ward key add` prints the kid.
+- `ward key add --principal P --public-key FILE|- --class enclave|file|server [--scope land] --repo R [--repo R]...`, `ward key list` and `ward key revoke KID` call the three routes with the credential of `ward token`. `ward key add` prints the kid.
+
+Keys of other servers (`internal/identity/serverkey`). Another ward can pass a land on to this one, for a person that this ward does not know. It signs with its own key, which an operator registers here with the class `server`. The key says that the other server is trusted to name the person; it gives that server no right of its own beyond the start of a land.
+
+- The `kid` is `sk_` and the first 16 bytes of the SHA-256 of the raw public key in hex. The principal of the entry is a name for the other server.
+- The token is a `wd2.` token with the scope `land`, one repository, `aud` equal to `WARD_AUDIENCE` byte for byte, and `on_behalf` with the principal and, when there is one, the label of the person. The limit of 90 seconds holds as for a device key. A token without `aud` or without `on_behalf` is refused, and so is every token of the class while `WARD_AUDIENCE` is empty.
+- The key authenticates only `POST /v1/lands` and `GET /v1/lands/{id}`. Every other route, `HEAD` included, answers 401 `unauthorized`: it reads no list, no check, no audit row, no key and no status, and it changes no key and no setting.
+- It reads and repeats only the lands that it started. A read of an unknown land and a read of a land of anyone else both answer 404 `not_found`, so an id is no oracle. A repeat of the `id` of a land that it did not start answers 409 `land_id_in_use`.
+- The land follows every rule of this ward: `WARD_LAND_REFS`, the required checks and the waivers. The request has no field that changes one of them.
+- The audit trail names the person as the `principal`, the kid as the `device` and `server` as the `class`.
+- ward reads the entry from the state store for each request, so a revoke and a new list of repositories hold from the next request.
+- `PUT /v1/keys/{kid}/repos` with `{repos}` of 1 to 64 repositories replaces the list of an active key of the class `server` and answers 204. Any other kid answers 404 `not_found`, because a list of a person is changed by a new key. Only an operator token reaches the route. `ward key repos --repo R [--repo R]... KID` calls it.
 
 OIDC identity (`internal/identity/oidc`). An issuer that signs with RSA or ECDSA gives an identity that is not post-quantum. A deployment that needs only post-quantum identities sets `WARD_OIDC_ALGS` to `ML-DSA-65` alone, or leaves OIDC off. The operator gives an HTTPS address for the key set: ward does not refuse an `http` one, and whoever can change the key set can sign as the issuer. A ward has at most one OIDC issuer. ward verifies a JWT from the issuer of `WARD_OIDC_ISSUER` and trusts no header that is not a valid JWT.
 
@@ -625,16 +638,16 @@ Contract tests land through a real motte and a fake runner that the test drives.
 
 ## Audit
 
-The audit trail says who landed and who changed the key registry. It has one row for each land that ended, landed or failed, and one row for each add and revoke of a key. Reads and refused requests are not audited. Rows are kept for ever: `Prune` deletes the land and never its row.
+The audit trail says who landed and who changed the key registry. It has one row for each land that ended, landed or failed, and one row for each add and revoke of a key and each new list of repositories of a key. Reads and refused requests are not audited. Rows are kept for ever: `Prune` deletes the land and never its row.
 
 | Field | Meaning |
 |---|---|
 | `id`, `at` | The row ID, `au_` and 32 hex characters, and the time of the change. |
-| `route` | `land`, `key-add` or `key-revoke`. |
+| `route` | `land`, `key-add`, `key-repos` or `key-revoke`. |
 | `repo`, `ref` | The repository and the target ref of a land. A key row has no `repo`, and its `ref` is the kid of the key. |
-| `result` | `landed`, or the error code of a failed land (see Errors). `added` or `revoked` for a key row. |
-| `principal` | The person or the service. For a device key, an agent key, an OIDC identity and a per-user token it is the principal of that identity. For a caller token of a trusted key it is the `subject`, else the `kid`. |
-| `device`, `class`, `agent`, `label` | The kid and the class of the device key, and the kid and the label of the agent key. They are empty when no registered key signed the request. |
+| `result` | `landed`, or the error code of a failed land (see Errors). `added`, `replaced` or `revoked` for a key row. |
+| `principal` | The person or the service. For a device key, an agent key, an OIDC identity and a per-user token it is the principal of that identity. For the key of another server it is the person that the server names. For a caller token of a trusted key it is the `subject`, else the `kid`. |
+| `device`, `class`, `agent`, `label` | The kid and the class of the device key or of the key of another server, and the kid and the label of the agent key. The key of another server gives the label that it names, and no `agent`. They are empty when no registered key signed the request. |
 | `request_id` | Always empty, because ward has no request ID. |
 
 The state store adds the row of a land in the transaction of the first `SaveLands` that ends it, so a repeat of the save adds no second row, and the row of a key change in the transaction of that change. A land keeps the actor of the request that made it, and a repeat of its ID by another caller does not change the actor. No land route shows the actor. A land that an earlier release stored has no actor: it lands, and its row has an empty `principal`.
@@ -729,7 +742,7 @@ Every external provider sits behind an interface that its consumer owns. A provi
 
 | Seam | Interface | Suite | Implementations | Gap |
 |---|---|---|---|---|
-| identity | `internal/identity.Authenticator` | `internal/identity/identitytest.Run` | `internal/identity/bearer`, `internal/identity/devicekey`, `internal/identity/oidc`, `internal/identity/usertoken` | |
+| identity | `internal/identity.Authenticator` | `internal/identity/identitytest.Run` | `internal/identity/bearer`, `internal/identity/devicekey`, `internal/identity/oidc`, `internal/identity/serverkey`, `internal/identity/usertoken` | |
 | user-token-store | `internal/identity/usertoken.Store` | `internal/usertokentest.Run` | `internal/state/sqlite`, `internal/usertokentest` | |
 | device-key-store | `internal/identity/devicekey.Store` | `internal/devicekeytest.Run` | `internal/state/sqlite`, `internal/state/memory` | |
 | audit-store | `internal/audit.Store` | `internal/audit/audittest.Run` | `internal/state/sqlite`, `internal/state/memory` | |

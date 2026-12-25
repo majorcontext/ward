@@ -51,7 +51,7 @@ git push origin my-change
 WARD_URL=$WARD_URL WARD_TOKEN=WARD_TOKEN ward land REPO my-change
 ```
 
-`ward token list` shows the tokens and `ward token revoke ID` revokes one. `ward key add`, `list` and `revoke` manage the registry of device keys, which sign a token for each request instead (see `docs/architecture.md`, Human identity). `ward audit` prints who landed and who changed a key.
+`ward token list` shows the tokens and `ward token revoke ID` revokes one. `ward key add`, `list`, `repos` and `revoke` manage the registry of device keys and of the keys of other servers, which sign a token for each request instead (see `docs/architecture.md`, Human identity). `ward audit` prints who landed and who changed a key.
 
 With a registered key, `ward land` needs no token and no browser. It signs a token of 60 seconds for each request:
 

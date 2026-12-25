@@ -21,6 +21,8 @@ listenPort: 8080
 
 # publicUrl is the base URL under which motte reaches ward. Required when mirrors is not empty.
 publicUrl: ""
+# audience is the public URL of this ward that a token of another server must name (WARD_AUDIENCE). Empty refuses every such token.
+audience: ""
 
 # motte says how ward reaches motte. keySecret names the existing Secret that holds the PKCS#8 PEM private key (ML-DSA-65)
 # that signs the grants. The chart creates no Secret.

@@ -20,7 +20,7 @@ import (
 )
 
 const (
-	keyUsage     = "WARD_URL=... ward key add --principal P --public-key FILE|- --class enclave|file [--scope land] --repo R [--repo R]... | list | revoke KID"
+	keyUsage     = "WARD_URL=... ward key add --principal P --public-key FILE|- --class enclave|file|server [--scope land] --repo R [--repo R]... | list | repos --repo R [--repo R]... KID | revoke KID"
 	maxPublicKey = 1 << 16
 )
 
@@ -44,7 +44,7 @@ func readPublicKey(path string, stdin io.Reader) (string, error) {
 	return text, nil
 }
 
-// runKey is `ward key add|list|revoke`. The service accepts it only with an operator token, as `ward token`.
+// runKey is `ward key add|list|repos|revoke`. The service accepts it only with an operator token, as `ward token`.
 func runKey(ctx context.Context, args []string, getenv func(string) string, now func() time.Time, stdin io.Reader, stdout, stderr io.Writer) int {
 	if len(args) < 1 {
 		fmt.Fprintln(stderr, "usage: "+keyUsage)
@@ -55,17 +55,17 @@ func runKey(ctx context.Context, args []string, getenv func(string) string, now 
 		return 0
 	}
 	fs := flag.NewFlagSet("key "+args[0], flag.ContinueOnError)
-	principal := fs.String("principal", "", "the person, such as an email")
+	principal := fs.String("principal", "", "the person, such as an email, or the name of the other server")
 	pubFile := fs.String("public-key", "", "file of the base64 public key, or - for standard input")
-	class := fs.String("class", "", "enclave or file")
+	class := fs.String("class", "", "enclave, file or server")
 	scope := fs.String("scope", "land", "land")
 	var repos repoList
 	fs.Var(&repos, "repo", "repository text such as native:repo_X (repeatable)")
 	if code, done := parseFlags(fs, args[1:], keyUsage, stdout, stderr); done {
 		return code
 	}
-	want, known := map[string]int{"add": 0, "list": 0, "revoke": 1}[args[0]]
-	if !known || fs.NArg() != want || getenv("WARD_URL") == "" || args[0] == "add" && (*principal == "" || *pubFile == "" || *class == "" || len(repos) == 0) {
+	want, known := map[string]int{"add": 0, "list": 0, "repos": 1, "revoke": 1}[args[0]]
+	if !known || fs.NArg() != want || getenv("WARD_URL") == "" || args[0] == "add" && (*principal == "" || *pubFile == "" || *class == "" || len(repos) == 0) || args[0] == "repos" && len(repos) == 0 {
 		fmt.Fprintln(stderr, "usage: "+keyUsage)
 		return 2
 	}
@@ -86,6 +86,9 @@ func runKey(ctx context.Context, args []string, getenv func(string) string, now 
 		}
 		method = http.MethodPost
 		body, _ = json.Marshal(api.CreateKeyRequest{Principal: *principal, PublicKey: pub, Class: *class, Scopes: []string{*scope}, Repos: repos})
+	case "repos":
+		method, path = http.MethodPut, "/v1/keys/"+url.PathEscape(fs.Arg(0))+"/repos"
+		body, _ = json.Marshal(api.KeyRepos{Repos: repos})
 	case "revoke":
 		method, path = http.MethodDelete, "/v1/keys/"+url.PathEscape(fs.Arg(0))
 	}

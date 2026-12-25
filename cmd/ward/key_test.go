@@ -14,6 +14,7 @@ import (
 	"go.majorcontext.com/motte/signing"
 
 	"go.majorcontext.com/ward/internal/token"
+	"go.majorcontext.com/ward/runnerproto"
 )
 
 func TestDeviceAndAgentKeysLandOnTheirRepositoryUntilRevoked(t *testing.T) {
@@ -125,11 +126,100 @@ func TestDeviceAndAgentKeysLandOnTheirRepositoryUntilRevoked(t *testing.T) {
 	}
 }
 
+func TestKeyOfAnotherServerLandsForAPersonAndReadsOnlyItsOwnLands(t *testing.T) {
+	h := newLandHarness(t)
+	const url, other, own, theirs = "https://ward.example.test", "native:other", "passed-0001", "land-of-a-person"
+	p := h.startWard(wardOpts{noMirror: true, env: map[string]string{"WARD_AUDIENCE": url}})
+	h.branchFrom(h.seedMain(), "feature/x", "c.txt", "c\n")
+	op, server, second, device := h.token(token.ScopeOperator, ""), mustGenerate(t), mustGenerate(t), mustGenerate(t)
+	kid, secondKid, dk := signing.KeyID("sk_", server.Public()), signing.KeyID("sk_", second.Public()), signing.KeyID("dk_", device.Public())
+	send := func(name, method, path, tok string, body []byte, want int) string {
+		t.Helper()
+		code, out := p.do(method, path, tok, body, nil)
+		if code != want {
+			t.Errorf("%s: %s %s = %d %s, want %d", name, method, path, code, out, want)
+		}
+		return string(out)
+	}
+	for class, k := range map[string][]*signing.Private{"server": {server, second}, "file": {device}} {
+		for _, k := range k {
+			body, _ := json.Marshal(map[string]any{"principal": "ward-a", "public_key": base64.StdEncoding.EncodeToString(k.Public().Raw()), "class": class, "scopes": []string{"land"}, "repos": []string{h.repo}})
+			send("register", "POST", "/v1/keys", op, body, http.StatusCreated)
+		}
+	}
+	mint := func(k *signing.Private, kid string, change func(*token.Claims)) string {
+		c := token.Claims{Scope: token.ScopeLand, Repo: h.repo, Exp: time.Now().Add(time.Minute).Unix(), Aud: url, OnBehalf: &token.OnBehalf{Principal: "dev@example.test", Label: "bot"}}
+		if change != nil {
+			change(&c)
+		}
+		c.Kid = kid
+		raw, _ := json.Marshal(c)
+		payload := base64.RawURLEncoding.EncodeToString(raw)
+		sig, err := k.Sign(token.Context, []byte(payload))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return "wd2." + payload + "." + base64.RawURLEncoding.EncodeToString(sig)
+	}
+	tok := mint(server, kid, nil)
+	mine, person := h.landBody("feature/x", map[string]any{"id": own}), h.landBody("feature/x", map[string]any{"id": theirs})
+	send("a person lands", "POST", "/v1/lands", h.landToken(h.repo), person, http.StatusAccepted)
+	for _, c := range []struct {
+		name, method, path, tok string
+		body                    []byte
+		want                    int
+	}{
+		{"land", "POST", "/v1/lands", tok, mine, http.StatusAccepted},
+		{"repeat", "POST", "/v1/lands", tok, mine, http.StatusAccepted},
+		{"read", "GET", "/v1/lands/" + own, tok, nil, http.StatusOK},
+		{"unknown land", "GET", "/v1/lands/nope", tok, nil, http.StatusNotFound},
+		{"read the land of a person", "GET", "/v1/lands/" + theirs + "?wait=60&state=queued", tok, nil, http.StatusNotFound},
+		{"repeat the land of a person", "POST", "/v1/lands", tok, person, http.StatusConflict},
+		{"read the land of a second server", "GET", "/v1/lands/" + own, mint(second, secondKid, nil), nil, http.StatusNotFound},
+		{"repeat the land of a second server", "POST", "/v1/lands", mint(second, secondKid, nil), mine, http.StatusConflict},
+		{"HEAD of its land", "HEAD", "/v1/lands/" + own, tok, nil, http.StatusUnauthorized},
+		{"body of another repository", "POST", "/v1/lands", tok, h.landBody("feature/x", map[string]any{"repo": other}), http.StatusForbidden},
+		{"an unlisted repository", "POST", "/v1/lands", mint(server, kid, func(c *token.Claims) { c.Repo = other }), h.landBody("feature/x", map[string]any{"repo": other}), http.StatusUnauthorized},
+		{"another audience", "POST", "/v1/lands", mint(server, kid, func(c *token.Claims) { c.Aud = "https://other.example.test" }), mine, http.StatusUnauthorized},
+		{"no audience and no person", "POST", "/v1/lands", mint(server, kid, func(c *token.Claims) { c.Aud, c.OnBehalf = "", nil }), mine, http.StatusUnauthorized},
+		{"no person", "POST", "/v1/lands", mint(server, kid, func(c *token.Claims) { c.OnBehalf = nil }), mine, http.StatusUnauthorized},
+		{"a control character in the label", "POST", "/v1/lands", mint(server, kid, func(c *token.Claims) { c.OnBehalf.Label = "a\nb" }), mine, http.StatusUnauthorized},
+		{"scope operator", "POST", "/v1/lands", mint(server, kid, func(c *token.Claims) { c.Scope = token.ScopeOperator }), mine, http.StatusUnauthorized},
+		{"ten minutes of life", "POST", "/v1/lands", mint(server, kid, func(c *token.Claims) { c.Exp += 600 }), mine, http.StatusUnauthorized},
+		{"device key that names a person", "POST", "/v1/lands", mint(device, dk, nil), mine, http.StatusUnauthorized},
+		{"operator key that names a person", "POST", "/v1/lands", mint(h.callerSK, "c", nil), mine, http.StatusUnauthorized},
+		{"list of lands", "GET", "/v1/lands?repo=" + h.repo, tok, nil, http.StatusUnauthorized},
+		{"checks of its land", "GET", "/v1/lands/" + own + "/checks", tok, nil, http.StatusUnauthorized},
+		{"list of checks", "GET", "/v1/checks?repo=" + h.repo, tok, nil, http.StatusUnauthorized},
+		{"runner lease", "POST", runnerproto.LeasesPath, tok, []byte("{}"), http.StatusUnauthorized},
+		{"key registry", "GET", "/v1/keys", tok, nil, http.StatusUnauthorized},
+		{"its own repositories", "PUT", "/v1/keys/" + kid + "/repos", tok, []byte(`{"repos":["native:other"]}`), http.StatusUnauthorized},
+		{"token issue", "POST", "/v1/tokens", tok, mine, http.StatusUnauthorized},
+		{"audit", "GET", "/v1/audit", tok, nil, http.StatusUnauthorized},
+		{"repositories of a device key", "PUT", "/v1/keys/" + dk + "/repos", op, []byte(`{"repos":["native:other"]}`), http.StatusNotFound},
+		{"no repositories", "PUT", "/v1/keys/" + kid + "/repos", op, []byte(`{"repos":[]}`), http.StatusBadRequest},
+		{"new repositories", "PUT", "/v1/keys/" + kid + "/repos", op, []byte(`{"repos":["native:other"]}`), http.StatusNoContent},
+		{"read after the list changed", "GET", "/v1/lands/" + own, tok, nil, http.StatusUnauthorized},
+		{"revoke", "DELETE", "/v1/keys/" + secondKid, op, nil, http.StatusNoContent},
+		{"land after the revoke", "POST", "/v1/lands", mint(second, secondKid, nil), h.landBody("feature/x", nil), http.StatusUnauthorized},
+		{"repositories of a revoked key", "PUT", "/v1/keys/" + secondKid + "/repos", op, []byte(`{"repos":["native:other"]}`), http.StatusNotFound},
+	} {
+		send(c.name, c.method, c.path, c.tok, c.body, c.want)
+	}
+	h.awaitLand(p, own, "landed")
+	rows := send("audit", "GET", "/v1/audit?kid="+kid, op, nil, http.StatusOK)
+	for _, want := range []string{`"principal":"dev@example.test"`, `"device":"` + kid + `"`, `"class":"server"`, `"label":"bot"`} {
+		if !strings.Contains(rows, want) {
+			t.Errorf("audit of the server key = %s, want %s", rows, want)
+		}
+	}
+}
+
 func TestKeyCommandAddsListsAndRevokesAKey(t *testing.T) {
 	h := newLandHarness(t)
 	env := map[string]string{"WARD_URL": h.startWard(wardOpts{noMirror: true}).URL, "WARD_TOKEN": h.token(token.ScopeOperator, "")}
-	pub := mustGenerate(t).Public()
-	kid := signing.KeyID("dk_", pub)
+	pub, serverPub := mustGenerate(t).Public(), mustGenerate(t).Public()
+	kid, serverKid := signing.KeyID("dk_", pub), signing.KeyID("sk_", serverPub)
 	add := []string{"add", "--principal", "dev@example.test", "--public-key", "-", "--class", "enclave", "--repo", h.repo}
 	for _, c := range []struct {
 		args  []string
@@ -143,6 +233,10 @@ func TestKeyCommandAddsListsAndRevokesAKey(t *testing.T) {
 		{[]string{"list"}, "", 0, kid + "  dev@example.test  enclave  land  " + h.repo + "  active\n"},
 		{[]string{"revoke", kid}, "", 0, ""},
 		{[]string{"list"}, "", 0, kid + "  dev@example.test  enclave  land  " + h.repo + "  revoked "},
+		{[]string{"add", "--principal", "ward-a", "--public-key", "-", "--class", "server", "--repo", h.repo}, serverPub.String(), 0, serverKid + "\n"},
+		{[]string{"repos", serverKid}, "", 2, ""},
+		{[]string{"repos", "--repo", "native:b", kid}, "", 1, ""},
+		{[]string{"repos", "--repo", "native:b", "--repo", "native:c", serverKid}, "", 0, ""},
 	} {
 		var out, errOut bytes.Buffer
 		code := runKey(t.Context(), c.args, func(k string) string { return env[k] }, time.Now, strings.NewReader(c.stdin), &out, &errOut)
@@ -154,7 +248,7 @@ func TestKeyCommandAddsListsAndRevokesAKey(t *testing.T) {
 		args []string
 		want []string
 	}{
-		{[]string{"--principal", "c", "--since", "1h"}, []string{"key-revoke    " + kid + "  revoked  c", "key-add       " + kid + "  added    c"}},
+		{[]string{"--principal", "c", "--since", "1h"}, []string{"key-repos     " + serverKid + "  replaced  c", "key-add       " + serverKid + "  added     c", "key-revoke    " + kid + "  revoked   c", "key-add       " + kid + "  added     c"}},
 		{[]string{"--principal", "c", "--repo", h.repo}, nil},
 	} {
 		var out, errOut bytes.Buffer

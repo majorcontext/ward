@@ -57,6 +57,16 @@ func (s *Server) landClaims(w http.ResponseWriter, r *http.Request, person ident
 	return c, false
 }
 
+// starterClaims is landClaims for the two routes that the key of another server may use.
+func (s *Server) starterClaims(w http.ResponseWriter, r *http.Request, person identity.Authenticator, repo func() string) (token.Claims, bool) {
+	if s.d.Servers != nil {
+		if c, err := s.d.Servers.Authenticate(r, ""); err == nil {
+			return c, true
+		}
+	}
+	return s.landClaims(w, r, person, repo)
+}
+
 func (s *Server) land(w http.ResponseWriter, r *http.Request) {
 	var req landRequest
 	var bodyErr error
@@ -74,7 +84,7 @@ func (s *Server) land(w http.ResponseWriter, r *http.Request) {
 			bodyErr = err
 		}
 	}
-	c, ok := s.landClaims(w, r, s.lander, func() string { load(); return req.Repo })
+	c, ok := s.starterClaims(w, r, s.lander, func() string { load(); return req.Repo })
 	if !ok {
 		return
 	}
@@ -134,11 +144,11 @@ func (s *Server) getLand(w http.ResponseWriter, r *http.Request) {
 		}
 		return l.Repo
 	}
-	person := s.lander
+	person, claims := s.lander, s.starterClaims
 	if r.Method != http.MethodGet {
-		person = s.d.Human
+		person, claims = s.d.Human, s.landClaims
 	}
-	c, ok := s.landClaims(w, r, person, repo)
+	c, ok := claims(w, r, person, repo)
 	if !ok {
 		return
 	}
@@ -159,6 +169,9 @@ func (s *Server) getLand(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	l, ok, err := s.d.Land.Get(r.Context(), id, 0, "")
+	if c.Aud != "" && (l.Repo != c.Repo || !l.StartedBy(c.Actor.Device)) {
+		ok = false
+	}
 	if err == nil && ok && l.Repo == c.Repo && wait > 0 {
 		l, ok, err = s.d.Land.Get(r.Context(), id, wait, known)
 	}
