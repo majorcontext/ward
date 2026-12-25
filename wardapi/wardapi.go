@@ -25,6 +25,10 @@ const (
 	CodeCheckFailed      Code = "check_failed"
 	CodeLandStale        Code = "land_stale"
 	CodeHomeElsewhere    Code = "home_elsewhere"
+	// CodeHomeUnknown and CodeHomeUnavailable can pass with a repeat. CodeHomeRefused needs an operator.
+	CodeHomeUnknown     Code = "home_unknown"
+	CodeHomeUnavailable Code = "home_unavailable"
+	CodeHomeRefused     Code = "home_refused"
 )
 
 // Error is the error of a response and the error of a land that failed.

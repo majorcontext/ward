@@ -39,6 +39,11 @@ var statuses = map[code]int{
 	codeLandTimeout:      http.StatusGatewayTimeout,
 	codeLeaseLost:        http.StatusGone,
 	codeKeyExists:        http.StatusConflict,
+
+	wardapi.CodeHomeElsewhere:   http.StatusConflict,
+	wardapi.CodeHomeUnknown:     http.StatusServiceUnavailable,
+	wardapi.CodeHomeUnavailable: http.StatusServiceUnavailable,
+	wardapi.CodeHomeRefused:     http.StatusForbidden,
 }
 
 // writeError is the only writer of an error body.

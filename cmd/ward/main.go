@@ -19,6 +19,7 @@ import (
 	"go.majorcontext.com/ward/internal/config"
 	"go.majorcontext.com/ward/internal/dispatch/pull"
 	"go.majorcontext.com/ward/internal/gitremote/gitbin"
+	"go.majorcontext.com/ward/internal/home"
 	"go.majorcontext.com/ward/internal/identity"
 	"go.majorcontext.com/ward/internal/identity/oidc"
 	"go.majorcontext.com/ward/internal/identity/serverkey"
@@ -201,6 +202,9 @@ func run(ctx context.Context, getenv func(string) string, ln net.Listener, opts 
 		}, stop: func() { lands.Wait() }},
 		component{name: "http", start: func(ctx context.Context) error {
 			deps := server.Deps{Store: store, Verifier: token.NewVerifier(cfg.TrustedKeys...).AcceptWD1(cfg.TrustedKeysWD1...), Logger: opts.Logger, Land: lands, Checks: checks, UserTokens: store, Keys: store, KeyVerifier: keys, Servers: serverkey.Authenticator{Keys: store, Audience: cfg.Audience, Now: time.Now}, Audit: store, Now: time.Now}
+			if len(cfg.Homes) > 0 {
+				deps.Homes = home.New(home.Config{Wards: cfg.Homes, MotteURL: cfg.Land.URL, Signer: mottegrant.Signer{Kid: cfg.Land.Kid, Key: cfg.Land.Key}, Store: store, Log: opts.Logger})
+			}
 			var viaOIDC identity.Authenticator
 			if cfg.OIDC != nil {
 				var err error

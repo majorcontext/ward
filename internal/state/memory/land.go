@@ -11,6 +11,9 @@ import (
 
 func (s *Store) InsertLand(_ context.Context, l land.Land) error {
 	defer s.lock()()
+	if _, ok := s.passed[l.ID]; ok {
+		return land.ErrIDInUse
+	}
 	for _, have := range s.lands {
 		if have.ID == l.ID {
 			return errors.New("memory: duplicate land id")

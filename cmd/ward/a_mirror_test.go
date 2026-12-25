@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"go.majorcontext.com/motte/meta"
+	"go.majorcontext.com/motte/signing"
 
 	"go.majorcontext.com/ward/internal/mirror"
 	"go.majorcontext.com/ward/internal/token"
@@ -542,6 +543,9 @@ func TestConfigRefusesWhatTheSpecificationRefuses(t *testing.T) {
 		"oidc any subject":      {map[string]string{"WARD_OIDC_ISSUER": "https://i", "WARD_OIDC_AUDIENCE": "a", "WARD_OIDC_CLAIM": "sub", "WARD_OIDC_RULES": `[{"principals":["*"],"repos":["native:r"]}]`}, "WARD_OIDC_REPO_CLAIM"},
 		"oidc rule with scope":  {map[string]string{"WARD_OIDC_ISSUER": "https://i", "WARD_OIDC_AUDIENCE": "a", "WARD_OIDC_RULES": `[{"principals":["a@b"],"repos":["native:r"],"scope":"operator"}]`}, "scope"},
 		"audience over http":    {map[string]string{"WARD_AUDIENCE": "http://ward.example.test"}, "WARD_AUDIENCE"},
+		"home over http":        {map[string]string{"WARD_HOMES": `{"east":{"url":"http://ward.example.test","kid":"sk_1","key_file":"` + seed + `"}}`}, "east: url"},
+		"home with a wrong kid": {map[string]string{"WARD_HOMES": `{"east":{"url":"https://ward.example.test","kid":"sk_1","key_file":"` + seed + `"}}`}, signing.KeyID("sk_", sk.Public())},
+		"home with a new field": {map[string]string{"WARD_HOMES": `{"east":{"url":"https://ward.example.test","waive":true}}`}, "WARD_HOMES"},
 		"tls without key":       {map[string]string{"WARD_TLS_CERT": "c.pem"}, "WARD_TLS"},
 	} {
 		env := map[string]string{}

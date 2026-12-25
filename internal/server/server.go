@@ -22,6 +22,7 @@ import (
 	"go.majorcontext.com/ward/internal/audit"
 	"go.majorcontext.com/ward/internal/check"
 	"go.majorcontext.com/ward/internal/dispatch/pull"
+	"go.majorcontext.com/ward/internal/home"
 	"go.majorcontext.com/ward/internal/identity"
 	"go.majorcontext.com/ward/internal/identity/bearer"
 	"go.majorcontext.com/ward/internal/identity/devicekey"
@@ -57,6 +58,8 @@ type Deps struct {
 	Audit       audit.Store
 	// Servers authenticates the key of another server on POST /v1/lands and GET /v1/lands/{id}. It is nil when Keys is.
 	Servers identity.Authenticator
+	// Homes, when set, passes on the lands of a repository whose home is another server.
+	Homes *home.Service
 	// UserTokens, when set, serves the administration of per-user tokens to an operator token.
 	UserTokens usertoken.Store
 	Registry   *prometheus.Registry

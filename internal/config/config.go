@@ -12,11 +12,15 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
 
+	"go.majorcontext.com/motte/meta"
+
 	"go.majorcontext.com/ward/internal/check"
+	"go.majorcontext.com/ward/internal/home"
 	"go.majorcontext.com/ward/internal/identity/oidc"
 	"go.majorcontext.com/ward/internal/land"
 	"go.majorcontext.com/ward/internal/mirror"
@@ -41,9 +45,11 @@ type Config struct {
 	OIDC           *oidc.Config
 	// Audience is the public URL of this ward that a token of another server must name.
 	Audience string
-	TLSCert  string
-	TLSKey   string
-	OTLP     bool
+	// Homes holds the wards of other servers by the name of the server; empty passes no land on.
+	Homes   map[string]home.Ward
+	TLSCert string
+	TLSKey  string
+	OTLP    bool
 }
 
 // Load reads the configuration from getenv. It refuses a value that the specification calls an error.
@@ -110,6 +116,9 @@ func Load(getenv func(string) string) (Config, error) {
 	}
 	if c.Audience = getenv("WARD_AUDIENCE"); c.Audience != "" && !serverURL(c.Audience) {
 		return c, errors.New("WARD_AUDIENCE must be an https URL, or an http URL of a loopback address, with no user, query or fragment")
+	}
+	if c.Homes, err = parseHomes(getenv("WARD_HOMES")); err != nil {
+		return c, fmt.Errorf("WARD_HOMES: %w", err)
 	}
 	c.TLSCert, c.TLSKey = getenv("WARD_TLS_CERT"), getenv("WARD_TLS_KEY")
 	if (c.TLSCert == "") != (c.TLSKey == "") {
@@ -189,6 +198,43 @@ func (c *Config) loadMirrorEnv(getenv func(string) string) error {
 		c.Mirror.SeedMaxInflated = n
 	}
 	return nil
+}
+
+// homeName is the rule of motte for the name of another server, so each name that motte gives can be configured here.
+var homeName = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,30}[a-z0-9])?$`)
+
+func parseHomes(raw string) (map[string]home.Ward, error) {
+	if raw == "" {
+		return nil, nil
+	}
+	var entries map[string]struct {
+		URL     string `json:"url"`
+		Kid     string `json:"kid"`
+		KeyFile string `json:"key_file"`
+	}
+	dec := json.NewDecoder(strings.NewReader(raw))
+	dec.DisallowUnknownFields()
+	if dec.Decode(&entries) != nil || dec.Decode(new(json.RawMessage)) != io.EOF {
+		return nil, errors.New("the value must be a JSON object from the name of a server to url, kid and key_file")
+	}
+	homes := make(map[string]home.Ward, len(entries))
+	for name, e := range entries {
+		if !homeName.MatchString(name) {
+			return nil, fmt.Errorf("the name %q must be at most 32 lowercase letters, digits and inner hyphens", name)
+		}
+		if !serverURL(e.URL) {
+			return nil, fmt.Errorf("%s: url must be an https URL, or an http URL of a loopback address, with no user, query or fragment", name)
+		}
+		key, err := ReadPrivateKey(e.KeyFile)
+		if err != nil {
+			return nil, fmt.Errorf("%s: key_file: %w", name, err)
+		}
+		if want := signing.KeyID(meta.ServerKidPrefix, key.Public()); e.Kid != want {
+			return nil, fmt.Errorf("%s: kid is %q, and the key of key_file has the kid %q", name, e.Kid, want)
+		}
+		homes[name] = home.Ward{URL: e.URL, Kid: e.Kid, Key: key}
+	}
+	return homes, nil
 }
 
 // serverURL reports whether v is the public URL of a server. Grants and lands go there, so http is for loopback alone.

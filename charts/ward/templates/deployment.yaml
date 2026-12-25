@@ -68,6 +68,10 @@ spec:
             - name: WARD_AUDIENCE
               value: {{ . | quote }}
             {{- end }}
+            {{- with .Values.homes }}
+            - name: WARD_HOMES
+              value: {{ include "ward.homes" . | quote }}
+            {{- end }}
             {{- if .Values.mirrors }}
             - name: WARD_PUBLIC_URL
               value: {{ .Values.publicUrl | quote }}
@@ -148,6 +152,11 @@ spec:
               mountPath: /var/run/ward/hook
               readOnly: true
             {{- end }}
+            {{- range .Values.homes }}
+            - name: home-{{ .name }}
+              mountPath: /var/run/ward/homes/{{ .name }}
+              readOnly: true
+            {{- end }}
             {{- range .Values.mirrors }}
             - name: mirror-{{ .name }}
               mountPath: /var/run/ward/mirrors/{{ .name }}
@@ -170,6 +179,14 @@ spec:
             items:
               - key: {{ .Values.hookSecret.key }}
                 path: secret
+        {{- end }}
+        {{- range .Values.homes }}
+        - name: home-{{ .name }}
+          secret:
+            secretName: {{ required (printf "home %s needs secret" .name) .secret }}
+            items:
+              - key: {{ required (printf "home %s needs key" .name) .key }}
+                path: key
         {{- end }}
         {{- range .Values.mirrors }}
         {{- $src := default .githubApp .credential }}

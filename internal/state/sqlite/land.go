@@ -34,16 +34,26 @@ func decodeLand(row scanner) (land.Land, error) {
 	return l, err
 }
 
+const selectLand = `SELECT body FROM lands WHERE id = ?`
+
 func (s *Store) InsertLand(ctx context.Context, l land.Land) error {
 	raw, err := json.Marshal(l)
 	if err != nil {
 		return err
 	}
-	return s.exec(ctx, `INSERT INTO lands (id, repo, ref, ended, body) VALUES (?, ?, ?, 0, ?)`, l.ID, l.Repo, l.Ref, string(raw))
+	return s.tx(ctx, func(tx stmtTx) error {
+		if _, ok, err := decodePassed(tx.QueryRowContext(ctx, selectPassed, l.ID)); err != nil {
+			return err
+		} else if ok {
+			return land.ErrIDInUse
+		}
+		_, err := tx.ExecContext(ctx, `INSERT INTO lands (id, repo, ref, ended, body) VALUES (?, ?, ?, 0, ?)`, l.ID, l.Repo, l.Ref, string(raw))
+		return err
+	})
 }
 
 func (s *Store) Land(ctx context.Context, id string) (land.Land, bool, error) {
-	l, err := decodeLand(s.q.QueryRowContext(ctx, `SELECT body FROM lands WHERE id = ?`, id))
+	l, err := decodeLand(s.q.QueryRowContext(ctx, selectLand, id))
 	if errors.Is(err, sql.ErrNoRows) {
 		return land.Land{}, false, nil
 	}

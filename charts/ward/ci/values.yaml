@@ -2,6 +2,8 @@ image:
   tag: v0.0.0
 publicUrl: http://ward.example
 audience: https://ward.example
+homes:
+  - {name: east, url: https://east.example, kid: sk_00000000000000000000000000000000, secret: ward-east, key: key.pem}
 motte:
   url: http://motte.example
   kid: ward

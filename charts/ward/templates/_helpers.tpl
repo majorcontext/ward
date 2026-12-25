@@ -65,3 +65,11 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 {{ include "ward.runner.selector" . }}
 app.kubernetes.io/version: {{ .Chart.AppVersion | quote }}
 {{- end -}}
+
+{{- define "ward.homes" -}}
+{{- $out := dict -}}
+{{- range . -}}
+{{- $_ := set $out .name (dict "url" .url "kid" .kid "key_file" (printf "/var/run/ward/homes/%s/key" .name)) -}}
+{{- end -}}
+{{- toJson $out -}}
+{{- end -}}

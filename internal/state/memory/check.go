@@ -3,6 +3,7 @@ package memory
 import (
 	"context"
 	"errors"
+	"maps"
 	"slices"
 	"time"
 
@@ -291,6 +292,13 @@ func (s *Store) Prune(_ context.Context, before time.Time) (int64, error) {
 		if gone {
 			delete(s.endedAt, l.ID)
 			delete(s.seq, "land:"+l.ID)
+			n++
+		}
+		return gone
+	})
+	maps.DeleteFunc(s.passed, func(_ string, p passed) bool {
+		gone := micro(p.at) < micro(before)
+		if gone {
 			n++
 		}
 		return gone

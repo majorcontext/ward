@@ -92,6 +92,7 @@ ALTER TABLE mirrors ADD COLUMN reset_epoch INTEGER NOT NULL DEFAULT 0;`,
 	request_id TEXT NOT NULL
 ) WITHOUT ROWID;
 CREATE INDEX audit_at ON audit (at DESC, id DESC);`,
+	`CREATE TABLE passed_lands (id TEXT PRIMARY KEY, body TEXT NOT NULL, created_at INTEGER NOT NULL) WITHOUT ROWID;`,
 }
 
 func migrate(ctx context.Context, db *sql.DB, now time.Time) error {

@@ -2,6 +2,7 @@ package server
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -13,6 +14,7 @@ import (
 
 	"go.majorcontext.com/motte/api"
 
+	"go.majorcontext.com/ward/internal/home"
 	"go.majorcontext.com/ward/internal/identity"
 	"go.majorcontext.com/ward/internal/land"
 	"go.majorcontext.com/ward/internal/token"
@@ -123,6 +125,17 @@ func (s *Server) land(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	if s.d.Homes != nil {
+		l, passed, err := s.d.Homes.Start(r.Context(), home.Land{ID: req.ID, Repo: req.Repo, Ref: req.Ref, Branch: req.Branch, Base: req.Base, DeleteBranch: req.DeleteBranch, Actor: asked.Actor}, c.Aud != "")
+		if err != nil {
+			s.landEnqueueError(w, err)
+			return
+		}
+		if passed {
+			writeJSON(w, http.StatusAccepted, l)
+			return
+		}
+	}
 	if !s.d.Land.RefAllowed(req.Ref) {
 		writeError(w, codeRefNotAllowed, "no pattern of the land configuration names the ref")
 		return
@@ -139,8 +152,9 @@ func (s *Server) getLand(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	repo := func() string {
 		l, ok, err := s.d.Land.Get(r.Context(), id, 0, "")
-		if err != nil || !ok {
-			return ""
+		if err == nil && !ok {
+			p, _ := s.passedLand(r, id)
+			return p.Repo
 		}
 		return l.Repo
 	}
@@ -175,6 +189,13 @@ func (s *Server) getLand(w http.ResponseWriter, r *http.Request) {
 	if err == nil && ok && l.Repo == c.Repo && wait > 0 {
 		l, ok, err = s.d.Land.Get(r.Context(), id, wait, known)
 	}
+	if err == nil && !ok && c.Aud == "" {
+		var p home.Land
+		if p, err = s.passedLand(r, id); err == nil && p.ID != "" {
+			s.readPassed(w, r, c, p, wait, known)
+			return
+		}
+	}
 	switch {
 	case r.Context().Err() != nil:
 	case err != nil:
@@ -187,6 +208,28 @@ func (s *Server) getLand(w http.ResponseWriter, r *http.Request) {
 	default:
 		writeJSON(w, http.StatusOK, viewOf(l))
 	}
+}
+
+// passedLand returns the zero value when this ward passed no land with the id on.
+func (s *Server) passedLand(r *http.Request, id string) (home.Land, error) {
+	if s.d.Homes == nil {
+		return home.Land{}, nil
+	}
+	l, _, err := s.d.Homes.Passed(r.Context(), id)
+	return l, err
+}
+
+func (s *Server) readPassed(w http.ResponseWriter, r *http.Request, c token.Claims, p home.Land, wait time.Duration, known land.State) {
+	if p.Repo != c.Repo {
+		writeError(w, codeForbidden, "forbidden")
+		return
+	}
+	l, err := s.d.Homes.Read(r.Context(), p, wait, known)
+	if err != nil {
+		s.landEnqueueError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, l)
 }
 
 // validLandID accepts an empty id and an id of 8 to 48 characters that begins with a letter or a digit. The id becomes a
@@ -208,6 +251,13 @@ func validLandID(id string) bool {
 }
 
 func (s *Server) landEnqueueError(w http.ResponseWriter, err error) {
+	if e := (*home.Error)(nil); errors.As(err, &e) {
+		writeErrorDetails(w, e.Body.Code, e.Body.Message, e.Body.Details)
+		return
+	}
+	if errors.Is(err, context.Canceled) {
+		return
+	}
 	if errors.Is(err, land.ErrRefused) {
 		writeError(w, codeLandInvalid, "the branch cannot land on the ref: motte refuses its change, for example a range of more than 1000 commits")
 		return

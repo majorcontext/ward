@@ -142,7 +142,8 @@ func CheckBatch(ls []Land) error {
 
 // Store is the transactional state of the lands. Each method that writes is one transaction.
 type Store interface {
-	// InsertLand stores a new land. Lands of one key keep the order of insertion.
+	// InsertLand stores a new land, or returns ErrIDInUse when a land that went to another server has its ID. Lands of one
+	// key keep the order of insertion.
 	InsertLand(ctx context.Context, l Land) error
 	Land(ctx context.Context, id string) (Land, bool, error)
 	// NextLands returns up to n of the oldest lands of the key that have not ended, oldest first.

@@ -23,6 +23,10 @@ listenPort: 8080
 publicUrl: ""
 # audience is the public URL of this ward that a token of another server must name (WARD_AUDIENCE). Empty refuses every such token.
 audience: ""
+# homes lists the wards of other servers that a land goes to when the home of its repository is that server. Each has name (as
+# MOTTE_HOMES of motte names the server), url (the audience of that ward), kid, and secret and key, which name the PKCS#8 PEM
+# private key (ML-DSA-65) in an existing Secret. It sets WARD_HOMES. Empty passes no land on.
+homes: []
 
 # motte says how ward reaches motte. keySecret names the existing Secret that holds the PKCS#8 PEM private key (ML-DSA-65)
 # that signs the grants. The chart creates no Secret.

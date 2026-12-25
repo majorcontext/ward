@@ -264,6 +264,12 @@ func newLandHarness(t *testing.T) *harness {
 func buildHarness(t *testing.T, motte *testserver.Server, rem *remote) *harness {
 	t.Helper()
 	t.Parallel()
+	return buildSecondHarness(t, motte, rem)
+}
+
+// buildSecondHarness is for a test that has a harness already: a test calls t.Parallel once.
+func buildSecondHarness(t *testing.T, motte *testserver.Server, rem *remote) *harness {
+	t.Helper()
 	h := &harness{t: t, motte: motte, remote: rem, dataDir: t.TempDir(), files: t.TempDir(),
 		secret: strings.Repeat("h", 32), notes: make(chan string, 4096), counts: map[string]int{}, landRecord: make(chan struct{}, 4)}
 	h.callerSK = callerKey()

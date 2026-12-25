@@ -12,6 +12,7 @@ import (
 
 	"go.majorcontext.com/ward/internal/audit"
 	"go.majorcontext.com/ward/internal/check"
+	"go.majorcontext.com/ward/internal/home"
 	"go.majorcontext.com/ward/internal/identity/devicekey"
 	"go.majorcontext.com/ward/internal/land"
 	"go.majorcontext.com/ward/internal/mirror"
@@ -24,6 +25,7 @@ var (
 
 	_ devicekey.Store = (*Store)(nil)
 	_ audit.Store     = (*Store)(nil)
+	_ home.Store      = (*Store)(nil)
 )
 
 type refKey struct{ mirror, ref string }
@@ -51,9 +53,10 @@ type Store struct {
 	results  []check.Result
 	leases   []lease
 
-	lands []*land.Land
-	keys  []meta.Key
-	audit []meta.AuditEntry
+	lands  []*land.Land
+	keys   []meta.Key
+	passed map[string]passed
+	audit  []meta.AuditEntry
 
 	now      func() time.Time
 	closedAt map[string]time.Time
@@ -88,6 +91,7 @@ func New(opts ...Option) *Store {
 		closedAt:    map[string]time.Time{},
 		endedAt:     map[string]time.Time{},
 		seq:         map[string]int64{},
+		passed:      map[string]passed{},
 	}
 	for _, o := range opts {
 		o(s)

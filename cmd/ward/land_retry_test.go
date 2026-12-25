@@ -38,7 +38,15 @@ func stall(r *http.Request) (*http.Response, error) {
 	return nil, r.Context().Err()
 }
 
-func TestLandCommandReadsAnAcceptedLandAgainAndNeverSendsAPostAgain(t *testing.T) {
+func inTurn(steps ...step) step {
+	return func(r *http.Request) (*http.Response, error) {
+		s := steps[0]
+		steps = steps[1:]
+		return s(r)
+	}
+}
+
+func TestLandCommandReadsAnAcceptedLandAgainAndSendsAPostAgainOnlyWhenNoLandStarted(t *testing.T) {
 	work := t.TempDir()
 	if err := os.CopyFS(work, os.DirFS(workTemplate)); err != nil {
 		t.Fatal(err)
@@ -53,6 +61,7 @@ func TestLandCommandReadsAnAcceptedLandAgainAndNeverSendsAPostAgain(t *testing.T
 		}
 	}
 	queued, landed := resp(202, `{"id":"L1","state":"queued"}`), resp(200, `{"id":"L1","state":"landed","tip":"abc123"}`)
+	const unknown = `{"error":{"code":"home_unknown","message":"no answer"}}`
 	for name, c := range map[string]struct {
 		post     step
 		polls    []step
@@ -65,6 +74,11 @@ func TestLandCommandReadsAnAcceptedLandAgainAndNeverSendsAPostAgain(t *testing.T
 		"cut off answer":        {queued, []step{resp(200, "cut"), landed}, 0, 3, "tip abc123\n"},
 		"cut off 401":           {queued, []step{resp(401, "cut"), landed}, 1, 2, "status 401 with no JSON body; land L1 may still finish"},
 		"dropped POST":          {drop, []step{landed}, 1, 1, "the request failed"},
+		"home known later":      {inTurn(resp(503, unknown), resp(503, unknown), queued), []step{landed}, 0, 4, "status 503: home_unknown: no answer; asking again\n"},
+		"home never known":      {resp(503, unknown), nil, 1, 9, "home_unknown: no answer\n"},
+		"home slowly unknown":   {resp(503, unknown), nil, 1, 5, "home_unknown: no answer\n"},
+		"home refused":          {resp(503, `{"error":{"code":"home_unknown","details":{"refused":true}}}`), nil, 1, 1, "home_unknown"},
+		"home unavailable":      {resp(503, `{"error":{"code":"home_unavailable"}}`), nil, 1, 1, "home_unavailable"},
 		"page with no land":     {queued, []step{resp(200, "<html>restarting</html>"), landed}, 0, 3, "tip abc123\n"},
 		"no land until the end": {queued, []step{resp(200, "<html>restarting</html>")}, 1, 0, "land L1"},
 		"POST with no land":     {resp(200, "<html>restarting</html>"), []step{landed}, 1, 1, "status 200 with no land"},
@@ -76,7 +90,7 @@ func TestLandCommandReadsAnAcceptedLandAgainAndNeverSendsAPostAgain(t *testing.T
 	} {
 		t.Run(name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
-				n := 0
+				n, reads := 0, 0
 				old := noRedirect.Transport
 				t.Cleanup(func() { noRedirect.Transport = old })
 				noRedirect.Transport = step(func(r *http.Request) (*http.Response, error) {
@@ -84,15 +98,19 @@ func TestLandCommandReadsAnAcceptedLandAgainAndNeverSendsAPostAgain(t *testing.T
 					if r.Method == http.MethodGet && r.URL.Path != "/v1/lands/L1" {
 						t.Errorf("read of %s, want the land that the POST made", r.URL.Path)
 					}
+					if name == "home slowly unknown" {
+						time.Sleep(9 * time.Second)
+					}
 					if r.Method == http.MethodPost {
 						return c.post(r)
 					}
-					return c.polls[min(n-2, len(c.polls)-1)](r)
+					reads++
+					return c.polls[min(reads-1, len(c.polls)-1)](r)
 				})
 				var out bytes.Buffer
 				start := time.Now()
 				code := runLand(t.Context(), []string{"-C", work, "native:r", "b"}, func(k string) string { return map[string]string{"WARD_URL": "http://ward.test", "WARD_TOKEN": "t"}[k] }, time.Now, &out, &out)
-				if code != c.exit || (c.requests > 0 && n != c.requests) || !strings.Contains(out.String(), c.output) || time.Since(start) > landRetryWindow {
+				if code != c.exit || (c.requests > 0 && n != c.requests) || !strings.Contains(out.String(), c.output) || time.Since(start) > landRetryWindow || strings.Contains(c.output, "unknown") && time.Since(start) > homeRetryWindow {
 					t.Fatalf("exit %d after %d requests in %s\noutput: %s", code, n, time.Since(start), &out)
 				}
 			})

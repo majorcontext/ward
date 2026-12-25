@@ -8,6 +8,7 @@ import (
 	"go.majorcontext.com/ward/internal/check"
 	"go.majorcontext.com/ward/internal/check/checktest"
 	"go.majorcontext.com/ward/internal/devicekeytest"
+	"go.majorcontext.com/ward/internal/home/hometest"
 	"go.majorcontext.com/ward/internal/land/landtest"
 	"go.majorcontext.com/ward/internal/mirror"
 	"go.majorcontext.com/ward/internal/mirror/mirrortest"
@@ -38,6 +39,11 @@ func TestPruneStoreConformance(t *testing.T) {
 func TestKeyStoreConformance(t *testing.T) {
 	t.Parallel()
 	devicekeytest.Run(t, func(*testing.T) devicekeytest.Store { return memory.New() })
+}
+
+func TestHomeStoreConformance(t *testing.T) {
+	t.Parallel()
+	hometest.Run(t, func(_ *testing.T, now func() time.Time) hometest.Store { return memory.New(memory.WithClock(now)) })
 }
 
 func TestAuditStoreConformance(t *testing.T) {

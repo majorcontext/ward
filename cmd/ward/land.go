@@ -28,6 +28,11 @@ const (
 	landRetryMax    = 10 * time.Second
 	// landRetryLast is the time that the last read of the window gets.
 	landRetryLast = time.Second
+	// homeRetryWindow is longer than a restart of motte.
+	homeRetryWindow = time.Minute
+	// homeRetryLast is the time that ward needs at most to say home_unknown. A POST gets no shorter limit for the window,
+	// because a POST that the command cuts off can have started a land.
+	homeRetryLast = 10 * time.Second
 )
 
 // accessHeader returns the header and value of WARD_ACCESS_TOKEN, the credential of an identity-aware proxy in front of ward.
@@ -95,7 +100,7 @@ func runLand(ctx context.Context, args []string, getenv func(string) string, now
 	}
 	c := &landClient{base: strings.TrimRight(getenv("WARD_URL"), "/"), caller: from}
 	body, _ := json.Marshal(wardapi.LandRequest{Repo: repo, Ref: *ref, Branch: branch, Base: base, DeleteBranch: *del})
-	cur, code := c.call(ctx, http.MethodPost, "/v1/lands", body, stderr)
+	cur, code := c.start(ctx, body, stderr)
 	if code != 0 {
 		return code
 	}
@@ -181,17 +186,29 @@ type callFailure struct {
 	exit      int
 	msg       string
 	transient bool
+	noHome    bool
 }
 
-// call sends one request and decodes the land of the answer. A non-zero code is the exit code of a failure that it has reported.
-// A POST goes through call and is never repeated: each POST makes a new land.
-func (c *landClient) call(ctx context.Context, method, path string, body []byte, stderr io.Writer) (wardapi.Land, int) {
-	out, fail := c.send(ctx, method, path, body, landReadLimit)
-	if fail != nil {
-		fmt.Fprintln(stderr, "ward land:", fail.msg)
-		return wardapi.Land{}, fail.exit
+// start sends the POST. Each POST can make a new land, so it is sent again only after the one answer that says that no land
+// started and that can pass by itself: ward does not know the home of the repository while its motte gives no answer.
+func (c *landClient) start(ctx context.Context, body []byte, stderr io.Writer) (wardapi.Land, int) {
+	deadline, pause := time.Now().Add(homeRetryWindow), landRetryFirst
+	for {
+		out, fail := c.send(ctx, http.MethodPost, "/v1/lands", body, landReadLimit)
+		if fail == nil {
+			return out, 0
+		}
+		if !fail.noHome || ctx.Err() != nil || time.Until(deadline) <= pause+homeRetryLast {
+			fmt.Fprintln(stderr, "ward land:", fail.msg)
+			return wardapi.Land{}, fail.exit
+		}
+		fmt.Fprintf(stderr, "ward land: %s; asking again\n", fail.msg)
+		select {
+		case <-time.After(pause):
+		case <-ctx.Done():
+		}
+		pause = min(pause*2, landRetryMax)
 	}
-	return out, 0
 }
 
 func (c *landClient) send(ctx context.Context, method, path string, body []byte, limit time.Duration) (wardapi.Land, *callFailure) {
@@ -221,6 +238,7 @@ func (c *landClient) send(ctx context.Context, method, path string, body []byte,
 			fail.msg = fmt.Sprintf("status %d with no JSON body", resp.StatusCode)
 		} else {
 			fail.msg = fmt.Sprintf("status %d: %s: %s", resp.StatusCode, env.Error.Code, env.Error.Message)
+			fail.noHome = env.Error.Code == wardapi.CodeHomeUnknown && env.Error.Details["refused"] != true
 		}
 		return wardapi.Land{}, fail
 	}
