@@ -58,7 +58,7 @@ type outcome struct {
 const callPause = 2 * time.Second
 
 // noAnswer reports whether err leaves open that motte did the land call: vcs_land_timeout, a passed deadline, a failure of
-// transport, or a 5xx answer. A local fault and any other 4xx answer are not in the class, so they end as internal_error.
+// transport, or a 5xx answer. A local fault and any other 4xx answer are not in the class, so refusal gives them their code.
 func noAnswer(err error) bool {
 	var wire *client.Error
 	if errors.Is(err, client.ErrLandTimeout) {
@@ -75,10 +75,14 @@ func noAnswer(err error) bool {
 	return errors.Is(err, context.DeadlineExceeded) || errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) || errors.As(err, &opErr)
 }
 
-// storeFailure ends the attempt with no change to the land, so that a restart or the next land of the ref resumes it.
+// storeFailure ends the attempt with no change to the land, so that a restart or the next land of the ref resumes it. The
+// read of a verdict also reads motte for a diff ID, and a repeat of a final refusal would block the ref.
 func (s *Service) storeFailure(ctx context.Context, err error) outcome {
 	if ctx.Err() != nil {
 		return outcome{kind: aborted}
+	}
+	if out, ok := homeElsewhere(err); ok {
+		return out
 	}
 	return outcome{kind: aborted, storeErr: err}
 }
@@ -91,8 +95,27 @@ func (s *Service) diffID(ctx context.Context, repo, baseTree, tree string) (stri
 	return id, err
 }
 
+// motteHomeElsewhere has no constant and no sentinel in the version of the motte module that ward requires.
+const motteHomeElsewhere api.Code = "vcs_home_elsewhere"
+
+func homeElsewhere(err error) (outcome, bool) {
+	var wire *client.Error
+	if !errors.As(err, &wire) || wire.Code != motteHomeElsewhere {
+		return outcome{}, false
+	}
+	e := &Error{Code: CodeHome, Message: "the home of the repository is another server: land the change there"}
+	if home, _ := wire.Details["home"].(string); home != "" {
+		e.Message = fmt.Sprintf("the home of the repository is the server %q: land the change there", home)
+		e.Details = map[string]any{"home": home}
+	}
+	return outcome{kind: failed, err: e}, true
+}
+
 // refusal maps an error of motte to the end of the attempt.
 func (s *Service) refusal(ctx context.Context, err error) outcome {
+	if out, ok := homeElsewhere(err); ok && ctx.Err() == nil {
+		return out
+	}
 	switch {
 	case ctx.Err() != nil:
 		return outcome{kind: aborted}

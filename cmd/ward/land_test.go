@@ -5,7 +5,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
+	"net/http/httptest"
+	"net/http/httputil"
+	"net/url"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -477,6 +481,50 @@ func TestLandRepeatsTheSameCallWhenMotteAnswersWithATimeoutAfterItLanded(t *test
 	defer h.mu.Unlock()
 	if len(slices.Compact(slices.Clone(h.landBodies))) != 1 || !strings.Contains(h.landBodies[0], `"id":"`+l.ID+`-1"`) {
 		t.Fatalf("land calls = %q: every repeat must carry the same id and values", h.landBodies)
+	}
+}
+
+func TestLandOfARepositoryWithItsHomeElsewhereIsRefusedOnceAndNamesTheHome(t *testing.T) {
+	h, run := newLandHarness(t), newRunner(t)
+	target, _ := url.Parse(h.motte.URL)
+	rp := httputil.NewSingleHostReverseProxy(target)
+	type refusal struct{ method, path, details string }
+	var now atomic.Pointer[refusal]
+	var refused atomic.Int64
+	motte := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if c := now.Load(); c != nil && r.Method == c.method && strings.Contains(r.URL.Path+"$", c.path) {
+			refused.Add(1)
+			w.WriteHeader(http.StatusConflict)
+			_, _ = io.WriteString(w, `{"error":{"code":"vcs_home_elsewhere","message":"moved","details":`+c.details+`}}`)
+			return
+		}
+		rp.ServeHTTP(w, r)
+	}))
+	t.Cleanup(motte.Close)
+	p := h.startWard(wardOpts{noMirror: true, runner: run, env: map[string]string{"WARD_MOTTE_URL": motte.URL}})
+	base := h.seedChecked(diffChecks)
+	h.branchFrom(base, "feature/x", "c.txt", "c\n")
+	for _, c := range []struct {
+		at            refusal
+		home, message string
+		// reads counts the refused requests: ward reads the ref when it accepts a land and when it judges it.
+		reads int64
+	}{
+		{refusal{"GET", "/refs/main$", `{}`}, "", "the home of the repository is another server: land the change there", 2},
+		{refusal{"GET", "/vcs/trees/", `{"home":"east"}`}, "east", `the home of the repository is the server "east": land the change there`, 1},
+		{refusal{"POST", "/lands$", `{"home":"east"}`}, "east", `the home of the repository is the server "east": land the change there`, 1},
+	} {
+		now.Store(&c.at)
+		refused.Store(0)
+		id := h.postLand(p, "main", "feature/x", nil).ID
+		if c.at.method == "POST" {
+			p.answer(run.next(), "pass", "ok")
+		}
+		l := h.awaitLand(p, id, "failed")
+		home, _ := l.Error.Details["home"].(string)
+		if l.Error.Code != "home_elsewhere" || l.Error.Message != c.message || home != c.home || refused.Load() != c.reads {
+			t.Errorf("%s %s: land = %+v after %d refusals, want %d", c.at.method, c.at.path, l.Error, refused.Load(), c.reads)
+		}
 	}
 }
 

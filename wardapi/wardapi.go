@@ -24,6 +24,7 @@ const (
 	CodeKeyExists        Code = "key_exists"
 	CodeCheckFailed      Code = "check_failed"
 	CodeLandStale        Code = "land_stale"
+	CodeHomeElsewhere    Code = "home_elsewhere"
 )
 
 // Error is the error of a response and the error of a land that failed.

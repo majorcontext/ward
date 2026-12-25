@@ -32,6 +32,7 @@ const (
 	CodeTimeout     = wardapi.CodeLandTimeout
 	CodeCheckFailed = wardapi.CodeCheckFailed
 	CodeStale       = wardapi.CodeLandStale
+	CodeHome        = wardapi.CodeHomeElsewhere
 	CodeInternal    = wardapi.CodeInternal
 )
 
