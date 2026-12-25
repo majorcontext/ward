@@ -9,8 +9,6 @@ import (
 	"net/url"
 	"time"
 
-	_ "modernc.org/sqlite"
-
 	"go.majorcontext.com/motte/api"
 
 	"go.majorcontext.com/ward/internal/mirror"
@@ -43,7 +41,7 @@ func Open(ctx context.Context, path string, opts ...Option) (*Store, error) {
 	for _, o := range opts {
 		o(s)
 	}
-	if err := migrate(ctx, db, s.now()); err != nil {
+	if err := migrate(ctx, db, path, s.now()); err != nil {
 		_ = db.Close()
 		return nil, fmt.Errorf("sqlite: schema: %w", err)
 	}

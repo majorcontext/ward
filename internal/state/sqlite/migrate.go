@@ -3,8 +3,14 @@ package sqlite
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
 	"time"
+
+	"modernc.org/sqlite"
 )
 
 const mirrorSchema = `
@@ -95,7 +101,11 @@ CREATE INDEX audit_at ON audit (at DESC, id DESC);`,
 	`CREATE TABLE passed_lands (id TEXT PRIMARY KEY, body TEXT NOT NULL, created_at INTEGER NOT NULL) WITHOUT ROWID;`,
 }
 
-func migrate(ctx context.Context, db *sql.DB, now time.Time) error {
+func migrate(ctx context.Context, db *sql.DB, path string, now time.Time) error {
+	var tables int
+	if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM sqlite_master`).Scan(&tables); err != nil {
+		return err
+	}
 	if _, err := db.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS schema_migrations (version INTEGER PRIMARY KEY, applied_at INTEGER NOT NULL)`); err != nil {
 		return err
 	}
@@ -105,6 +115,11 @@ func migrate(ctx context.Context, db *sql.DB, now time.Time) error {
 	}
 	if have > len(migrations) {
 		return fmt.Errorf("the file has schema version %d and this release knows %d", have, len(migrations))
+	}
+	if tables > 0 && have < len(migrations) {
+		if err := keepCopy(ctx, db, path, have); err != nil {
+			return fmt.Errorf("copy the file before migration %d: %w", have+1, err)
+		}
 	}
 	for v := have + 1; v <= len(migrations); v++ {
 		tx, err := db.BeginTx(ctx, nil)
@@ -135,4 +150,57 @@ func migrate(ctx context.Context, db *sql.DB, now time.Time) error {
 		}
 	}
 	return nil
+}
+
+// keepCopy writes the file as it is at the schema version to path.vN, because an earlier release refuses a migrated file.
+// It replaces an older copy of the version: a file is at a version again only after somebody restored it. It copies pages
+// and not rows, because VACUUM INTO can change a rowid, and a rowid is the sequence number of a check request.
+func keepCopy(ctx context.Context, db *sql.DB, path string, version int) error {
+	dst := fmt.Sprintf("%s.v%d", path, version)
+	tmp := dst + ".tmp"
+	for _, left := range []string{tmp, tmp + "-journal"} {
+		if err := os.Remove(left); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		return err
+	}
+	f, err := os.OpenFile(tmp, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = os.Remove(tmp) }()
+	if err := errors.Join(f.Chmod(info.Mode().Perm()), f.Close()); err != nil {
+		return err
+	}
+	conn, err := db.Conn(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = conn.Close() }()
+	if err := conn.Raw(func(c any) error {
+		b, err := c.(interface {
+			NewBackup(uri string) (*sqlite.Backup, error)
+		}).NewBackup("file:" + tmp)
+		if err != nil {
+			return err
+		}
+		more, err := b.Step(-1)
+		if err == nil && more {
+			err = errors.New("sqlite: the backup did not copy every page")
+		}
+		return errors.Join(err, b.Finish())
+	}); err != nil {
+		return err
+	}
+	if err := os.Rename(tmp, dst); err != nil {
+		return err
+	}
+	dir, err := os.Open(filepath.Dir(dst))
+	if err != nil {
+		return err
+	}
+	return errors.Join(dir.Sync(), dir.Close())
 }

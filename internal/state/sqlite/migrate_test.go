@@ -2,7 +2,10 @@ package sqlite
 
 import (
 	"database/sql"
+	"errors"
+	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -21,7 +24,7 @@ func TestOpenMigratesAFileOfTheEarlierRelease(t *testing.T) {
 	for _, q := range []string{
 		mirrorSchema + checkSchema + landSchema + userTokenSchema,
 		`INSERT INTO lands (id, repo, ref, ended, body) VALUES ('l1', 'r', 'main', 1, '{"id":"l1","repo":"r","ref":"main","state":"landed"}')`,
-		`INSERT INTO check_requests (id, repo, tree, commit_sha, check_json, check_hash, env, open) VALUES ('c1', 'r', 't', 'x', '{}', 'h', 'e', 0)`,
+		`INSERT INTO check_requests (rowid, id, repo, tree, commit_sha, check_json, check_hash, env, open) VALUES (7, 'c1', 'r', 't', 'x', '{}', 'h', 'e', 0)`,
 		`INSERT INTO mirrors (name) VALUES ('m')`,
 		`INSERT INTO seeds (mirror, state) VALUES ('m', 'started')`,
 		`INSERT INTO check_results (request_id, repo, tree, check_hash, env, status, summary, log_url) VALUES ('c1', 'r', 't', 'h', 'e', 'pass', '', '')`,
@@ -32,6 +35,20 @@ func TestOpenMigratesAFileOfTheEarlierRelease(t *testing.T) {
 	}
 	_ = old.Close()
 
+	blocked := path + ".v0"
+	if err := os.MkdirAll(filepath.Join(blocked, "x"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Open(t.Context(), path); err == nil || !strings.Contains(err.Error(), "copy the file before migration 1") {
+		t.Fatalf("open with no copy = %v, want a refusal", err)
+	}
+	if left, _ := filepath.Glob(path + ".v0.*"); len(left) != 0 {
+		t.Errorf("a failed copy leaves %q", left)
+	}
+	if err := errors.Join(os.RemoveAll(blocked), os.Chmod(path, 0o600)); err != nil {
+		t.Fatal(err)
+	}
+
 	now := time.Unix(1000, 0)
 	s, err := Open(t.Context(), path, WithClock(func() time.Time { return now }))
 	if err != nil {
@@ -41,6 +58,12 @@ func TestOpenMigratesAFileOfTheEarlierRelease(t *testing.T) {
 	var versions int
 	if err := s.db.QueryRow(`SELECT COUNT(*) FROM schema_migrations`).Scan(&versions); err != nil || versions != len(migrations) {
 		t.Fatalf("versions = %d (%v), want %d", versions, err, len(migrations))
+	}
+	if state, applied, rowid, columns := rawState(t, path+".v0"); state != "landed" || applied != 0 || rowid != 7 || columns != 0 {
+		t.Errorf("copy: land %q, %d migrations, rowid %d, %d columns ended_at, want the file from before the first migration", state, applied, rowid, columns)
+	}
+	if info, err := os.Stat(path + ".v0"); err != nil || info.Mode().Perm() != 0o600 {
+		t.Errorf("copy: %v, %v, want the mode of the file", info, err)
 	}
 	if l, ok, err := s.Land(t.Context(), "l1"); err != nil || !ok || l.State != land.Landed {
 		t.Fatalf("land = %+v, %v, %v", l, ok, err)
@@ -62,6 +85,37 @@ func TestOpenMigratesAFileOfTheEarlierRelease(t *testing.T) {
 	}
 	if n, err := s.Prune(t.Context(), now.Add(time.Second)); err != nil || n != 1 {
 		t.Fatalf("prune after the upgrade = %d, %v, want the ended land; the newest request stays", n, err)
+	}
+}
+
+func rawState(t *testing.T, path string) (state string, applied, rowid, columns int) {
+	t.Helper()
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = db.Close() }()
+	if err := db.QueryRow(`SELECT json_extract(body, '$.state'), (SELECT COUNT(*) FROM schema_migrations), (SELECT rowid FROM check_requests),
+		(SELECT COUNT(*) FROM pragma_table_info('lands') WHERE name = 'ended_at') FROM lands`).Scan(&state, &applied, &rowid, &columns); err != nil {
+		t.Fatal(err)
+	}
+	return state, applied, rowid, columns
+}
+
+func TestOpenKeepsNoCopyWithoutAMigrationOfAFile(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	for range 2 {
+		s, err := Open(t.Context(), filepath.Join(dir, "state.db"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := s.Close(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if files, err := filepath.Glob(filepath.Join(dir, "*.v*")); err != nil || len(files) != 0 {
+		t.Errorf("copies = %q, %v, want none", files, err)
 	}
 }
 

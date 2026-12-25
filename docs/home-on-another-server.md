@@ -75,4 +75,4 @@ A person can stop `ward land` at any time. As for any land, that stops only the 
 
 Take the repositories back first. Then remove `WARD_HOMES` here and revoke the key at the home. ward here then answers 404 for the lands that it passed on. The audit rows stay.
 
-An earlier release of ward refuses the state file of this one. Copy the state file before an upgrade (see State store in `docs/architecture.md`).
+An earlier release of ward refuses the state file of this one. ward keeps a copy of the state file from before the migration beside it (see Going back to an earlier state file in `docs/architecture.md`).
