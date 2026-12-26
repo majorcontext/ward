@@ -102,6 +102,8 @@ type Store interface {
 	// A lease that passed its time is dead, so its request is leasable again with the same ID. The returned request has
 	// AcceptedAt set to now.
 	Lease(ctx context.Context, repos []string, kid, leaseID string, now, until time.Time) (Request, bool, error)
+	// Waiting returns the number of requests that Lease could give at now for repos.
+	Waiting(ctx context.Context, repos []string, now time.Time) (int, error)
 	// RenewLease moves the end of a lease that kid holds. It returns false when the request is closed, when its repository
 	// is not in repos, when a newer lease replaced the lease, or when kid does not hold it.
 	RenewLease(ctx context.Context, leaseID, kid string, repos []string, until time.Time) (bool, error)

@@ -90,6 +90,9 @@ func New(d Deps) *Server {
 	s := &Server{d: d, mux: http.NewServeMux(), bearer: bearer.Authenticator{Verifier: d.Verifier, Now: d.Now}, lander: d.Human}
 	s.requests = prometheus.NewCounterVec(prometheus.CounterOpts{Name: "ward_http_requests_total", Help: "Requests by route."}, []string{"route"})
 	d.Registry.MustRegister(s.requests)
+	if d.Checks != nil {
+		d.Registry.MustRegister(d.Checks.Collector())
+	}
 	s.mux.HandleFunc("GET /health", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
 	s.mux.HandleFunc("GET /ready", s.ready)
 	s.mux.Handle("GET /metrics", promhttp.HandlerFor(d.Registry, promhttp.HandlerOpts{}))

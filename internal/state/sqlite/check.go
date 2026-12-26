@@ -287,22 +287,35 @@ func (s *Store) MaxResultID(ctx context.Context) (int64, error) {
 	return n, err
 }
 
+// leasable is one clause for Lease and Waiting, so the count never disagrees with what a runner gets. repos must not be empty.
+func leasable(repos []string, now time.Time) (string, []any) {
+	args := make([]any, 0, len(repos)+1)
+	for _, r := range repos {
+		args = append(args, r)
+	}
+	return ` FROM check_requests r WHERE open = 1 AND repo IN (?` + strings.Repeat(`, ?`, len(repos)-1) + `)
+		AND NOT EXISTS (SELECT 1 FROM check_leases l WHERE l.request_id = r.id AND l.until > ?)`, append(args, micro(now))
+}
+
+func (s *Store) Waiting(ctx context.Context, repos []string, now time.Time) (int, error) {
+	if len(repos) == 0 {
+		return 0, nil
+	}
+	from, args := leasable(repos, now)
+	var n int
+	err := s.q.QueryRowContext(ctx, `SELECT COUNT(*)`+from, args...).Scan(&n)
+	return n, err
+}
+
 func (s *Store) Lease(ctx context.Context, repos []string, kid, leaseID string, now, until time.Time) (check.Request, bool, error) {
 	if len(repos) == 0 {
 		return check.Request{}, false, nil
 	}
 	var out check.Request
 	leased := false
-	args := make([]any, 0, len(repos)+1)
-	for _, r := range repos {
-		args = append(args, r)
-	}
-	args = append(args, micro(now))
+	from, args := leasable(repos, now)
 	err := s.tx(ctx, func(tx stmtTx) error {
-		r, err := scanRequest(tx.QueryRowContext(ctx, `SELECT `+requestColumns+` FROM check_requests r
-			WHERE open = 1 AND repo IN (?`+strings.Repeat(`, ?`, len(repos)-1)+`)
-			AND NOT EXISTS (SELECT 1 FROM check_leases l WHERE l.request_id = r.id AND l.until > ?)
-			ORDER BY rowid LIMIT 1`, args...))
+		r, err := scanRequest(tx.QueryRowContext(ctx, `SELECT `+requestColumns+from+` ORDER BY rowid LIMIT 1`, args...))
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil
 		}

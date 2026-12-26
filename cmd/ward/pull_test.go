@@ -1,13 +1,16 @@
 package main
 
 import (
+	"database/sql"
 	"encoding/base64"
 	"encoding/json"
 	"net/http"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	"go.majorcontext.com/ward/internal/dispatch/pull"
 	"go.majorcontext.com/ward/internal/token"
 	"go.majorcontext.com/ward/runnerproto"
 )
@@ -152,4 +155,43 @@ func TestRunnerGrantReadsTheLeasedRepositoryOnlyWhileTheRunnerHoldsTheLease(t *t
 	if code, _ := grant(h.tokenAs("c", token.ScopeRunner, "")); code != http.StatusGone {
 		t.Fatalf("grant after the lease ended = %d, want 410", code)
 	}
+}
+
+func TestMetricsCountTheOpenRequestsThatARunnerCouldLease(t *testing.T) {
+	h := newLandHarness(t)
+	clk := newFakeClock(func() { h.note("timer", "") })
+	p := h.startWard(wardOpts{noMirror: true, pullKids: []string{"c"}, clock: clk})
+	want := func(when, value string) {
+		t.Helper()
+		code, body := p.do("GET", "/metrics", "", nil, nil)
+		_, rest, _ := strings.Cut(string(body), "\nward_checks_waiting ")
+		if got, _, _ := strings.Cut(rest, "\n"); code != http.StatusOK || got != value {
+			t.Errorf("%s: scrape = %d with %q waiting, want %q", when, code, got, value)
+		}
+	}
+	want("no request", "0")
+	base := h.seedChecked(unitChecks)
+	h.branchFrom(base, "feature/x", "c.txt", "c\n")
+	h.awaitLand(p, h.postLand(p, "main", "feature/x", nil).ID, "checking")
+	if code, _ := p.poll("c", runnerproto.IsolationGVisor); code != http.StatusOK {
+		t.Fatalf("poll = %d", code)
+	}
+	want("a live lease", "0")
+	clk.advance(pull.LeaseTTL)
+	want("a lease that ended without a result", "1")
+	p.stop()
+
+	p = h.startWard(wardOpts{noMirror: true, clock: clk})
+	want("no runner entry for the repository", "0")
+	db, err := sql.Open("sqlite", "file:"+filepath.Join(h.dataDir, "state.db")+"?_pragma=busy_timeout(5000)")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = db.Close() }()
+	p.stop()
+	p = h.startWard(wardOpts{noMirror: true, pullKids: []string{"c"}, clock: clk})
+	if _, err := db.Exec(`ALTER TABLE check_leases RENAME TO gone`); err != nil {
+		t.Fatal(err)
+	}
+	want("a store read that fails", "")
 }

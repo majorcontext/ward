@@ -192,10 +192,28 @@ func (s *Store) liveLease(request string, now time.Time) bool {
 	return false
 }
 
+func (s *Store) leasable(r *check.Request, repos []string, now time.Time) bool {
+	return r.Open && slices.Contains(repos, r.Repo) && !s.liveLease(r.ID, now)
+}
+
+func (s *Store) Waiting(ctx context.Context, repos []string, now time.Time) (int, error) {
+	defer s.lock()()
+	if err := ctx.Err(); err != nil {
+		return 0, err
+	}
+	n := 0
+	for _, r := range s.requests {
+		if s.leasable(r, repos, now) {
+			n++
+		}
+	}
+	return n, nil
+}
+
 func (s *Store) Lease(_ context.Context, repos []string, kid, leaseID string, now, until time.Time) (check.Request, bool, error) {
 	defer s.lock()()
 	for _, r := range s.requests {
-		if !r.Open || !slices.Contains(repos, r.Repo) || s.liveLease(r.ID, now) {
+		if !s.leasable(r, repos, now) {
 			continue
 		}
 		s.leases = append(s.leases, lease{id: leaseID, request: r.ID, kid: kid, until: until})

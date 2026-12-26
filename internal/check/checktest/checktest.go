@@ -328,6 +328,33 @@ func Run(t *testing.T, newStore func(t *testing.T) check.Store) {
 			t.Fatalf("lease after expiry = %+v, %v; want a again", got, ok)
 		}
 	})
+	t.Run("the waiting count holds the open requests of the repositories with no live lease", func(t *testing.T) {
+		s := newStore(t)
+		other := req("x", "x")
+		other.Repo = "other"
+		for _, r := range []check.Request{req("a", "a"), req("b", "b"), other} {
+			_, _, _ = s.OpenRequest(ctx, r)
+		}
+		waiting := func(n int, now time.Time, repos ...string) {
+			t.Helper()
+			if got, err := s.Waiting(ctx, repos, now); err != nil || got != n {
+				t.Errorf("waiting of %v at %v = %d, %v; want %d", repos, now, got, err, n)
+			}
+		}
+		waiting(0, at)
+		waiting(2, at, "r")
+		waiting(3, at, "r", "other")
+		s.Lease(ctx, []string{"r"}, "k", "l1", at, at.Add(time.Minute))
+		waiting(1, at, "r")
+		waiting(2, at.Add(time.Minute), "r")
+		s.AddResult(ctx, res("a", "a", check.StatusFail))
+		waiting(1, at.Add(time.Minute), "r")
+		ended, cancel := context.WithCancel(ctx)
+		cancel()
+		if n, err := s.Waiting(ended, []string{"r"}, at); err == nil {
+			t.Errorf("waiting with an ended context = %d, want an error", n)
+		}
+	})
 	t.Run("only the newest lease of the holder renews, on an open request of its repositories", func(t *testing.T) {
 		s := newStore(t)
 		if _, _, err := s.OpenRequest(ctx, req("a", "t")); err != nil {
