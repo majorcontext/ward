@@ -168,27 +168,38 @@ The right to start the runner is a custom role with `compute.instances.get` and 
 
 ## The key of ward at motte
 
-ward signs a grant of one minute for each call, with one key. The key needs the scopes `operator`, `read` and `merge`. Add `import` only when a check file has `inputs`, because only then ward writes views into motte.
+ward signs a grant of one minute for each call, with one key. The key needs the scopes `read` and `merge`. Add `operator` with a mirror, or with a motte that does not take `read` on the two routes below. Add `import` only when a check file has `inputs`, because only then ward writes views into motte.
 
 | Scope | Why |
 |---|---|
-| `operator` | reads which refs are protected before a land; with a mirror, also the subscription to the events |
-| `read` | reads commits, trees and refs, and gives a runner its read grant |
+| `operator` | with a mirror: reads the events of motte and subscribes to them. With an older motte also: reads the home of a repository (`GET /v1/repos/{path}`, only with `WARD_HOMES`), and which refs are protected before it deletes a landed branch (`GET /v1/repos/{repo}/protected-refs`) |
+| `read` | reads commits, trees and refs, and gives a runner its read grant. With a motte that takes it there, also the two routes above |
 | `merge` | tries and makes a land, and moves refs |
 | `import` | writes the view of a check with `inputs` |
 
-**These scopes hold for every repository of motte, and the key is as strong as an operator.** Who steals it can read all code, move any branch without a check, take the protection off a ref, and delete repositories. They can also make user tokens and register device keys, and **these stay valid after you remove the key of ward**. So after a theft:
+**These scopes hold for every repository of motte.** What a thief of the key can do:
+
+| Scopes | A thief can |
+|---|---|
+| `read` and `merge` | read all code of each repository whose name they know, move or delete each ref that no fixed pattern of motte names, also a protected one, without a check, and write the name of any person on it |
+| also `operator` | list and delete repositories, change the protection of refs, and make user tokens, device keys and subscriptions, which **stay valid after you remove the key of ward** |
+
+So keep the key without `operator` when you have no mirror. To take it away: update motte to a release whose `docs/architecture.md` lists `read` for the two routes, update ward, then remove the scope from the key in `trusted_keys` of motte. Before you go back to an older motte or ward, give it back. Without it an older motte or ward keeps each landed branch, and with `WARD_HOMES` it starts no land.
+
+After a theft:
 
 1. Remove the key from `trusted_keys` of motte, and apply there. Make a new one, add a version to the secret `ward-motte-key`, and change `rollout`.
-2. List and revoke what the thief may have made: `GET /v1/tokens`, `GET /v1/keys` and the subscriptions of motte. Read `GET /v1/audit`.
+2. When the key had `operator`, list and revoke what the thief may have made: `GET /v1/tokens`, `GET /v1/keys` and the subscriptions of motte. In each case, read `GET /v1/audit`.
 3. Compare the refs with a clone, and restore motte from its backup when something is gone.
 
 **A break-in on the server VM** gives this key and every other secret of the module, so also the credentials of the mirrors and the key of the backups, and the state with its audit trail. **A break-in on the runner VM**, for example out of a check, gives the key of the runner, the checkouts and caches of every repository that it serves, and read grants of one minute for the ones with a live lease. With the key of the runner, a thief can also say that a check passed when it did not. **ward keeps a false pass for ever**, because the key of a result holds the environment of the check and not the runner. So after a break-in on the runner VM:
 
-1. Set `runner_public_key = null` and `check_image` to another digest, in one apply. ward then refuses each request of the old key, and no land uses an old pass. Never set the old digest again.
-2. Delete the VM `ward-runner` and apply. The new one makes a new key.
-3. Set the new `runner_public_key` as in the first setup, and apply. Each check runs again when a land needs it.
-4. Look at each land that landed since the break-in, because a false pass may have let it in.
+1. Take the scope `merge` away from the key of ward at motte. A land in the state `landing` has passed its checks already, and ward repeats its stored call after each start, so it could still land with a false pass. Without `merge`, motte refuses the call and the land ends with an error.
+2. Set `runner_public_key = null` and `check_image` to another digest, in one apply. ward then refuses each request of the old key, and judges each land that is not in the state `landing` without the old passes. Never set the old digest again.
+3. Ask `GET /v1/lands?repo=REPO&state=landing` for **every** repository that this ward serves, also for one that you took out of `repositories` since the break-in. Give `merge` back only when each answer is 200 with an empty list, `"items":[]`. A request that fails is not an empty list, so ask again. Without `state`, the answer holds only the newest 100 lands of any state, and an old land in `landing` can be missing from it. Then send the lands again that ended with an error. `GET /v1/lands?repo=REPO&state=failed` lists them, the newest first, and `cursor` gives the next page. First look at the ref: a call that motte did before step 1 has moved it.
+4. Delete the VM `ward-runner` and apply. The new one makes a new key.
+5. Set the new `runner_public_key` as in the first setup, and apply. Each check runs again when a land needs it.
+6. Look at each land that landed since the break-in, because a false pass may have let it in.
 
 The key is in Secret Manager, and in the memory of the server VM and a file that is only there while it runs. The runner never gets it: it gets a read grant of one repository for one minute.
 
@@ -277,7 +288,7 @@ Google also keeps a snapshot of the disk for each of the last 14 days. They help
    An open edge gives 401 at every address.
 3. When somebody lost a right since the backup, take the scope `merge` away from the key of ward at motte. See the table below.
 4. Set `restore_backup = "STAMP"` and apply. The plan compares every rule that works now with the closed edge, and refuses when one differs. The new server VM fetches the copy, compares it with its mark, puts it in the place of the state, and starts ward. It does this once for a stamp. The old state stays on the disk as `before-STAMP-...`.
-5. Check that `/ready` answers 200. **Revoke again** each token and each key that somebody revoked since the backup. Look at the open lands.
+5. Check that `/ready` answers 200. **Revoke again** each token and each key that somebody revoked since the backup. Look at the open lands: for every repository, ask `GET /v1/lands?repo=REPO&state=STATE` with each of the states `queued`, `checking` and `landing`.
 6. Remove `restore_backup` and `recovery_source_ranges`, and apply. This replaces the server VM once more, opens the edge and lets the runner start.
 7. When each land that must not run has ended, give `merge` back. Until then every land fails.
 

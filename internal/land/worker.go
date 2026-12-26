@@ -20,6 +20,7 @@ import (
 
 	"go.majorcontext.com/ward/internal/check"
 	"go.majorcontext.com/ward/internal/mottediff"
+	"go.majorcontext.com/ward/internal/mottegrant"
 	"go.majorcontext.com/ward/internal/view"
 	"go.majorcontext.com/ward/runnerdiff"
 )
@@ -288,7 +289,9 @@ func (s *Service) deletable(ctx context.Context, l *Land) bool {
 	if l.Branch == l.Ref || s.RefAllowed(l.Branch) {
 		return false
 	}
-	patterns, err := s.client(grant.ScopeOperator, "").ProtectedRefs(ctx, l.Repo)
+	patterns, err := mottegrant.ReadFirst(ctx, client.DefaultBudget, l.Repo, func(ctx context.Context, scope grant.Scope, repo string) ([]string, error) {
+		return s.client(scope, repo).ProtectedRefs(ctx, l.Repo)
+	})
 	if err != nil {
 		s.log.Warn("land: the branch stays", "land", l.ID, "branch", l.Branch, "error", err.Error())
 		return false

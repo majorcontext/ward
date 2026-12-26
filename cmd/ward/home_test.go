@@ -270,7 +270,8 @@ func TestALandStopsWhenTheHomeIsUnknownOrGivesNoLand(t *testing.T) {
 		code      string
 		calls     int64
 	}{
-		{"motte refuses the read", person, 403, `{"error":{"code":"vcs_repo_forbidden"}}`, 0, "", 503, `home_unknown","message":"motte refused`, 0},
+		{"motte refuses the read", person, 403, `{"error":{"code":"vcs_repo_forbidden","message":"the repository is not readable"}}`, 0, "", 503, `home_unknown","message":"motte refused`, 0},
+		{"motte refuses the key", person, 401, `{"error":{"code":"unauthorized"}}`, 0, "", 503, `home_unknown","message":"motte refused`, 0},
 		{"motte is down", person, 502, "", 0, "", 503, `home_unknown","message":"motte did not say`, 0},
 		{"motte names no repository", person, 200, `{}`, 0, "", 503, "home_unknown", 0},
 		{"a home with no ward here", person, 200, strings.Replace(atEast, "east", "west", 1), 0, "", 409, "home_elsewhere", 0},
@@ -281,8 +282,12 @@ func TestALandStopsWhenTheHomeIsUnknownOrGivesNoLand(t *testing.T) {
 		{"a refused key", person, 200, atEast, 401, `{"error":{"code":"unauthorized"}}`, 403, "home_refused", 1},
 		{"a refused change", person, 200, atEast, 400, `{"error":{"code":"land_invalid","message":"no"}}`, 400, "land_invalid", 1},
 	} {
-		var calls atomic.Int64
-		motte.first(1<<30, func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(c.motte); _, _ = io.WriteString(w, c.row) })
+		var calls, asked atomic.Int64
+		motte.first(1<<30, func(w http.ResponseWriter, _ *http.Request) {
+			asked.Add(1)
+			w.WriteHeader(c.motte)
+			_, _ = io.WriteString(w, c.row)
+		})
 		home.first(1<<30, func(w http.ResponseWriter, _ *http.Request) {
 			calls.Add(1)
 			w.WriteHeader(c.home)
@@ -291,6 +296,9 @@ func TestALandStopsWhenTheHomeIsUnknownOrGivesNoLand(t *testing.T) {
 		code, out := p.do("POST", "/v1/lands", c.tok, h.landBody("feature/x", nil), nil)
 		if code != c.want || !strings.Contains(string(out), `"code":"`+c.code) || calls.Load() != c.calls {
 			t.Errorf("%s: %d %s after %d calls, want %d %s after %d", c.name, code, out, calls.Load(), c.want, c.code, c.calls)
+		}
+		if asked.Load() != 1 {
+			t.Errorf("%s: ward asked motte %d times, want once", c.name, asked.Load())
 		}
 	}
 	motte.gate.Store(nil)

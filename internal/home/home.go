@@ -17,6 +17,7 @@ import (
 	"strings"
 	"time"
 
+	"go.majorcontext.com/motte/api"
 	"go.majorcontext.com/motte/client"
 	"go.majorcontext.com/motte/grant"
 	"go.majorcontext.com/motte/meta"
@@ -96,17 +97,16 @@ type Config struct {
 }
 
 type Service struct {
-	cfg   Config
-	motte *client.Client
-	http  *http.Client
+	cfg    Config
+	grants *mottegrant.Cache
+	http   *http.Client
 }
 
 func New(cfg Config) *Service {
 	if cfg.Log == nil {
 		cfg.Log = slog.New(slog.DiscardHandler)
 	}
-	grants := &mottegrant.Cache{Signer: cfg.Signer}
-	return &Service{cfg: cfg, motte: client.New(cfg.MotteURL, grants.Source(grant.ScopeOperator, "", "ward"), client.WithBudget(lookupBudget)),
+	return &Service{cfg: cfg, grants: &mottegrant.Cache{Signer: cfg.Signer},
 		http: &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
 }
 
@@ -159,7 +159,9 @@ func (s *Service) homeOf(ctx context.Context, repo string) (string, error) {
 	if !native {
 		return "", nil
 	}
-	row, err := s.motte.Repo(ctx, path)
+	row, err := mottegrant.ReadFirst(ctx, lookupBudget, repo, func(ctx context.Context, scope grant.Scope, repo string) (api.Repo, error) {
+		return client.New(s.cfg.MotteURL, s.grants.Source(scope, repo, "ward"), client.WithBudget(lookupBudget)).Repo(ctx, path)
+	})
 	if err == nil && row.Repo != repo {
 		err = errors.New("the answer names another repository or none")
 	}
@@ -169,8 +171,12 @@ func (s *Service) homeOf(ctx context.Context, repo string) (string, error) {
 	case err != nil:
 		s.cfg.Log.Error("read the home of a repository", "repo", repo, "error", err.Error())
 		if wire := (*client.Error)(nil); errors.As(err, &wire) && wire.Status >= 400 && wire.Status < 500 {
+			why := fmt.Sprintf("motte answered %d %s", wire.Status, wire.Code)
+			if errors.Is(err, mottegrant.ErrNeedsOperator) {
+				why = "an operator must update motte, or give the key of ward the scope operator"
+			}
 			return "", &Error{wardapi.Error{Code: wardapi.CodeHomeUnknown, Details: map[string]any{"refused": true},
-				Message: "motte refused to say which server is the home of the repository, so no land started: an operator must give the key of ward the scope operator"}}
+				Message: "motte refused to say which server is the home of the repository, so no land started: " + why}}
 		}
 		return "", failure(wardapi.CodeHomeUnknown, "", "motte did not say which server is the home of the repository, so no land started")
 	}
