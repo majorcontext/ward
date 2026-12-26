@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"go.majorcontext.com/ward/internal/token"
+	"go.majorcontext.com/ward/internal/wardtest"
 )
 
 type listPage struct {
@@ -16,12 +17,12 @@ type listPage struct {
 }
 
 func (p *wardProc) list(tok, path string) (int, listPage) {
-	p.h.t.Helper()
-	code, body := p.do("GET", path, tok, nil, nil)
+	p.h.T.Helper()
+	code, body := p.Do("GET", path, tok, nil, nil)
 	var page listPage
 	if code == http.StatusOK {
 		if err := json.Unmarshal(body, &page); err != nil || page.Items == nil {
-			p.h.t.Fatalf("GET %s: %s is not a list page", path, body)
+			p.h.T.Fatalf("GET %s: %s is not a list page", path, body)
 		}
 	}
 	return code, page
@@ -44,7 +45,7 @@ func fields(items []json.RawMessage, name string) []string {
 
 func TestLandListPagesTheLandsOfARepositoryNewestFirstAndFilters(t *testing.T) {
 	h := newLandHarness(t)
-	p := h.startWard(wardOpts{noMirror: true})
+	p := h.startWard(wardtest.Opts{NoMirror: true})
 	base := h.seedMain()
 	h.protectMain()
 	h.branchFrom(base, "feature/a", "a1.txt", "a\n")
@@ -52,13 +53,13 @@ func TestLandListPagesTheLandsOfARepositoryNewestFirstAndFilters(t *testing.T) {
 	l2 := h.awaitLand(p, h.postLand(p, "", "feature/a", nil).ID, "failed")
 	h.branchFrom(h.mainTip(), "feature/b", "b1.txt", "b\n")
 	l3 := h.awaitLand(p, h.postLand(p, "", "feature/b", nil).ID, "landed")
-	tok, repo := h.landToken(h.repo), url.QueryEscape(h.repo)
+	tok, repo := h.landToken(h.Repo), url.QueryEscape(h.Repo)
 
 	_, all := p.list(tok, "/v1/lands?repo="+repo)
 	if got := fields(all.Items, "id"); !slices.Equal(got, []string{l3.ID, l2.ID, l1.ID}) || all.Cursor != nil {
 		t.Fatalf("lands = %v, cursor %v, want newest first and no cursor", got, all.Cursor)
 	}
-	_, one := p.do("GET", "/v1/lands/"+l1.ID, tok, nil, nil)
+	_, one := p.Do("GET", "/v1/lands/"+l1.ID, tok, nil, nil)
 	if string(all.Items[2]) != string(one[:len(one)-1]) && string(all.Items[2])+"\n" != string(one) {
 		t.Fatalf("a listed land %s differs from its read %s", all.Items[2], one)
 	}
@@ -83,7 +84,7 @@ func TestLandListPagesTheLandsOfARepositoryNewestFirstAndFilters(t *testing.T) {
 		want       int
 	}{
 		"no token":     {"", "repo=" + repo, http.StatusUnauthorized},
-		"read token":   {h.token(token.ScopeRead, h.repo), "repo=" + repo, http.StatusForbidden},
+		"read token":   {h.Token(token.ScopeRead, h.Repo), "repo=" + repo, http.StatusForbidden},
 		"other repo":   {h.landToken("native:other"), "repo=" + repo, http.StatusForbidden},
 		"no repo":      {tok, "", http.StatusBadRequest},
 		"bad state":    {tok, "repo=" + repo + "&state=done", http.StatusBadRequest},
@@ -104,10 +105,10 @@ func TestLandListPagesTheLandsOfARepositoryNewestFirstAndFilters(t *testing.T) {
 
 func TestCheckListShowsTheRunsOfALandAndOfAChangeAsTheyMove(t *testing.T) {
 	h, run := newLandHarness(t), newRunner(t)
-	p := h.startWard(wardOpts{noMirror: true, runner: run})
+	p := h.startWard(wardtest.Opts{NoMirror: true, Runner: run})
 	base := h.seedChecked(`{"checks":[{"name":"unit","run":["make","test"],"timeout_seconds":60},{"name":"lint","run":["make","lint"],"timeout_seconds":60}]}`)
 	first, req, queued := h.queueBehindACheck(p, run, base, "b")
-	tok, repo := h.landToken(h.repo), url.QueryEscape(h.repo)
+	tok, repo := h.landToken(h.Repo), url.QueryEscape(h.Repo)
 	runsOf := func(path string) []string {
 		t.Helper()
 		_, page := p.list(tok, path)

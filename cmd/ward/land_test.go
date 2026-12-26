@@ -21,40 +21,41 @@ import (
 
 	"go.majorcontext.com/ward/internal/identity/identitytest"
 	"go.majorcontext.com/ward/internal/token"
+	"go.majorcontext.com/ward/internal/wardtest"
 	"go.majorcontext.com/ward/internal/workflow"
 	"go.majorcontext.com/ward/internal/workflow/local"
 )
 
 // branchFrom commits file on top of base and pushes it as ref.
 func (h *harness) branchFrom(base, ref, file, content string) string {
-	h.t.Helper()
-	c := h.commitOn(base, h.with(base, file, content), "edit "+file)
-	h.push(ref, c, false)
+	h.T.Helper()
+	c := h.CommitOn(base, h.With(base, file, content), "edit "+file)
+	h.Push(ref, c, false)
 	return c
 }
 
 // seedMain adds a.txt on top of the main that motte made with the repository and returns the new main.
 func (h *harness) seedMain() string {
-	h.t.Helper()
-	base := h.commitOn(h.mainTip(), map[string]string{"a.txt": "base\n"}, "edit a.txt")
-	h.push("main", base, false)
+	h.T.Helper()
+	base := h.CommitOn(h.mainTip(), map[string]string{"a.txt": "base\n"}, "edit a.txt")
+	h.Push("main", base, false)
 	return base
 }
 
 // protectMain makes main a protected ref, so only a merge grant moves it.
 func (h *harness) protectMain() {
-	h.t.Helper()
-	if err := h.operatorClient().SetProtectedRefs(h.t.Context(), h.repo, []string{"main"}); err != nil {
-		h.t.Fatal(err)
+	h.T.Helper()
+	if err := h.OperatorClient().SetProtectedRefs(h.T.Context(), h.Repo, []string{"main"}); err != nil {
+		h.T.Fatal(err)
 	}
 }
 
-func (h *harness) landToken(repo string) string { return h.token(token.ScopeLand, repo) }
+func (h *harness) landToken(repo string) string { return h.Token(token.ScopeLand, repo) }
 
 // fetchAll makes the remote-tracking refs of the working tree match the refs of motte.
 func (h *harness) fetchAll() {
-	h.t.Helper()
-	h.git("fetch", "-q", "origin", "+refs/heads/*:refs/remotes/origin/*")
+	h.T.Helper()
+	h.Git("fetch", "-q", "origin", "+refs/heads/*:refs/remotes/origin/*")
 }
 
 // histBase returns the merge base of two refs of motte whose commits come from the in-memory history, so that no git
@@ -62,19 +63,19 @@ func (h *harness) fetchAll() {
 func (h *harness) histBase(branch, ref string) string {
 	seen := map[string]bool{}
 	for _, name := range []string{branch, ref} {
-		r, err := h.readClient().Ref(h.t.Context(), name)
+		r, err := h.ReadClient().Ref(h.T.Context(), name)
 		if err != nil {
 			return ""
 		}
-		for c := r.Commit; c != ""; c = h.hist.parent[c] {
-			if _, ok := h.hist.files[c]; !ok || (seen[c] && name == branch) {
+		for c := r.Commit; c != ""; c = h.Hist.Parent[c] {
+			if _, ok := h.Hist.Files[c]; !ok || (seen[c] && name == branch) {
 				break
 			}
 			if name == ref && seen[c] {
 				return c
 			}
 			seen[c] = name == branch
-			if h.hist.parent[c] == c {
+			if h.Hist.Parent[c] == c {
 				break
 			}
 		}
@@ -83,19 +84,19 @@ func (h *harness) histBase(branch, ref string) string {
 }
 
 func (h *harness) motteBase(branch, ref string) string {
-	a, err := h.readClient().Ref(h.t.Context(), branch)
-	b, err2 := h.readClient().Ref(h.t.Context(), ref)
+	a, err := h.ReadClient().Ref(h.T.Context(), branch)
+	b, err2 := h.ReadClient().Ref(h.T.Context(), ref)
 	if err != nil || err2 != nil {
 		return ""
 	}
-	if bases, err := h.readClient().MergeBase(h.t.Context(), a.Commit, b.Commit); err == nil && len(bases) > 0 {
+	if bases, err := h.ReadClient().MergeBase(h.T.Context(), a.Commit, b.Commit); err == nil && len(bases) > 0 {
 		return bases[0]
 	}
 	return ""
 }
 
 func (h *harness) landBody(branch string, extra map[string]any) []byte {
-	m := map[string]any{"repo": h.repo, "branch": branch}
+	m := map[string]any{"repo": h.Repo, "branch": branch}
 	for k, v := range extra {
 		m[k] = v
 	}
@@ -117,36 +118,36 @@ func (h *harness) landBody(branch string, extra map[string]any) []byte {
 func TestLandRebasesABranchOntoAProtectedMainAndRefusesOtherTokens(t *testing.T) {
 	traceInMemory()
 	h := newLandHarness(t)
-	p := h.startWard(wardOpts{noMirror: true})
+	p := h.startWard(wardtest.Opts{NoMirror: true})
 	base := h.seedMain()
 	feature := h.branchFrom(base, "feature/x", "c.txt", "from the branch\n")
 	h.branchFrom(base, "main", "b.txt", "from main\n")
 	h.protectMain()
-	h.git("fetch", "-q", "origin", "feature/x")
-	if gitErr(h.work, "push", "-q", "origin", feature+":refs/heads/main") == nil {
+	h.Git("fetch", "-q", "origin", "feature/x")
+	if wardtest.GitErr(h.Work, "push", "-q", "origin", feature+":refs/heads/main") == nil {
 		t.Fatal("a write grant moved the protected main")
 	}
 
-	for name, tok := range map[string]string{"read": h.token(token.ScopeRead, h.repo), "check": h.checkToken(h.repo), "land for another repo": h.landToken("native:other"), "none": ""} {
+	for name, tok := range map[string]string{"read": h.Token(token.ScopeRead, h.Repo), "check": h.checkToken(h.Repo), "land for another repo": h.landToken("native:other"), "none": ""} {
 		want := http.StatusForbidden
 		if tok == "" {
 			want = http.StatusUnauthorized
 		}
-		if code, body := p.do("POST", "/v1/lands", tok, h.landBody("feature/x", nil), nil); code != want {
+		if code, body := p.Do("POST", "/v1/lands", tok, h.landBody("feature/x", nil), nil); code != want {
 			t.Fatalf("%s: status = %d %s, want %d", name, code, body, want)
 		}
 	}
-	if code, body := p.do("POST", "/v1/lands", h.landToken(h.repo), h.landBody("feature/x", map[string]any{"extra": 1}), nil); code != http.StatusBadRequest {
+	if code, body := p.Do("POST", "/v1/lands", h.landToken(h.Repo), h.landBody("feature/x", map[string]any{"extra": 1}), nil); code != http.StatusBadRequest {
 		t.Fatalf("unknown field: status = %d %s", code, body)
 	}
-	if main, _ := h.readClient().Ref(t.Context(), "main"); main.Commit == feature {
+	if main, _ := h.ReadClient().Ref(t.Context(), "main"); main.Commit == feature {
 		t.Fatal("a refused token landed the branch")
 	}
 
 	queued := h.postLand(p, "", "feature/x", map[string]any{"delete_branch": true})
 	got := h.awaitLand(p, queued.ID, "landed")
 	h.checkLandSpans(queued.ID)
-	main, err := h.readClient().Ref(t.Context(), "main")
+	main, err := h.ReadClient().Ref(t.Context(), "main")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -154,23 +155,23 @@ func TestLandRebasesABranchOntoAProtectedMainAndRefusesOtherTokens(t *testing.T)
 		len(got.Commits) != 1 || got.Commits[0].Old != feature || got.Commits[0].New != got.Tip || !got.BranchDeleted || got.Error != nil {
 		t.Fatalf("answer = %+v, main = %+v", got, main)
 	}
-	h.git("fetch", "-q", "origin", "main")
+	h.Git("fetch", "-q", "origin", "main")
 	for file, want := range map[string]string{"a.txt": "base", "b.txt": "from main", "c.txt": "from the branch"} {
-		if out := h.git("show", "FETCH_HEAD:"+file); out != want {
+		if out := h.Git("show", "FETCH_HEAD:"+file); out != want {
 			t.Fatalf("%s at the new tip = %q, want %q", file, out, want)
 		}
 	}
-	if _, err := h.readClient().Ref(t.Context(), "feature/x"); !errors.Is(err, client.ErrNotFound) {
+	if _, err := h.ReadClient().Ref(t.Context(), "feature/x"); !errors.Is(err, client.ErrNotFound) {
 		t.Fatalf("branch after delete_branch: %v", err)
 	}
-	if _, err := h.readClient().Ref(t.Context(), "refs/ward/candidates/"+queued.ID); !errors.Is(err, client.ErrNotFound) {
+	if _, err := h.ReadClient().Ref(t.Context(), "refs/ward/candidates/"+queued.ID); !errors.Is(err, client.ErrNotFound) {
 		t.Fatalf("candidate ref after the land: %v", err)
 	}
 }
 
 func TestLandKeepsABranchThatALandMayTarget(t *testing.T) {
 	h := newLandHarness(t)
-	p := h.startWard(wardOpts{noMirror: true})
+	p := h.startWard(wardtest.Opts{NoMirror: true})
 	base := h.seedMain()
 	h.branchFrom(base, "other", "c.txt", "c\n")
 	h.protectMain()
@@ -178,23 +179,23 @@ func TestLandKeepsABranchThatALandMayTarget(t *testing.T) {
 	if got.BranchDeleted {
 		t.Fatal("ward deleted a branch that WARD_LAND_REFS names")
 	}
-	if _, err := h.readClient().Ref(t.Context(), "other"); err != nil {
+	if _, err := h.ReadClient().Ref(t.Context(), "other"); err != nil {
 		t.Fatalf("branch after the land: %v", err)
 	}
 }
 
 func TestLandKeepsAProtectedBranch(t *testing.T) {
 	h := newLandHarness(t)
-	p := h.startWard(wardOpts{noMirror: true})
+	p := h.startWard(wardtest.Opts{NoMirror: true})
 	base := h.seedMain()
 	h.branchFrom(base, "release/x", "c.txt", "c\n")
-	if err := h.operatorClient().SetProtectedRefs(t.Context(), h.repo, []string{"main", "release/*"}); err != nil {
+	if err := h.OperatorClient().SetProtectedRefs(t.Context(), h.Repo, []string{"main", "release/*"}); err != nil {
 		t.Fatal(err)
 	}
 	if got := h.awaitLand(p, h.postLand(p, "", "release/x", map[string]any{"delete_branch": true}).ID, "landed"); got.BranchDeleted {
 		t.Fatal("ward deleted a protected branch")
 	}
-	if _, err := h.readClient().Ref(t.Context(), "release/x"); err != nil {
+	if _, err := h.ReadClient().Ref(t.Context(), "release/x"); err != nil {
 		t.Fatalf("branch after the land: %v", err)
 	}
 }
@@ -207,15 +208,15 @@ func TestLandFindsTheBaseItselfWithoutOneAndUsesTheBaseThatTheCallerSends(t *tes
 			warned <- struct{}{}
 		}
 	}
-	h.logHook.Store(&hook)
-	p := h.startWard(wardOpts{noMirror: true})
+	h.LogHook.Store(&hook)
+	p := h.startWard(wardtest.Opts{NoMirror: true})
 	base := h.seedMain()
 	h.branchFrom(base, "feature/x", "c.txt", "c\n")
 	other := h.branchFrom(base, "feature/y", "d.txt", "d\n")
 	h.protectMain()
 	post := func(branch string) landState {
-		raw, _ := json.Marshal(map[string]any{"repo": h.repo, "branch": branch})
-		code, body := p.do("POST", "/v1/lands", h.landToken(h.repo), raw, nil)
+		raw, _ := json.Marshal(map[string]any{"repo": h.Repo, "branch": branch})
+		code, body := p.Do("POST", "/v1/lands", h.landToken(h.Repo), raw, nil)
 		var l landState
 		if code != http.StatusAccepted || json.Unmarshal(body, &l) != nil {
 			t.Fatalf("post = %d %s", code, body)
@@ -223,8 +224,8 @@ func TestLandFindsTheBaseItselfWithoutOneAndUsesTheBaseThatTheCallerSends(t *tes
 		return l
 	}
 	for name, bad := range map[string]string{"short": "abc123", "upper case": strings.Repeat("A", 40)} {
-		raw, _ := json.Marshal(map[string]string{"repo": h.repo, "branch": "feature/x", "base": bad})
-		if code, body := p.do("POST", "/v1/lands", h.landToken(h.repo), raw, nil); code != http.StatusBadRequest {
+		raw, _ := json.Marshal(map[string]string{"repo": h.Repo, "branch": "feature/x", "base": bad})
+		if code, body := p.Do("POST", "/v1/lands", h.landToken(h.Repo), raw, nil); code != http.StatusBadRequest {
 			t.Errorf("%s: status = %d %s, want 400", name, code, body)
 		}
 	}
@@ -238,31 +239,31 @@ func TestLandFindsTheBaseItselfWithoutOneAndUsesTheBaseThatTheCallerSends(t *tes
 	if old.Error != nil || old.Tip == "" {
 		t.Fatalf("land without a base = %+v", old)
 	}
-	raw, _ := json.Marshal(map[string]string{"repo": h.repo, "branch": "feature/y", "base": other})
-	if code, body := p.do("POST", "/v1/lands", h.landToken(h.repo), raw, nil); code != http.StatusBadRequest || !strings.Contains(string(body), "land_invalid") {
+	raw, _ := json.Marshal(map[string]string{"repo": h.Repo, "branch": "feature/y", "base": other})
+	if code, body := p.Do("POST", "/v1/lands", h.landToken(h.Repo), raw, nil); code != http.StatusBadRequest || !strings.Contains(string(body), "land_invalid") {
 		t.Fatalf("land with a base that the range does not reach = %d %s: the base of the caller must be used unchanged, and motte refuses it", code, body)
 	}
 }
 
 func TestLandRefusesAtEnqueueAChangeThatIsTooLargeForOneLand(t *testing.T) {
 	h := newLandHarness(t)
-	p := h.startWard(wardOpts{noMirror: true})
+	p := h.startWard(wardtest.Opts{NoMirror: true})
 	base := h.seedMain()
-	tip := h.chainOn(base, map[string]string{"a.txt": "base\n"}, 1001)
-	h.push("feature/big", tip, false)
+	tip := h.ChainOn(base, map[string]string{"a.txt": "base\n"}, 1001)
+	h.Push("feature/big", tip, false)
 	h.branchFrom(base, "feature/small", "c.txt", "c\n")
-	code, body := p.do("POST", "/v1/lands", h.landToken(h.repo), h.landBody("feature/big", nil), nil)
+	code, body := p.Do("POST", "/v1/lands", h.landToken(h.Repo), h.landBody("feature/big", nil), nil)
 	if code != http.StatusBadRequest || !strings.Contains(string(body), "land_invalid") {
 		t.Fatalf("a range of 1001 commits: status = %d %s, want 400 land_invalid", code, body)
 	}
-	if code, body := p.do("POST", "/v1/lands", h.landToken(h.repo), h.landBody("feature/small", nil), nil); code != http.StatusAccepted {
+	if code, body := p.Do("POST", "/v1/lands", h.landToken(h.Repo), h.landBody("feature/small", nil), nil); code != http.StatusAccepted {
 		t.Fatalf("a small change: status = %d %s", code, body)
 	}
 }
 
 func TestLandOfABranchThatALandDeletedNamesThatLand(t *testing.T) {
 	h := newLandHarness(t)
-	p := h.startWard(wardOpts{noMirror: true})
+	p := h.startWard(wardtest.Opts{NoMirror: true})
 	h.branchFrom(h.seedMain(), "feature/x", "c.txt", "c\n")
 	h.protectMain()
 	first := h.awaitLand(p, h.postLand(p, "", "feature/x", map[string]any{"delete_branch": true}).ID, "landed")
@@ -280,43 +281,43 @@ func TestLandOfABranchThatALandDeletedNamesThatLand(t *testing.T) {
 
 func TestLandGrantsNameOnlyTheRefThatTheCallMoves(t *testing.T) {
 	h := newLandHarness(t)
-	p := h.startWard(wardOpts{noMirror: true, proxied: true})
+	p := h.startWard(wardtest.Opts{NoMirror: true, Proxied: true})
 	base := h.seedMain()
 	h.branchFrom(base, "feature/x", "c.txt", "c\n")
 	h.protectMain()
 	h.awaitLand(p, h.postLand(p, "", "feature/x", map[string]any{"delete_branch": true}).ID, "landed")
 
-	h.mu.Lock()
-	seen := slices.Clone(h.grants)
-	h.mu.Unlock()
+	h.Mu.Lock()
+	seen := slices.Clone(h.Grants)
+	h.Mu.Unlock()
 	var landToken, deleteToken string
 	for _, g := range seen {
-		c := g.claims(t)
-		moves := g.method == http.MethodPost && (strings.HasSuffix(g.path, "/lands") || strings.HasSuffix(g.path, "/lands:trial"))
-		del := g.method == http.MethodDelete && strings.Contains(g.path, "/refs/")
+		c := g.Claims(t)
+		moves := g.Method == http.MethodPost && (strings.HasSuffix(g.Path, "/lands") || strings.HasSuffix(g.Path, "/lands:trial"))
+		del := g.Method == http.MethodDelete && strings.Contains(g.Path, "/refs/")
 		switch {
 		case moves && !slices.Equal(c.Refs, []string{"main"}), del && !slices.Equal(c.Refs, []string{"feature/x"}):
-			t.Errorf("%s %s: grant refs = %q", g.method, g.path, c.Refs)
+			t.Errorf("%s %s: grant refs = %q", g.Method, g.Path, c.Refs)
 		case !moves && !del && len(c.Refs) != 0:
-			t.Errorf("%s %s: a grant that moves no ref names refs %q", g.method, g.path, c.Refs)
+			t.Errorf("%s %s: a grant that moves no ref names refs %q", g.Method, g.Path, c.Refs)
 		}
-		if moves && strings.HasSuffix(g.path, "/lands") {
-			landToken = g.token
+		if moves && strings.HasSuffix(g.Path, "/lands") {
+			landToken = g.Token
 		}
 		if del {
-			deleteToken = g.token
+			deleteToken = g.Token
 		}
 	}
 	if landToken == "" || deleteToken == "" {
 		t.Fatalf("saw no land call or no delete: %v", seen)
 	}
 	h.branchFrom(h.mainTip(), "feature/y", "d.txt", "d\n")
-	y, err := h.readClient().Ref(t.Context(), "feature/y")
+	y, err := h.ReadClient().Ref(t.Context(), "feature/y")
 	if err != nil {
 		t.Fatal(err)
 	}
 	for name, tok := range map[string]string{"land grant": landToken, "delete grant": deleteToken} {
-		moved := h.motte.Client(tok)
+		moved := h.Motte.Client(tok)
 		if _, err := moved.SwapRef(t.Context(), "feature/y", y.Generation, base); err == nil {
 			t.Errorf("the %s of ward moved feature/y", name)
 		}
@@ -325,7 +326,7 @@ func TestLandGrantsNameOnlyTheRefThatTheCallMoves(t *testing.T) {
 
 func TestLandRefusesToReadALandWithTheWrongTokenOrId(t *testing.T) {
 	h := newLandHarness(t)
-	p := h.startWard(wardOpts{noMirror: true})
+	p := h.startWard(wardtest.Opts{NoMirror: true})
 	base := h.seedMain()
 	h.branchFrom(base, "feature/x", "c.txt", "c\n")
 	l := h.postLand(p, "", "feature/x", nil)
@@ -335,11 +336,11 @@ func TestLandRefusesToReadALandWithTheWrongTokenOrId(t *testing.T) {
 		want int
 	}{
 		"no token":      {"", l.ID, http.StatusUnauthorized},
-		"read token":    {h.token(token.ScopeRead, h.repo), l.ID, http.StatusForbidden},
-		"check token":   {h.checkToken(h.repo), l.ID, http.StatusForbidden},
+		"read token":    {h.Token(token.ScopeRead, h.Repo), l.ID, http.StatusForbidden},
+		"check token":   {h.checkToken(h.Repo), l.ID, http.StatusForbidden},
 		"other repo":    {h.landToken("native:other"), l.ID, http.StatusForbidden},
-		"unknown id":    {h.landToken(h.repo), "nope", http.StatusNotFound},
-		"wait too long": {h.landToken(h.repo), l.ID + "?wait=61", http.StatusBadRequest},
+		"unknown id":    {h.landToken(h.Repo), "nope", http.StatusNotFound},
+		"wait too long": {h.landToken(h.Repo), l.ID + "?wait=61", http.StatusBadRequest},
 	} {
 		if code, _ := p.landGet(c.tok, c.id, ""); code != c.want {
 			t.Errorf("%s: status = %d, want %d", name, code, c.want)
@@ -349,7 +350,7 @@ func TestLandRefusesToReadALandWithTheWrongTokenOrId(t *testing.T) {
 
 func TestLandReportsAConflictWithItsPathsAndLeavesTheRefAlone(t *testing.T) {
 	h := newLandHarness(t)
-	p := h.startWard(wardOpts{noMirror: true})
+	p := h.startWard(wardtest.Opts{NoMirror: true})
 	base := h.seedMain()
 	h.branchFrom(base, "feature/bad", "a.txt", "branch edit\n")
 	moved := h.branchFrom(base, "main", "a.txt", "main edit\n")
@@ -363,22 +364,22 @@ func TestLandReportsAConflictWithItsPathsAndLeavesTheRefAlone(t *testing.T) {
 	if h.mainTip() != moved {
 		t.Fatal("a conflict moved main")
 	}
-	if _, err := h.readClient().Ref(t.Context(), "refs/ward/candidates/"+l.ID); !errors.Is(err, client.ErrNotFound) {
+	if _, err := h.ReadClient().Ref(t.Context(), "refs/ward/candidates/"+l.ID); !errors.Is(err, client.ErrNotFound) {
 		t.Fatalf("candidate ref after a conflict: %v", err)
 	}
 }
 
 func TestLandCommandPrintsTheCommitMappingAndFailsOnConflict(t *testing.T) {
 	h := newLandHarness(t)
-	p := h.startWard(wardOpts{noMirror: true})
+	p := h.startWard(wardtest.Opts{NoMirror: true})
 	base := h.seedMain()
 	clean := h.branchFrom(base, "feature/clean", "c.txt", "c\n")
 	bad := h.branchFrom(base, "feature/bad", "a.txt", "branch edit\n")
 	moved := h.branchFrom(base, "main", "a.txt", "main edit\n")
 	h.protectMain()
 
-	env := map[string]string{"WARD_URL": "http://" + h.addr, "WARD_KID": "c",
-		"WARD_KEY_FILE": h.writeFile("caller.key", pemOf(t, h.callerSK))}
+	env := map[string]string{"WARD_URL": "http://" + h.Addr, "WARD_KID": "c",
+		"WARD_KEY_FILE": h.WriteFile("caller.key", wardtest.PemOf(t, h.CallerSK))}
 	run := func(args ...string) (int, string, string) {
 		var out, errOut bytes.Buffer
 		code := runLand(t.Context(), args, func(k string) string { return env[k] }, time.Now, &out, &errOut)
@@ -386,8 +387,8 @@ func TestLandCommandPrintsTheCommitMappingAndFailsOnConflict(t *testing.T) {
 	}
 
 	h.fetchAll()
-	code, out, errOut := run("-C", h.work, h.repo, "feature/clean")
-	main, _ := h.readClient().Ref(t.Context(), "main")
+	code, out, errOut := run("-C", h.Work, h.Repo, "feature/clean")
+	main, _ := h.ReadClient().Ref(t.Context(), "main")
 	if code != 0 || errOut != "" || !strings.Contains(out, "tip "+main.Commit+"\n") || !strings.Contains(out, clean+" -> "+main.Commit+"\n") {
 		t.Fatalf("clean land: exit %d\nstdout: %s\nstderr: %s", code, out, errOut)
 	}
@@ -395,98 +396,98 @@ func TestLandCommandPrintsTheCommitMappingAndFailsOnConflict(t *testing.T) {
 		t.Fatal("the land did not move main")
 	}
 
-	code, out, errOut = run("-C", h.work, h.repo, "feature/bad")
+	code, out, errOut = run("-C", h.Work, h.Repo, "feature/bad")
 	if code != 1 || out != "" || !strings.Contains(errOut, "land_conflict") || !strings.Contains(errOut, "\na.txt\n") {
 		t.Fatalf("conflicting land: exit %d\nstdout: %s\nstderr: %s", code, out, errOut)
 	}
-	if after, _ := h.readClient().Ref(t.Context(), "main"); after.Commit != main.Commit {
+	if after, _ := h.ReadClient().Ref(t.Context(), "main"); after.Commit != main.Commit {
 		t.Fatal("a conflict moved main")
 	}
-	if br, _ := h.readClient().Ref(t.Context(), "feature/bad"); br.Commit != bad {
+	if br, _ := h.ReadClient().Ref(t.Context(), "feature/bad"); br.Commit != bad {
 		t.Fatal("a conflict changed the branch")
 	}
 
-	if code, _, errOut := run("--bogus", h.repo, "feature/bad"); code != 2 {
+	if code, _, errOut := run("--bogus", h.Repo, "feature/bad"); code != 2 {
 		t.Fatalf("usage error: exit %d, %s", code, errOut)
 	}
 	h.branchFrom(base, "feature/nogit", "d.txt", "d\n")
-	device, op := mustGenerate(t), h.token(token.ScopeOperator, "")
-	reg, _ := json.Marshal(map[string]any{"principal": "dev@example.test", "public_key": device.Public().String(), "class": "file", "scopes": []string{"land"}, "repos": []string{h.repo}})
-	if code, body := p.do("POST", "/v1/keys", op, reg, nil); code != http.StatusCreated {
+	device, op := wardtest.MustGenerate(t), h.Token(token.ScopeOperator, "")
+	reg, _ := json.Marshal(map[string]any{"principal": "dev@example.test", "public_key": device.Public().String(), "class": "file", "scopes": []string{"land"}, "repos": []string{h.Repo}})
+	if code, body := p.Do("POST", "/v1/keys", op, reg, nil); code != http.StatusCreated {
 		t.Fatalf("register the device key = %d %s", code, body)
 	}
-	env["WARD_KEY_FILE"], env["WARD_SIGNER"] = "", signerCommand(h.writeFile("device.key", pemOf(t, device)))
-	if code, out, errOut := run("-C", t.TempDir(), h.repo, "feature/nogit"); code != 0 || errOut != "" || !strings.HasPrefix(out, "landed") {
+	env["WARD_KEY_FILE"], env["WARD_SIGNER"] = "", signerCommand(h.WriteFile("device.key", wardtest.PemOf(t, device)))
+	if code, out, errOut := run("-C", t.TempDir(), h.Repo, "feature/nogit"); code != 0 || errOut != "" || !strings.HasPrefix(out, "landed") {
 		t.Fatalf("land without a git tree: exit %d\nstdout: %s\nstderr: %s", code, out, errOut)
 	}
 
 	var trail api.AuditPage
-	_, body := p.do("GET", "/v1/audit?repo="+h.repo, op, nil, nil)
+	_, body := p.Do("GET", "/v1/audit?repo="+h.Repo, op, nil, nil)
 	if json.Unmarshal(body, &trail) != nil || len(trail.Entries) != 3 || trail.Entries[0].Principal != "dev@example.test" || trail.Entries[2].Principal != "c" {
 		t.Errorf("audit = %s, want the person of the signer and the kid of the key file", body)
 	}
 
 	env["WARD_SIGNER"] = "false"
-	if code, _, errOut := run("-C", h.work, h.repo, "feature/bad"); code != 2 || !strings.Contains(errOut, "false") {
+	if code, _, errOut := run("-C", h.Work, h.Repo, "feature/bad"); code != 2 || !strings.Contains(errOut, "false") {
 		t.Fatalf("a signer that fails: exit %d, %s", code, errOut)
 	}
 	env["WARD_SIGNER"] = ""
-	if code, _, errOut := run("-C", h.work, h.repo, "feature/bad"); code != 2 || !slices.Contains(strings.Fields(errOut), "WARD_TOKEN,") {
+	if code, _, errOut := run("-C", h.Work, h.Repo, "feature/bad"); code != 2 || !slices.Contains(strings.Fields(errOut), "WARD_TOKEN,") {
 		t.Fatalf("no credential: exit %d, %s", code, errOut)
 	}
 }
 
 func TestLandRepeatsItsCallAfterARestartAndAcceptsTheFirstResult(t *testing.T) {
 	h := newLandHarness(t)
-	p := h.startWard(wardOpts{noMirror: true, proxied: true})
+	p := h.startWard(wardtest.Opts{NoMirror: true, Proxied: true})
 	base := h.seedMain()
 	feature := h.branchFrom(base, "feature/x", "c.txt", "c\n")
 	h.branchFrom(base, "main", "b.txt", "b\n")
 	h.protectMain()
-	h.holdLand.Store(true)
+	h.HoldLand.Store(true)
 	l := h.postLand(p, "main", "feature/x", nil)
-	<-h.landRecord
-	p.stop()
+	<-h.LandRecord
+	p.Stop()
 	if h.mainTip() == base {
 		t.Fatal("motte did not record the land before the restart")
 	}
-	h.holdLand.Store(false)
+	h.HoldLand.Store(false)
 
-	p = h.startWard(wardOpts{noMirror: true, proxied: true})
+	p = h.startWard(wardtest.Opts{NoMirror: true, Proxied: true})
 	done := h.awaitLand(p, l.ID, "landed")
 	if done.Tip != h.mainTip() || len(done.Commits) != 1 || done.Commits[0].Old != feature || done.Commits[0].New != done.Tip {
 		t.Fatalf("land = %+v, main = %s", done, h.mainTip())
 	}
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	if len(h.landBodies) != 2 || h.landBodies[0] != h.landBodies[1] || !strings.Contains(h.landBodies[0], `"id":"`+l.ID+`-1"`) {
-		t.Fatalf("land calls = %q: the repeat must carry the same id and values", h.landBodies)
+	h.Mu.Lock()
+	defer h.Mu.Unlock()
+	if len(h.LandBodies) != 2 || h.LandBodies[0] != h.LandBodies[1] || !strings.Contains(h.LandBodies[0], `"id":"`+l.ID+`-1"`) {
+		t.Fatalf("land calls = %q: the repeat must carry the same id and values", h.LandBodies)
 	}
 }
 
 func TestLandRepeatsTheSameCallWhenMotteAnswersWithATimeoutAfterItLanded(t *testing.T) {
 	h := newLandHarness(t)
-	clk := newFakeClock(func() { h.note("timer", "") })
-	p := h.startWard(wardOpts{noMirror: true, proxied: true, clock: clk})
+	clk := wardtest.NewFakeClock(func() { h.Note("timer", "") })
+	p := h.startWard(wardtest.Opts{NoMirror: true, Proxied: true, Clock: clk})
 	base := h.seedMain()
 	h.branchFrom(base, "feature/x", "c.txt", "c\n")
-	h.landTimeouts.Store(8)
+	h.LandTimeouts.Store(8)
 	l := h.postLand(p, "main", "feature/x", nil)
 	for range 8 {
-		h.waitFor("the pause before the repeat", func() bool { return clk.hasTimer(2 * time.Second) })
-		clk.advance(2 * time.Second)
+		h.WaitFor("the pause before the repeat", func() bool { return clk.HasTimer(2 * time.Second) })
+		clk.Advance(2 * time.Second)
 	}
 	h.awaitLand(p, l.ID, "landed")
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	if len(slices.Compact(slices.Clone(h.landBodies))) != 1 || !strings.Contains(h.landBodies[0], `"id":"`+l.ID+`-1"`) {
-		t.Fatalf("land calls = %q: every repeat must carry the same id and values", h.landBodies)
+	h.Mu.Lock()
+	defer h.Mu.Unlock()
+	if len(slices.Compact(slices.Clone(h.LandBodies))) != 1 || !strings.Contains(h.LandBodies[0], `"id":"`+l.ID+`-1"`) {
+		t.Fatalf("land calls = %q: every repeat must carry the same id and values", h.LandBodies)
 	}
 }
 
 func TestLandOfARepositoryWithItsHomeElsewhereIsRefusedOnceAndNamesTheHome(t *testing.T) {
 	h, run := newLandHarness(t), newRunner(t)
-	target, _ := url.Parse(h.motte.URL)
+	target, _ := url.Parse(h.Motte.URL)
 	rp := httputil.NewSingleHostReverseProxy(target)
 	type refusal struct{ method, path, details string }
 	var now atomic.Pointer[refusal]
@@ -501,7 +502,7 @@ func TestLandOfARepositoryWithItsHomeElsewhereIsRefusedOnceAndNamesTheHome(t *te
 		rp.ServeHTTP(w, r)
 	}))
 	t.Cleanup(motte.Close)
-	p := h.startWard(wardOpts{noMirror: true, runner: run, env: map[string]string{"WARD_MOTTE_URL": motte.URL}})
+	p := h.startWard(wardtest.Opts{NoMirror: true, Runner: run, Env: map[string]string{"WARD_MOTTE_URL": motte.URL}})
 	base := h.seedChecked(diffChecks)
 	h.branchFrom(base, "feature/x", "c.txt", "c\n")
 	for _, c := range []struct {
@@ -530,14 +531,14 @@ func TestLandOfARepositoryWithItsHomeElsewhereIsRefusedOnceAndNamesTheHome(t *te
 
 // coldLand sets up a land that needs the merge base walk, and delays the first object reads of motte.
 func (h *harness) coldLand(budget time.Duration, reads int64, delay time.Duration) (*wardProc, landState) {
-	h.t.Helper()
-	p := h.startWard(wardOpts{noMirror: true, proxied: true, readBudget: budget})
+	h.T.Helper()
+	p := h.startWard(wardtest.Opts{NoMirror: true, Proxied: true, ReadBudget: budget})
 	base := h.seedMain()
 	h.branchFrom(base, "feature/x", "c.txt", "c\n")
 	h.branchFrom(base, "main", "b.txt", "b\n")
 	h.protectMain()
-	h.slowFor.Store(int64(delay))
-	h.slowLeft.Store(reads)
+	h.SlowFor.Store(int64(delay))
+	h.SlowLeft.Store(reads)
 	return p, h.postLand(p, "main", "feature/x", nil)
 }
 
@@ -561,26 +562,26 @@ func TestLandFailsWithLandTimeoutWhenMotteReadsNeverEndInTime(t *testing.T) {
 func TestLandAcceptsAnOIDCIdentityOnItsRepositoryOnly(t *testing.T) {
 	h := newLandHarness(t)
 	iss := identitytest.NewIssuer(t, "k1")
-	p := h.startWard(wardOpts{noMirror: true, oidc: iss})
+	p := h.startWard(wardtest.Opts{NoMirror: true, Oidc: iss})
 	base := h.seedMain()
 	h.branchFrom(base, "feature/x", "c.txt", "c\n")
 	jwt := func(email string) string {
 		return iss.Sign(t, map[string]any{"iss": "https://idp.example.test", "aud": "aud1", "email": email, "email_verified": true, "exp": time.Now().Add(time.Hour).Unix()})
 	}
 	dev := jwt("dev@dev.test")
-	if code, body := p.do("POST", "/v1/lands", jwt("dev@other.test"), h.landBody("feature/x", nil), nil); code != http.StatusUnauthorized {
+	if code, body := p.Do("POST", "/v1/lands", jwt("dev@other.test"), h.landBody("feature/x", nil), nil); code != http.StatusUnauthorized {
 		t.Fatalf("an identity that no rule lists: status = %d %s", code, body)
 	}
-	if code, body := p.do("POST", "/v1/lands", dev, h.landBody("feature/x", map[string]any{"repo": "native:other"}), nil); code != http.StatusUnauthorized {
+	if code, body := p.Do("POST", "/v1/lands", dev, h.landBody("feature/x", map[string]any{"repo": "native:other"}), nil); code != http.StatusUnauthorized {
 		t.Fatalf("a repository that no rule lists: status = %d %s", code, body)
 	}
-	code, body := p.do("POST", "/v1/lands", dev, h.landBody("feature/x", nil), nil)
+	code, body := p.Do("POST", "/v1/lands", dev, h.landBody("feature/x", nil), nil)
 	var l landState
 	if code != http.StatusAccepted || json.Unmarshal(body, &l) != nil || l.ID == "" {
 		t.Fatalf("land by an OIDC identity = %d %s", code, body)
 	}
 	for path, want := range map[string]int{"/v1/lands/" + l.ID: http.StatusOK, "/v1/lands/nope": http.StatusUnauthorized, "/v1/mirrors": http.StatusUnauthorized, "/v1/tokens": http.StatusUnauthorized} {
-		if code, _ := p.do("GET", path, dev, nil, nil); code != want {
+		if code, _ := p.Do("GET", path, dev, nil, nil); code != want {
 			t.Errorf("GET %s by an OIDC identity: status = %d, want %d", path, code, want)
 		}
 	}
@@ -593,13 +594,13 @@ func TestLandSendsTheAccessTokenInTheHeaderOfAProxyAndNoBearer(t *testing.T) {
 	for header, env := range map[string]map[string]string{"cf-access-token": {}, "X-Edge-Jwt": {"WARD_ACCESS_HEADER": "X-Edge-Jwt"}} {
 		t.Run(header, func(t *testing.T) {
 			h := newLandHarness(t)
-			p := h.startWard(wardOpts{noMirror: true, oidc: iss, oidcHeader: header})
+			p := h.startWard(wardtest.Opts{NoMirror: true, Oidc: iss, OidcHeader: header})
 			base := h.seedMain()
 			h.branchFrom(base, "feature/x", "c.txt", "c\n")
 			env["WARD_URL"], env["WARD_ACCESS_TOKEN"] = p.URL, jwt
 			h.fetchAll()
 			var out, errOut bytes.Buffer
-			if code := runLand(t.Context(), []string{"-C", h.work, h.repo, "feature/x"}, func(k string) string { return env[k] }, time.Now, &out, &errOut); code != 0 {
+			if code := runLand(t.Context(), []string{"-C", h.Work, h.Repo, "feature/x"}, func(k string) string { return env[k] }, time.Now, &out, &errOut); code != 0 {
 				t.Fatalf("exit %d\nstdout: %s\nstderr: %s", code, out.String(), errOut.String())
 			}
 		})
@@ -608,25 +609,25 @@ func TestLandSendsTheAccessTokenInTheHeaderOfAProxyAndNoBearer(t *testing.T) {
 
 func TestOperatorIssuesAUserTokenThatLandsUntilRevoked(t *testing.T) {
 	h := newLandHarness(t)
-	p := h.startWard(wardOpts{noMirror: true})
+	p := h.startWard(wardtest.Opts{NoMirror: true})
 	base := h.seedMain()
 	h.branchFrom(base, "feature/x", "c.txt", "c\n")
-	op := h.token(token.ScopeOperator, "")
+	op := h.Token(token.ScopeOperator, "")
 	create := func(tok string, body map[string]any) (int, []byte) {
 		raw, _ := json.Marshal(body)
-		return p.do("POST", "/v1/tokens", tok, raw, nil)
+		return p.Do("POST", "/v1/tokens", tok, raw, nil)
 	}
-	grant := map[string]any{"principal": "dev@example.test", "scope": "land", "repos": []string{h.repo}}
-	for name, tok := range map[string]string{"none": "", "land": h.landToken(h.repo)} {
+	grant := map[string]any{"principal": "dev@example.test", "scope": "land", "repos": []string{h.Repo}}
+	for name, tok := range map[string]string{"none": "", "land": h.landToken(h.Repo)} {
 		if code, _ := create(tok, grant); code != http.StatusUnauthorized && code != http.StatusForbidden {
 			t.Errorf("issue with %s token: status = %d, want a refusal", name, code)
 		}
 	}
-	if code, _ := create(op, map[string]any{"principal": "dev@example.test", "scope": "operator", "repos": []string{h.repo}}); code != http.StatusBadRequest {
+	if code, _ := create(op, map[string]any{"principal": "dev@example.test", "scope": "operator", "repos": []string{h.Repo}}); code != http.StatusBadRequest {
 		t.Errorf("a token with the scope operator: status = %d, want 400", code)
 	}
 	for _, ttl := range []int{-1, 86401} {
-		if code, _ := create(op, map[string]any{"principal": "dev@example.test", "scope": "land", "repos": []string{h.repo}, "ttl_seconds": ttl}); code != http.StatusBadRequest {
+		if code, _ := create(op, map[string]any{"principal": "dev@example.test", "scope": "land", "repos": []string{h.Repo}, "ttl_seconds": ttl}); code != http.StatusBadRequest {
 			t.Errorf("a token with ttl_seconds %d: status = %d, want 400", ttl, code)
 		}
 	}
@@ -648,45 +649,45 @@ func TestOperatorIssuesAUserTokenThatLandsUntilRevoked(t *testing.T) {
 	if code, _ := create(made.Token, grant); code != http.StatusUnauthorized {
 		t.Errorf("issue with a user token: status = %d, want 401", code)
 	}
-	if code, _ := p.do("POST", "/v1/lands", made.Token, h.landBody("feature/x", map[string]any{"repo": "native:other"}), nil); code != http.StatusUnauthorized {
+	if code, _ := p.Do("POST", "/v1/lands", made.Token, h.landBody("feature/x", map[string]any{"repo": "native:other"}), nil); code != http.StatusUnauthorized {
 		t.Errorf("land on an unlisted repository: status = %d, want 401", code)
 	}
 	for _, path := range []string{"/v1/lands", "/v1/checks?tree=" + base} {
-		if code, body := p.do("GET", path, made.Token, nil, nil); code != http.StatusBadRequest || !strings.Contains(string(body), "repo is required") {
+		if code, body := p.Do("GET", path, made.Token, nil, nil); code != http.StatusBadRequest || !strings.Contains(string(body), "repo is required") {
 			t.Errorf("GET %s with no repo = %d %s, want 400 that asks for repo", path, code, body)
 		}
 	}
-	if code, body := p.do("POST", "/v1/lands", made.Token, h.landBody("feature/x", nil), nil); code != http.StatusAccepted {
+	if code, body := p.Do("POST", "/v1/lands", made.Token, h.landBody("feature/x", nil), nil); code != http.StatusAccepted {
 		t.Fatalf("land by a user token = %d %s", code, body)
 	}
-	if code, body := p.do("GET", "/v1/tokens", op, nil, nil); code != http.StatusOK || !strings.Contains(string(body), made.UserToken.ID) || strings.Contains(string(body), made.Token) {
+	if code, body := p.Do("GET", "/v1/tokens", op, nil, nil); code != http.StatusOK || !strings.Contains(string(body), made.UserToken.ID) || strings.Contains(string(body), made.Token) {
 		t.Errorf("list = %d %s, want the id and never the token", code, body)
 	}
-	if code, _ := p.do("DELETE", "/v1/tokens/"+made.UserToken.ID, op, nil, nil); code != http.StatusNoContent {
+	if code, _ := p.Do("DELETE", "/v1/tokens/"+made.UserToken.ID, op, nil, nil); code != http.StatusNoContent {
 		t.Fatalf("revoke: status = %d", code)
 	}
-	if code, _ := p.do("POST", "/v1/lands", made.Token, h.landBody("feature/x", nil), nil); code != http.StatusUnauthorized {
+	if code, _ := p.Do("POST", "/v1/lands", made.Token, h.landBody("feature/x", nil), nil); code != http.StatusUnauthorized {
 		t.Errorf("land by a revoked token: status = %d, want 401", code)
 	}
 	env := map[string]string{"WARD_URL": p.URL, "WARD_TOKEN": op}
 	var out, errOut bytes.Buffer
-	if code := runToken(t.Context(), []string{"create", "--principal", "dev@example.test", "--repo", h.repo}, func(k string) string { return env[k] }, time.Now, &out, &errOut); code != 0 || !strings.HasPrefix(out.String(), "wdu_") {
+	if code := runToken(t.Context(), []string{"create", "--principal", "dev@example.test", "--repo", h.Repo}, func(k string) string { return env[k] }, time.Now, &out, &errOut); code != 0 || !strings.HasPrefix(out.String(), "wdu_") {
 		t.Errorf("ward token create: exit %d, stdout %q, stderr %q", code, out.String(), errOut.String())
 	}
-	if code := runToken(t.Context(), []string{"create", "--principal", "dev@example.test", "--repo", h.repo, "--ttl", "25h"}, func(k string) string { return env[k] }, time.Now, &out, &errOut); code != 2 {
+	if code := runToken(t.Context(), []string{"create", "--principal", "dev@example.test", "--repo", h.Repo, "--ttl", "25h"}, func(k string) string { return env[k] }, time.Now, &out, &errOut); code != 2 {
 		t.Errorf("ward token create --ttl 25h: exit %d, want 2", code)
 	}
 }
 
 func TestLandRefusesARefThatNoPatternNamesAndAnswersARepeatOfAnID(t *testing.T) {
 	h := newLandHarness(t)
-	p := h.startWard(wardOpts{noMirror: true})
+	p := h.startWard(wardtest.Opts{NoMirror: true})
 	base := h.seedChecked(`{"checks":[]}`)
 	h.branchFrom(base, "feature/x", "c.txt", "c\n")
 	h.branchFrom(base, "feature/y", "d.txt", "d\n")
 	post := func(extra map[string]any) (int, landState, string) {
 		extra["base"] = base
-		code, body := p.do("POST", "/v1/lands", h.landToken(h.repo), h.landBody("feature/x", extra), nil)
+		code, body := p.Do("POST", "/v1/lands", h.landToken(h.Repo), h.landBody("feature/x", extra), nil)
 		var l landState
 		_ = json.Unmarshal(body, &l)
 		return code, l, string(body)
@@ -715,9 +716,10 @@ func TestLandRefusesARefThatNoPatternNamesAndAnswersARepeatOfAnID(t *testing.T) 
 }
 
 func TestLandsRunWhileTheMirrorCannotReachMotteAtStart(t *testing.T) {
-	h := newHarness(t)
-	entered, release := h.holdMotte()
-	p := h.startWard(wardOpts{proxied: true, noWait: true})
+	t.Parallel()
+	h := &harness{wardtest.New(t)}
+	entered, release := h.HoldMotte()
+	p := h.startWard(wardtest.Opts{Proxied: true, NoWait: true})
 	t.Cleanup(release)
 	select {
 	case <-entered:
@@ -744,16 +746,16 @@ func (l *lostLandSignal) Signal(ctx context.Context, k workflow.Key) error {
 func TestRepeatedLandIDSignalsAgainAfterALostSignal(t *testing.T) {
 	traceInMemory()
 	h := newLandHarness(t)
-	p := h.startWard(wardOpts{noMirror: true, drive: func(b workflow.Bound) workflow.Handle {
+	p := h.startWard(wardtest.Opts{NoMirror: true, Drive: func(b workflow.Bound) workflow.Handle {
 		return &lostLandSignal{Handle: local.Factory(b)}
 	}})
 	base := h.seedMain()
 	h.branchFrom(base, "feature/x", "c.txt", "from the branch\n")
 	body := h.landBody("feature/x", map[string]any{"id": "land-retry-1"})
-	if code, out := p.do("POST", "/v1/lands", h.landToken(h.repo), body, nil); code != http.StatusInternalServerError {
+	if code, out := p.Do("POST", "/v1/lands", h.landToken(h.Repo), body, nil); code != http.StatusInternalServerError {
 		t.Fatalf("post with a lost signal = %d %s, want 500", code, out)
 	}
-	if code, out := p.do("POST", "/v1/lands", h.landToken(h.repo), body, nil); code != http.StatusAccepted {
+	if code, out := p.Do("POST", "/v1/lands", h.landToken(h.Repo), body, nil); code != http.StatusAccepted {
 		t.Fatalf("repeat of the post = %d %s, want 202", code, out)
 	}
 	h.awaitLand(p, "land-retry-1", "landed")

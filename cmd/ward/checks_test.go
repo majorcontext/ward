@@ -21,6 +21,7 @@ import (
 	"go.majorcontext.com/ward/internal/mottediff"
 	statesqlite "go.majorcontext.com/ward/internal/state/sqlite"
 	"go.majorcontext.com/ward/internal/token"
+	"go.majorcontext.com/ward/internal/wardtest"
 	"go.majorcontext.com/ward/runnerdiff"
 	"go.majorcontext.com/ward/runnerdiff/runnerdifftest"
 	"go.majorcontext.com/ward/runnerproto"
@@ -29,13 +30,13 @@ import (
 
 func TestLandWaitsForAPassAndThenLandsTheCheckedTree(t *testing.T) {
 	h, run := newLandHarness(t), newRunner(t)
-	p := h.startWard(wardOpts{noMirror: true, runner: run})
+	p := h.startWard(wardtest.Opts{NoMirror: true, Runner: run})
 	base := h.seedChecked(unitChecks)
 	h.branchFrom(base, "feature/x", "c.txt", "c\n")
 	l := h.awaitLand(p, h.postLand(p, "main", "feature/x", nil).ID, "checking")
 
 	req := run.next()
-	if req.Repo != h.repo || req.Check.Name != "unit" || req.Check.TimeoutSeconds != 60 || req.Env != runnerEnv ||
+	if req.Repo != h.Repo || req.Check.Name != "unit" || req.Check.TimeoutSeconds != 60 || req.Env != wardtest.RunnerEnv ||
 		req.Tree != l.Tree || h.treeOf(req.Commit) != req.Tree || len(req.CheckHash) != 64 || strings.Join(req.Check.Run, " ") != "make test" {
 		t.Fatalf("request = %+v, land = %+v", req, l)
 	}
@@ -55,7 +56,7 @@ func TestLandWaitsForAPassAndThenLandsTheCheckedTree(t *testing.T) {
 
 func TestLandEndsOnAFailAndMovesNothing(t *testing.T) {
 	h, run := newLandHarness(t), newRunner(t)
-	p := h.startWard(wardOpts{noMirror: true, runner: run})
+	p := h.startWard(wardtest.Opts{NoMirror: true, Runner: run})
 	base := h.seedChecked(unitChecks)
 	h.branchFrom(base, "feature/x", "c.txt", "c\n")
 	l := h.postLand(p, "main", "feature/x", nil)
@@ -69,22 +70,22 @@ func TestLandEndsOnAFailAndMovesNothing(t *testing.T) {
 	if h.mainTip() != base {
 		t.Fatal("a failed check moved main")
 	}
-	if _, err := h.readClient().Ref(t.Context(), "refs/ward/candidates/"+l.ID); !errors.Is(err, client.ErrNotFound) {
+	if _, err := h.ReadClient().Ref(t.Context(), "refs/ward/candidates/"+l.ID); !errors.Is(err, client.ErrNotFound) {
 		t.Fatalf("candidate ref after a failed check: %v", err)
 	}
 }
 
 // sameTreeBranches makes two branches of base with one tree, and a ref other at base, so that one tree is landable twice.
 func (h *harness) sameTreeBranches(base string) {
-	h.t.Helper()
+	h.T.Helper()
 	h.branchFrom(base, "feature/a", "c.txt", "c\n")
 	h.branchFrom(base, "feature/b", "c.txt", "c\n")
-	h.push("other", base, false)
+	h.Push("other", base, false)
 }
 
 func TestLandReusesAPassForALaterLandOfTheSameTree(t *testing.T) {
 	h, run := newLandHarness(t), newRunner(t)
-	p := h.startWard(wardOpts{noMirror: true, runner: run})
+	p := h.startWard(wardtest.Opts{NoMirror: true, Runner: run})
 	base := h.seedChecked(unitChecks)
 	h.sameTreeBranches(base)
 	first := h.postLand(p, "main", "feature/a", nil)
@@ -99,7 +100,7 @@ func TestLandReusesAPassForALaterLandOfTheSameTree(t *testing.T) {
 
 func TestLandAsksAgainAfterAFailAndShowsTheCheckAsFlaky(t *testing.T) {
 	h, run := newLandHarness(t), newRunner(t)
-	p := h.startWard(wardOpts{noMirror: true, runner: run})
+	p := h.startWard(wardtest.Opts{NoMirror: true, Runner: run})
 	base := h.seedChecked(unitChecks)
 	h.sameTreeBranches(base)
 	first := h.postLand(p, "main", "feature/a", nil)
@@ -117,18 +118,18 @@ func TestLandAsksAgainAfterAFailAndShowsTheCheckAsFlaky(t *testing.T) {
 
 func TestLandChecksTheNewCandidateWhenAnotherWriterMovesTheRefDuringTheChecks(t *testing.T) {
 	h, run := newLandHarness(t), newRunner(t)
-	p := h.startWard(wardOpts{noMirror: true, runner: run})
+	p := h.startWard(wardtest.Opts{NoMirror: true, Runner: run})
 	base := h.seedChecked(unitChecks)
 	h.branchFrom(base, "feature/x", "c.txt", "c\n")
 	moved := h.branchFrom(base, "feature/m", "b.txt", "b\n")
 	l := h.postLand(p, "main", "feature/x", nil)
 	first := run.next()
 	h.awaitLand(p, l.ID, "checking")
-	cur, err := h.readClient().Ref(t.Context(), "main")
+	cur, err := h.ReadClient().Ref(t.Context(), "main")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := h.mergeClient().SwapRef(t.Context(), "main", cur.Generation, moved); err != nil {
+	if _, err := h.MergeClient().SwapRef(t.Context(), "main", cur.Generation, moved); err != nil {
 		t.Fatal(err)
 	}
 
@@ -149,13 +150,13 @@ func TestLandChecksTheNewCandidateWhenAnotherWriterMovesTheRefDuringTheChecks(t 
 
 func TestLandLandsTheTrialledHeadWhenItsBranchMovesDuringTheChecks(t *testing.T) {
 	h, run := newLandHarness(t), newRunner(t)
-	p := h.startWard(wardOpts{noMirror: true, runner: run})
+	p := h.startWard(wardtest.Opts{NoMirror: true, Runner: run})
 	base := h.seedChecked(unitChecks)
 	h.branchFrom(base, "feature/x", "c.txt", "c\n")
 	l := h.postLand(p, "main", "feature/x", nil)
 	req := run.next()
 	h.awaitLand(p, l.ID, "checking")
-	h.push("feature/x", h.commitOn(base, h.with(base, "d.txt", "d\n"), "edit d.txt"), true)
+	h.Push("feature/x", h.CommitOn(base, h.With(base, "d.txt", "d\n"), "edit d.txt"), true)
 
 	p.answer(req, "pass", "ok")
 	done := h.awaitLand(p, l.ID, "landed")
@@ -175,14 +176,14 @@ func TestLandChangesNothingWhenTheWriteThatEndsOneLandAndRequeuesTheNextFails(t 
 			}
 		}
 	}
-	h.logHook.Store(&hook)
-	p := h.startWard(wardOpts{noMirror: true, runner: run})
+	h.LogHook.Store(&hook)
+	p := h.startWard(wardtest.Opts{NoMirror: true, Runner: run})
 	base := h.seedChecked(unitChecks)
 	first, req, queued := h.queueBehindACheck(p, run, base, "b", "c")
 	p.answer(req, "pass", "ok")
 	h.awaitLand(p, first.ID, "landed")
 	reqs := []runnerRequest{run.next(), run.next()}
-	db, err := sql.Open("sqlite", "file:"+filepath.Join(h.dataDir, "state.db")+"?_pragma=busy_timeout(5000)")
+	db, err := sql.Open("sqlite", "file:"+filepath.Join(h.DataDir, "state.db")+"?_pragma=busy_timeout(5000)")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -193,7 +194,7 @@ func TestLandChangesNothingWhenTheWriteThatEndsOneLandAndRequeuesTheNextFails(t 
 	}
 	p.answer(reqs[0], "fail", "b breaks it")
 	<-logged
-	tok := h.landToken(h.repo)
+	tok := h.landToken(h.Repo)
 	_, b := p.landGet(tok, queued[0].ID, "")
 	_, c := p.landGet(tok, queued[1].ID, "")
 	if b.State != "checking" || c.State != "checking" {
@@ -215,7 +216,7 @@ func TestLandChangesNothingWhenTheWriteThatEndsOneLandAndRequeuesTheNextFails(t 
 
 func TestLandSendsOneRequestForOneTreeWhenTwoLandsWait(t *testing.T) {
 	h, run := newLandHarness(t), newRunner(t)
-	p := h.startWard(wardOpts{noMirror: true, runner: run})
+	p := h.startWard(wardtest.Opts{NoMirror: true, Runner: run})
 	base := h.seedChecked(unitChecks)
 	h.sameTreeBranches(base)
 	a, b := h.postLand(p, "main", "feature/a", nil), h.postLand(p, "other", "feature/b", nil)
@@ -231,7 +232,7 @@ func TestLandSendsOneRequestForOneTreeWhenTwoLandsWait(t *testing.T) {
 
 func TestLandJudgesABranchByTheCheckFileOfTheTip(t *testing.T) {
 	h, run := newLandHarness(t), newRunner(t)
-	p := h.startWard(wardOpts{noMirror: true, runner: run})
+	p := h.startWard(wardtest.Opts{NoMirror: true, Runner: run})
 	base := h.seedChecked(unitChecks)
 	h.branchFrom(base, "feature/weaken", ".ward/checks.json", `{"checks":[]}`)
 	h.branchFrom(base, "feature/later", "d.txt", "d\n")
@@ -263,11 +264,11 @@ func TestLandFailsWithLandInvalidWhenTheCheckFileOrTheRunnerIsMissing(t *testing
 	} {
 		t.Run(name, func(t *testing.T) {
 			h := newLandHarness(t)
-			var run *fakeRunner
+			var run wardtest.Runner
 			if c.runner {
 				run = newRunner(t)
 			}
-			p := h.startWard(wardOpts{noMirror: true, runner: run})
+			p := h.startWard(wardtest.Opts{NoMirror: true, Runner: run})
 			base := h.seedChecked(c.file)
 			h.branchFrom(base, "feature/x", "c.txt", "c\n")
 			failed := h.awaitLand(p, h.postLand(p, "main", "feature/x", nil).ID, "failed")
@@ -280,14 +281,14 @@ func TestLandFailsWithLandInvalidWhenTheCheckFileOrTheRunnerIsMissing(t *testing
 
 func TestLandResumesAfterARestartWithoutAskingAgain(t *testing.T) {
 	h, run := newLandHarness(t), newRunner(t)
-	p := h.startWard(wardOpts{noMirror: true, runner: run})
+	p := h.startWard(wardtest.Opts{NoMirror: true, Runner: run})
 	base := h.seedChecked(unitChecks)
 	h.branchFrom(base, "feature/x", "c.txt", "c\n")
 	l := h.postLand(p, "main", "feature/x", nil)
 	req := run.next()
 	h.awaitLand(p, l.ID, "checking")
-	p.stop()
-	db, err := sql.Open("sqlite", "file:"+filepath.Join(h.dataDir, "state.db"))
+	p.Stop()
+	db, err := sql.Open("sqlite", "file:"+filepath.Join(h.DataDir, "state.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -296,13 +297,13 @@ func TestLandResumesAfterARestartWithoutAskingAgain(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	p = h.startWard(wardOpts{noMirror: true, runner: run})
+	p = h.startWard(wardtest.Opts{NoMirror: true, Runner: run})
 	p.answer(req, "pass", "ok")
 	done := h.awaitLand(p, l.ID, "landed")
 	if h.treeOf(h.mainTip()) != req.Tree || done.Tree != req.Tree || done.Checks[0] != (wardapi.LandCheck{Name: "unit", State: "pass"}) {
 		t.Fatalf("land = %+v, want no tree and no request on a check that an earlier release stored", done)
 	}
-	if code, out := p.do("GET", "/v1/audit", h.token(token.ScopeOperator, ""), nil, nil); code != http.StatusOK || !strings.Contains(string(out), `"result":"landed","principal":"",`) {
+	if code, out := p.Do("GET", "/v1/audit", h.Token(token.ScopeOperator, ""), nil, nil); code != http.StatusOK || !strings.Contains(string(out), `"result":"landed","principal":"",`) {
 		t.Errorf("audit of a land that an earlier release stored = %d %s, want one row with no principal", code, out)
 	}
 	for _, again := range run.extra() {
@@ -314,7 +315,7 @@ func TestLandResumesAfterARestartWithoutAskingAgain(t *testing.T) {
 
 func TestResultRoutePostsOnlyForTheTokenRepositoryAndKeepsTheFirstResult(t *testing.T) {
 	h, run := newLandHarness(t), newRunner(t)
-	p := h.startWard(wardOpts{noMirror: true, runner: run})
+	p := h.startWard(wardtest.Opts{NoMirror: true, Runner: run})
 	base := h.seedChecked(unitChecks)
 	h.branchFrom(base, "feature/x", "c.txt", "c\n")
 	l := h.postLand(p, "main", "feature/x", nil)
@@ -326,23 +327,23 @@ func TestResultRoutePostsOnlyForTheTokenRepositoryAndKeepsTheFirstResult(t *test
 		want int
 	}{
 		"no token":         {"", good, http.StatusUnauthorized},
-		"land token":       {h.landToken(h.repo), good, http.StatusForbidden},
+		"land token":       {h.landToken(h.Repo), good, http.StatusForbidden},
 		"another repo":     {h.checkToken("native:other"), good, http.StatusForbidden},
-		"unknown request":  {h.checkToken(h.repo), map[string]any{"request_id": "nope", "status": "pass"}, http.StatusNotFound},
-		"bad status":       {h.checkToken(h.repo), map[string]any{"request_id": req.RequestID, "status": "maybe"}, http.StatusBadRequest},
-		"summary too long": {h.checkToken(h.repo), map[string]any{"request_id": req.RequestID, "status": "pass", "summary": strings.Repeat("x", 4097)}, http.StatusBadRequest},
-		"log url too long": {h.checkToken(h.repo), map[string]any{"request_id": req.RequestID, "status": "pass", "log_url": strings.Repeat("x", 2049)}, http.StatusBadRequest},
-		"unknown field":    {h.checkToken(h.repo), map[string]any{"request_id": req.RequestID, "status": "pass", "extra": 1}, http.StatusBadRequest},
+		"unknown request":  {h.checkToken(h.Repo), map[string]any{"request_id": "nope", "status": "pass"}, http.StatusNotFound},
+		"bad status":       {h.checkToken(h.Repo), map[string]any{"request_id": req.RequestID, "status": "maybe"}, http.StatusBadRequest},
+		"summary too long": {h.checkToken(h.Repo), map[string]any{"request_id": req.RequestID, "status": "pass", "summary": strings.Repeat("x", 4097)}, http.StatusBadRequest},
+		"log url too long": {h.checkToken(h.Repo), map[string]any{"request_id": req.RequestID, "status": "pass", "log_url": strings.Repeat("x", 2049)}, http.StatusBadRequest},
+		"unknown field":    {h.checkToken(h.Repo), map[string]any{"request_id": req.RequestID, "status": "pass", "extra": 1}, http.StatusBadRequest},
 	} {
 		if code, body := p.result(c.tok, c.body); code != c.want {
 			t.Errorf("%s: status = %d %s, want %d", name, code, body, c.want)
 		}
 	}
 	trailing := `{"request_id":"` + req.RequestID + `","status":"pass"} {}`
-	if code, body := p.do("POST", "/v1/results", h.checkToken(h.repo), []byte(trailing), nil); code != http.StatusBadRequest {
+	if code, body := p.Do("POST", "/v1/results", h.checkToken(h.Repo), []byte(trailing), nil); code != http.StatusBadRequest {
 		t.Errorf("trailing data: status = %d %s", code, body)
 	}
-	if _, got := p.landGet(h.landToken(h.repo), l.ID, ""); got.State != "checking" {
+	if _, got := p.landGet(h.landToken(h.Repo), l.ID, ""); got.State != "checking" {
 		t.Fatalf("a refused result changed the land: %+v", got)
 	}
 	p.answer(req, "pass", "ok")
@@ -356,26 +357,26 @@ func TestResultRoutePostsOnlyForTheTokenRepositoryAndKeepsTheFirstResult(t *test
 func TestRequestIsLeasableAgainWhenItsLeaseEnds(t *testing.T) {
 	h, run := newLandHarness(t), newRunner(t)
 	clk, waitTimer := newTickClock(t)
-	p := h.startWard(wardOpts{noMirror: true, runner: run, clock: clk})
+	p := h.startWard(wardtest.Opts{NoMirror: true, Runner: run, Clock: clk})
 	base := h.seedChecked(unitChecks)
 	h.branchFrom(base, "feature/x", "c.txt", "c\n")
 	l := h.postLand(p, "main", "feature/x", nil)
 	first := run.next()
 	waitTimer(time.Minute)
-	armed := clk.polls.Load()
+	armed := clk.Polls.Load()
 	polled := make(chan *runnerproto.Lease, 1)
 	go func() {
 		lease, _ := run.poll(t.Context())
 		polled <- lease
 	}()
-	clk.waitPolls(t, armed+1)
-	clk.advance(runnerproto.LeaseWait + time.Second)
+	clk.WaitPolls(t, armed+1)
+	clk.Advance(runnerproto.LeaseWait + time.Second)
 	if again := <-polled; again != nil {
 		t.Fatalf("a request with a live lease was leased again: %+v", again)
 	}
 
 	late := 60*time.Second + 10*time.Minute
-	clk.advance(late - runnerproto.LeaseWait - time.Second)
+	clk.Advance(late - runnerproto.LeaseWait - time.Second)
 	second := run.next()
 	if second.Tree != first.Tree {
 		t.Fatalf("the request after the lease ended = %+v, first = %+v", second, first)
@@ -386,18 +387,17 @@ func TestRequestIsLeasableAgainWhenItsLeaseEnds(t *testing.T) {
 
 func TestLandCommandWaitsForChecksAndReportsAFailedCheck(t *testing.T) {
 	h, run := newLandHarness(t), newRunner(t)
-	h.startWard(wardOpts{noMirror: true, runner: run})
-	p := &wardProc{h: h, URL: "http://" + h.addr}
+	p := h.startWard(wardtest.Opts{NoMirror: true, Runner: run})
 	base := h.seedChecked(unitChecks)
 	h.branchFrom(base, "feature/ok", "c.txt", "c\n")
 	h.branchFrom(base, "feature/bad", "d.txt", "d\n")
 	env := map[string]string{"WARD_URL": p.URL, "WARD_KID": "c",
-		"WARD_KEY_FILE": h.writeFile("caller.key", pemOf(t, h.callerSK))}
+		"WARD_KEY_FILE": h.WriteFile("caller.key", wardtest.PemOf(t, h.CallerSK))}
 	h.fetchAll()
 	start := func(branch string) (*signalWriter, *bytes.Buffer, <-chan int) {
 		out, errOut, done := &signalWriter{want: "checking unit\n", seen: make(chan struct{})}, &bytes.Buffer{}, make(chan int, 1)
 		go func() {
-			done <- runLand(t.Context(), []string{"-C", h.work, h.repo, branch}, func(k string) string { return env[k] }, time.Now, out, errOut)
+			done <- runLand(t.Context(), []string{"-C", h.Work, h.Repo, branch}, func(k string) string { return env[k] }, time.Now, out, errOut)
 		}()
 		return out, errOut, done
 	}
@@ -428,7 +428,7 @@ func TestLandCommandWaitsForChecksAndReportsAFailedCheck(t *testing.T) {
 func TestLandReadEndsAtOnceForAnOldStateAtAChangeOrWhenTheWaitEnds(t *testing.T) {
 	h, run := newLandHarness(t), newRunner(t)
 	clk, _ := newTickClock(t)
-	p := h.startWard(wardOpts{noMirror: true, runner: run, clock: clk})
+	p := h.startWard(wardtest.Opts{NoMirror: true, Runner: run, Clock: clk})
 	base := h.seedChecked(unitChecks)
 	h.branchFrom(base, "feature/x", "c.txt", "c\n")
 	l := h.postLand(p, "main", "feature/x", nil)
@@ -436,17 +436,17 @@ func TestLandReadEndsAtOnceForAnOldStateAtAChangeOrWhenTheWaitEnds(t *testing.T)
 	h.awaitLand(p, l.ID, "checking")
 	read := func(wait string) <-chan landState {
 		out := make(chan landState, 1)
-		go func() { _, got := p.landGet(h.landToken(h.repo), l.ID, "?wait="+wait); out <- got }()
+		go func() { _, got := p.landGet(h.landToken(h.Repo), l.ID, "?wait="+wait); out <- got }()
 		return out
 	}
 
-	armed := clk.polls.Load()
+	armed := clk.Polls.Load()
 	ended := read("7")
-	clk.waitPolls(t, armed+2)
+	clk.WaitPolls(t, armed+2)
 	if len(ended) != 0 {
 		t.Fatalf("a wait ended before its time: %+v", <-ended)
 	}
-	clk.advance(7 * time.Second)
+	clk.Advance(7 * time.Second)
 	select {
 	case got := <-ended:
 		if got.State != "checking" {
@@ -456,12 +456,12 @@ func TestLandReadEndsAtOnceForAnOldStateAtAChangeOrWhenTheWaitEnds(t *testing.T)
 		t.Fatal("a wait did not end when its time passed")
 	}
 
-	if _, got := p.landGet(h.landToken(h.repo), l.ID, "?wait=30&state=queued"); got.State != "checking" {
+	if _, got := p.landGet(h.landToken(h.Repo), l.ID, "?wait=30&state=queued"); got.State != "checking" {
 		t.Fatalf("a wait that named an old state answered %+v", got)
 	}
-	armed = clk.polls.Load()
+	armed = clk.Polls.Load()
 	changed := read("31&state=checking")
-	clk.waitPolls(t, armed+1)
+	clk.WaitPolls(t, armed+1)
 	p.answer(req, "pass", "ok")
 	select {
 	case got := <-changed:
@@ -475,7 +475,7 @@ func TestLandReadEndsAtOnceForAnOldStateAtAChangeOrWhenTheWaitEnds(t *testing.T)
 
 func TestLandResumesCheckingWithItsStoredMarkSoAFailBeforeTheRestartEndsIt(t *testing.T) {
 	h, run := newLandHarness(t), newRunner(t)
-	p := h.startWard(wardOpts{noMirror: true, runner: run})
+	p := h.startWard(wardtest.Opts{NoMirror: true, Runner: run})
 	base := h.seedChecked(unitChecks)
 	h.branchFrom(base, "feature/x", "c.txt", "c\n")
 	h.branchFrom(base, "feature/y", "d.txt", "d\n")
@@ -483,8 +483,8 @@ func TestLandResumesCheckingWithItsStoredMarkSoAFailBeforeTheRestartEndsIt(t *te
 	req := run.next()
 	h.awaitLand(p, l.ID, "checking")
 	h.postLand(p, "main", "feature/y", nil)
-	p.stop()
-	st, err := statesqlite.Open(t.Context(), filepath.Join(h.dataDir, "state.db"))
+	p.Stop()
+	st, err := statesqlite.Open(t.Context(), filepath.Join(h.DataDir, "state.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -494,7 +494,7 @@ func TestLandResumesCheckingWithItsStoredMarkSoAFailBeforeTheRestartEndsIt(t *te
 		t.Fatal(err)
 	}
 
-	p = h.startWard(wardOpts{noMirror: true, runner: run})
+	p = h.startWard(wardtest.Opts{NoMirror: true, Runner: run})
 	failed := h.awaitLand(p, l.ID, "failed")
 	for _, r := range run.extra() {
 		if r.Tree == req.Tree {
@@ -508,7 +508,7 @@ func TestLandResumesCheckingWithItsStoredMarkSoAFailBeforeTheRestartEndsIt(t *te
 
 func TestLandRetriesAStoreErrorWithBackoffAndLandsWhenTheStoreRecovers(t *testing.T) {
 	h, run := newLandHarness(t), newRunner(t)
-	clk := newFakeClock(func() { h.note("timer", "") })
+	clk := wardtest.NewFakeClock(func() { h.Note("timer", "") })
 	logged := make(chan struct{}, 1)
 	hook := func(line string) {
 		if strings.Contains(line, "record the land") {
@@ -518,14 +518,14 @@ func TestLandRetriesAStoreErrorWithBackoffAndLandsWhenTheStoreRecovers(t *testin
 			}
 		}
 	}
-	h.logHook.Store(&hook)
-	p := h.startWard(wardOpts{noMirror: true, runner: run, clock: clk})
+	h.LogHook.Store(&hook)
+	p := h.startWard(wardtest.Opts{NoMirror: true, Runner: run, Clock: clk})
 	base := h.seedChecked(unitChecks)
 	h.branchFrom(base, "feature/x", "c.txt", "c\n")
 	l := h.postLand(p, "main", "feature/x", nil)
 	req := run.next()
 	h.awaitLand(p, l.ID, "checking")
-	db, err := sql.Open("sqlite", "file:"+filepath.Join(h.dataDir, "state.db")+"?_pragma=busy_timeout(5000)")
+	db, err := sql.Open("sqlite", "file:"+filepath.Join(h.DataDir, "state.db")+"?_pragma=busy_timeout(5000)")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -537,7 +537,7 @@ func TestLandRetriesAStoreErrorWithBackoffAndLandsWhenTheStoreRecovers(t *testin
 	moved := make(chan string, 1)
 	go func() {
 		r, _ := http.NewRequestWithContext(t.Context(), "GET", p.URL+"/v1/lands/"+l.ID+"?wait=30&state=checking", nil)
-		r.Header.Set("Authorization", "Bearer "+h.landToken(h.repo))
+		r.Header.Set("Authorization", "Bearer "+h.landToken(h.Repo))
 		if resp, err := http.DefaultClient.Do(r); err == nil {
 			_ = resp.Body.Close()
 			moved <- "answered"
@@ -549,20 +549,20 @@ func TestLandRetriesAStoreErrorWithBackoffAndLandsWhenTheStoreRecovers(t *testin
 	case <-moved:
 		t.Fatal("the land left checking when one write failed: a store error must not end the land")
 	}
-	if _, got := p.landGet(h.landToken(h.repo), l.ID, ""); got.State != "checking" || got.Error != nil {
+	if _, got := p.landGet(h.landToken(h.Repo), l.ID, ""); got.State != "checking" || got.Error != nil {
 		t.Fatalf("land after the failed write = %+v", got)
 	}
 	if _, err := db.ExecContext(t.Context(), `DROP TRIGGER failwrite`); err != nil {
 		t.Fatal(err)
 	}
-	h.waitFor("the backoff of the worker", func() bool { return clk.hasTimer(time.Second) })
-	clk.advance(time.Second)
+	h.WaitFor("the backoff of the worker", func() bool { return clk.HasTimer(time.Second) })
+	clk.Advance(time.Second)
 	h.awaitLand(p, l.ID, "landed")
 }
 
 // queueBehindACheck lands feature/a and waits until its check runs, and then queues the branches feature/<name> of names.
 func (h *harness) queueBehindACheck(p *wardProc, run *fakeRunner, base string, names ...string) (first landState, req runnerRequest, queued []landState) {
-	h.t.Helper()
+	h.T.Helper()
 	for _, n := range append([]string{"a"}, names...) {
 		h.branchFrom(base, "feature/"+n, strings.TrimRight(n, "0123456789")+".txt", n+"\n")
 	}
@@ -576,7 +576,7 @@ func (h *harness) queueBehindACheck(p *wardProc, run *fakeRunner, base string, n
 
 // answerAll answers each request that the runner leases until it has n of them, with status, and returns them in order.
 func answerAll(p *wardProc, run *fakeRunner, n int, status string) []runnerRequest {
-	p.h.t.Helper()
+	p.h.T.Helper()
 	var reqs []runnerRequest
 	for range n {
 		reqs = append(reqs, run.next())
@@ -589,21 +589,21 @@ func answerAll(p *wardProc, run *fakeRunner, n int, status string) []runnerReque
 
 func TestLandsQueuedBehindACheckLandInOneTrainAsOneLandEach(t *testing.T) {
 	h, run := newLandHarness(t), newRunner(t)
-	clk := newFakeClock(func() { h.note("timer", "") })
-	p := h.startWard(wardOpts{noMirror: true, proxied: true, runner: run, clock: clk})
+	clk := wardtest.NewFakeClock(func() { h.Note("timer", "") })
+	p := h.startWard(wardtest.Opts{NoMirror: true, Proxied: true, Runner: run, Clock: clk})
 	base := h.seedChecked(unitChecks)
 	first, req, queued := h.queueBehindACheck(p, run, base, "b", "c")
 	p.answer(req, "pass", "ok")
 	h.awaitLand(p, first.ID, "landed")
 
-	h.landTimeouts.Store(1)
+	h.LandTimeouts.Store(1)
 	reqs := answerAll(p, run, 2, "pass")
-	h.waitFor("the pause before the repeat", func() bool { return clk.hasTimer(2 * time.Second) })
-	clk.advance(2 * time.Second)
+	h.WaitFor("the pause before the repeat", func() bool { return clk.HasTimer(2 * time.Second) })
+	clk.Advance(2 * time.Second)
 	b, c := h.awaitLand(p, queued[0].ID, "landed"), h.awaitLand(p, queued[1].ID, "landed")
-	h.mu.Lock()
+	h.Mu.Lock()
 	var forB, forC []string
-	for _, body := range h.landBodies {
+	for _, body := range h.LandBodies {
 		if strings.Contains(body, `"id":"`+queued[0].ID+`-1"`) {
 			forB = append(forB, body)
 		}
@@ -611,7 +611,7 @@ func TestLandsQueuedBehindACheckLandInOneTrainAsOneLandEach(t *testing.T) {
 			forC = append(forC, body)
 		}
 	}
-	h.mu.Unlock()
+	h.Mu.Unlock()
 	if len(forB) != 2 || forB[0] != forB[1] || len(forC) != 1 {
 		t.Fatalf("land calls for b = %q, for c = %q: each land has its own call, and the repeat of b carries the same id and values", forB, forC)
 	}
@@ -623,7 +623,7 @@ func TestLandsQueuedBehindACheckLandInOneTrainAsOneLandEach(t *testing.T) {
 
 func TestLandFailsOnlyTheChangeThatBreaksTheTrainAndLandsTheRest(t *testing.T) {
 	h, run := newLandHarness(t), newRunner(t)
-	p := h.startWard(wardOpts{noMirror: true, runner: run})
+	p := h.startWard(wardtest.Opts{NoMirror: true, Runner: run})
 	base := h.seedChecked(unitChecks)
 	first, req, queued := h.queueBehindACheck(p, run, base, "b", "c", "d")
 	p.answer(req, "pass", "ok")
@@ -646,7 +646,7 @@ func TestLandFailsOnlyTheChangeThatBreaksTheTrainAndLandsTheRest(t *testing.T) {
 
 func TestLandJudgesALandOfATrainByTheCheckFileOfTheLandBeforeIt(t *testing.T) {
 	h, run := newLandHarness(t), newRunner(t)
-	p := h.startWard(wardOpts{noMirror: true, runner: run})
+	p := h.startWard(wardtest.Opts{NoMirror: true, Runner: run})
 	base := h.seedChecked(unitChecks)
 	both := `{"checks":[{"name":"unit","run":["make","test"],"timeout_seconds":60},{"name":"lint","run":["make","lint"],"timeout_seconds":60}]}`
 	h.branchFrom(base, "feature/a", "a.txt", "a\n")
@@ -675,11 +675,11 @@ func TestLandJudgesALandOfATrainByTheCheckFileOfTheLandBeforeIt(t *testing.T) {
 
 func TestLandAsksForEachCheckDefinitionOfTheSameTreeInATrain(t *testing.T) {
 	h, run := newLandHarness(t), newRunner(t)
-	p := h.startWard(wardOpts{noMirror: true, runner: run})
+	p := h.startWard(wardtest.Opts{NoMirror: true, Runner: run})
 	base := h.seedChecked(unitChecks)
 	h.branchFrom(base, "feature/a", "a.txt", "a\n")
 	h.branchFrom(base, "feature/b", ".ward/checks.json", strings.Replace(unitChecks, `"test"`, `"test2"`, 1))
-	h.push("feature/c", h.commitOn(base, h.hist.files[base], "empty"), false)
+	h.Push("feature/c", h.CommitOn(base, h.Hist.Files[base], "empty"), false)
 	first := h.postLand(p, "main", "feature/a", nil)
 	req := run.next()
 	b, c := h.postLand(p, "main", "feature/b", nil), h.postLand(p, "main", "feature/c", nil)
@@ -698,7 +698,7 @@ func TestLandAsksForEachCheckDefinitionOfTheSameTreeInATrain(t *testing.T) {
 
 func TestLandFailsAFirstLandThatConflictsAndStillLandsTheRestOfTheTrain(t *testing.T) {
 	h, run := newLandHarness(t), newRunner(t)
-	p := h.startWard(wardOpts{noMirror: true, runner: run})
+	p := h.startWard(wardtest.Opts{NoMirror: true, Runner: run})
 	base := h.seedChecked(unitChecks)
 	first, req, queued := h.queueBehindACheck(p, run, base, "a2", "b", "c")
 	p.answer(req, "pass", "ok")
@@ -715,7 +715,7 @@ func TestLandFailsAFirstLandThatConflictsAndStillLandsTheRestOfTheTrain(t *testi
 
 func TestCheckRequestsCarryTheCommitAndTreeThatTheChangeStartsFrom(t *testing.T) {
 	h, run := newLandHarness(t), newRunner(t)
-	p := h.startWard(wardOpts{noMirror: true, runner: run})
+	p := h.startWard(wardtest.Opts{NoMirror: true, Runner: run})
 	base := h.seedChecked(unitChecks)
 	first, req, queued := h.queueBehindACheck(p, run, base, "b", "c")
 	if req.Base != base || req.BaseTree != h.treeOf(base) {
@@ -738,7 +738,7 @@ func TestCheckRequestsCarryTheCommitAndTreeThatTheChangeStartsFrom(t *testing.T)
 
 func TestLandReusesAChangeKeyedPassOnlyForTheSameBaseTreeAndTree(t *testing.T) {
 	h, run := newLandHarness(t), newRunner(t)
-	p := h.startWard(wardOpts{noMirror: true, runner: run})
+	p := h.startWard(wardtest.Opts{NoMirror: true, Runner: run})
 	base := h.seedChecked(`{"checks":[{"name":"unit","run":["make","test"],"timeout_seconds":60,"key":"change"}]}`)
 	h.branchFrom(base, "feature/x", "c.txt", "c\n")
 	req := run.next
@@ -748,7 +748,7 @@ func TestLandReusesAChangeKeyedPassOnlyForTheSameBaseTreeAndTree(t *testing.T) {
 	x := h.awaitLand(p, first.ID, "landed")
 
 	empty := func(name string) string {
-		h.push("feature/"+name, h.commitOn(x.Tip, h.hist.files[x.Tip], name), false)
+		h.Push("feature/"+name, h.CommitOn(x.Tip, h.Hist.Files[x.Tip], name), false)
 		return h.postLand(p, "main", "feature/"+name, nil).ID
 	}
 	e1 := empty("e1")
@@ -758,7 +758,7 @@ func TestLandReusesAChangeKeyedPassOnlyForTheSameBaseTreeAndTree(t *testing.T) {
 	}
 	p.answer(r2, "pass", "ok")
 	y := h.awaitLand(p, e1, "landed")
-	h.push("feature/e2", h.commitOn(y.Tip, h.hist.files[y.Tip], "e2"), false)
+	h.Push("feature/e2", h.CommitOn(y.Tip, h.Hist.Files[y.Tip], "e2"), false)
 	h.awaitLand(p, h.postLand(p, "main", "feature/e2", nil).ID, "landed")
 	if len(run.extra()) != 0 {
 		t.Fatal("a pass for the same base tree and tree was asked for again")
@@ -768,30 +768,30 @@ func TestLandReusesAChangeKeyedPassOnlyForTheSameBaseTreeAndTree(t *testing.T) {
 const diffChecks = `{"checks":[{"name":"review","run":["make","review"],"timeout_seconds":60,"key":"diff"}]}`
 
 func (h *harness) diffLands(p *wardProc, run *fakeRunner, asked []bool, edits ...func(map[string]string)) {
-	h.t.Helper()
+	h.T.Helper()
 	for i, edit := range edits {
 		tip := h.mainTip()
-		files := maps.Clone(h.hist.files[tip])
+		files := maps.Clone(h.Hist.Files[tip])
 		edit(files)
-		c := h.commitOn(tip, files, fmt.Sprint("edit ", i))
+		c := h.CommitOn(tip, files, fmt.Sprint("edit ", i))
 		branch := fmt.Sprint("feature/d", i)
-		h.push(branch, c, false)
+		h.Push(branch, c, false)
 		l := h.postLand(p, "main", branch, nil)
 		if asked[i] {
 			r := run.next()
 			if r.Tree != h.treeOf(c) || r.BaseTree != h.treeOf(tip) || r.Base != tip {
-				h.t.Fatalf("edit %d: request %+v, want the tree %s on the base %s", i, r, h.treeOf(c), tip)
+				h.T.Fatalf("edit %d: request %+v, want the tree %s on the base %s", i, r, h.treeOf(c), tip)
 			}
 			p.answer(r, "pass", "ok")
 		} else if extra := run.extra(); len(extra) != 0 {
-			h.t.Fatalf("edit %d: requests %+v, want the pass that exists", i, extra)
+			h.T.Fatalf("edit %d: requests %+v, want the pass that exists", i, extra)
 		}
 		if ck := h.awaitLand(p, l.ID, "landed").Checks[0]; ck.Reused == asked[i] || ck.Tree != h.treeOf(c) || ck.RequestID == "" {
-			h.t.Fatalf("edit %d: check %+v, want the tree of the land and reused %v", i, ck, !asked[i])
+			h.T.Fatalf("edit %d: check %+v, want the tree of the land and reused %v", i, ck, !asked[i])
 		}
 	}
 	if extra := run.extra(); len(extra) != 0 {
-		h.t.Fatalf("requests %+v were not expected", extra)
+		h.T.Fatalf("requests %+v were not expected", extra)
 	}
 }
 
@@ -806,7 +806,7 @@ func dropAndEdit(f map[string]string) {
 
 func TestLandReusesADiffKeyedPassOnlyForTheSameChange(t *testing.T) {
 	h, run := newLandHarness(t), newRunner(t)
-	p := h.startWard(wardOpts{noMirror: true, runner: run})
+	p := h.startWard(wardtest.Opts{NoMirror: true, Runner: run})
 	h.seedChecked(diffChecks)
 	rename := func(f map[string]string) { f["h.txt"] = f["f.txt"]; delete(f, "f.txt") }
 	h.diffLands(p, run, []bool{true, true, false, true, true, true, true, true},
@@ -816,7 +816,7 @@ func TestLandReusesADiffKeyedPassOnlyForTheSameChange(t *testing.T) {
 
 func TestLandUsesTheChangeKeyForADiffCheckOverTheBound(t *testing.T) {
 	h, run := newLandHarness(t), newRunner(t)
-	p := h.startWard(wardOpts{noMirror: true, runner: run, diffMax: "2"})
+	p := h.startWard(wardtest.Opts{NoMirror: true, Runner: run, DiffMax: "2"})
 	h.seedChecked(diffChecks)
 	h.diffLands(p, run, []bool{true, true, true}, setTo("f.txt", "f\n"), dropAndEdit, setTo("f.txt", "f\n"))
 }
@@ -824,24 +824,24 @@ func TestLandUsesTheChangeKeyForADiffCheckOverTheBound(t *testing.T) {
 func TestLandReadsNoDiffForAWaivedDiffCheck(t *testing.T) {
 	h, run := newLandHarness(t), newRunner(t)
 	until := time.Now().Add(time.Hour).UTC().Truncate(time.Second).Format(time.RFC3339)
-	p := h.startWard(wardOpts{noMirror: true, proxied: true, runner: run, waived: fmt.Sprintf(`[{"repo":"%%s","ref":"main","checks":["review"],"until":%q}]`, until)})
+	p := h.startWard(wardtest.Opts{NoMirror: true, Proxied: true, Runner: run, Waived: fmt.Sprintf(`[{"repo":"%%s","ref":"main","checks":["review"],"until":%q}]`, until)})
 	base := h.seedChecked(`{"checks":[{"name":"review","run":["review"],"timeout_seconds":60,"key":"diff"},{"name":"unit","run":["make","test"],"timeout_seconds":60}]}`)
 	h.branchFrom(base, "feature/x", "x.txt", "x\n")
 	l := h.postLand(p, "main", "feature/x", nil)
 	p.answer(run.next(), "pass", "ok")
 	h.awaitLand(p, l.ID, "landed")
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	if i := slices.IndexFunc(h.grants, func(g seenGrant) bool { return strings.Contains(g.path, "/vcs/trees") }); i >= 0 {
-		t.Fatalf("a waived diff check read %s", h.grants[i].path)
+	h.Mu.Lock()
+	defer h.Mu.Unlock()
+	if i := slices.IndexFunc(h.Grants, func(g wardtest.SeenGrant) bool { return strings.Contains(g.Path, "/vcs/trees") }); i >= 0 {
+		t.Fatalf("a waived diff check read %s", h.Grants[i].Path)
 	}
 }
 
 func TestDiffIDOfTheGoldenCaseThroughMotte(t *testing.T) {
 	h := newLandHarness(t)
-	before := h.commitOn(h.mainTip(), runnerdifftest.IDCase.Before, "before")
-	after := h.commitOn(before, runnerdifftest.IDCase.After, "after")
-	id, err := runnerdiff.ID(t.Context(), mottediff.Source{C: h.readClient()}, h.treeOf(before), h.treeOf(after), 0)
+	before := h.CommitOn(h.mainTip(), runnerdifftest.IDCase.Before, "before")
+	after := h.CommitOn(before, runnerdifftest.IDCase.After, "after")
+	id, err := runnerdiff.ID(t.Context(), mottediff.Source{C: h.ReadClient()}, h.treeOf(before), h.treeOf(after), 0)
 	if err != nil || id != runnerdifftest.IDCase.ID {
 		t.Fatalf("diff ID = %q, %v, want %q", id, err, runnerdifftest.IDCase.ID)
 	}
@@ -851,7 +851,7 @@ const requireReview = `[{"repo":"%s","ref":"main","checks":["review"]}]`
 
 func TestLandIsRefusedWhenTheCheckFileLacksARequiredCheck(t *testing.T) {
 	h, run := newLandHarness(t), newRunner(t)
-	p := h.startWard(wardOpts{noMirror: true, runner: run, required: requireReview})
+	p := h.startWard(wardtest.Opts{NoMirror: true, Runner: run, Required: requireReview})
 	base := h.seedChecked(unitChecks)
 	h.branchFrom(base, "feature/x", "c.txt", "c\n")
 	failed := h.awaitLand(p, h.postLand(p, "main", "feature/x", nil).ID, "failed")
@@ -868,7 +868,7 @@ func TestLandRunsNormallyWhenTheRequiredCheckIsInTheFileOrTheListIsEmpty(t *test
 	} {
 		t.Run(name, func(t *testing.T) {
 			h, run := newLandHarness(t), newRunner(t)
-			p := h.startWard(wardOpts{noMirror: true, runner: run, required: c.required})
+			p := h.startWard(wardtest.Opts{NoMirror: true, Runner: run, Required: c.required})
 			base := h.seedChecked(c.file)
 			h.branchFrom(base, "feature/x", "c.txt", "c\n")
 			l := h.postLand(p, "main", "feature/x", nil)
@@ -880,14 +880,14 @@ func TestLandRunsNormallyWhenTheRequiredCheckIsInTheFileOrTheListIsEmpty(t *test
 
 func TestLandResumedAfterARestartIsJudgedByTheRequiredChecksOfTheNewConfiguration(t *testing.T) {
 	h, run := newLandHarness(t), newRunner(t)
-	p := h.startWard(wardOpts{noMirror: true, runner: run})
+	p := h.startWard(wardtest.Opts{NoMirror: true, Runner: run})
 	base := h.seedChecked(unitChecks)
 	h.branchFrom(base, "feature/x", "c.txt", "c\n")
 	l := h.postLand(p, "main", "feature/x", nil)
 	req := run.next()
 	h.awaitLand(p, l.ID, "checking")
-	p.stop()
-	st, err := statesqlite.Open(t.Context(), filepath.Join(h.dataDir, "state.db"))
+	p.Stop()
+	st, err := statesqlite.Open(t.Context(), filepath.Join(h.DataDir, "state.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -897,7 +897,7 @@ func TestLandResumedAfterARestartIsJudgedByTheRequiredChecksOfTheNewConfiguratio
 		t.Fatal(err)
 	}
 
-	p = h.startWard(wardOpts{noMirror: true, runner: run, required: requireReview})
+	p = h.startWard(wardtest.Opts{NoMirror: true, Runner: run, Required: requireReview})
 	failed := h.awaitLand(p, l.ID, "failed")
 	if failed.Error.Code != "required_check_missing" || h.mainTip() != base {
 		t.Fatalf("land = %+v, main %s, base %s: a land that passed the saved checks must still lack the check that the new configuration requires", failed, h.mainTip(), base)
@@ -915,7 +915,7 @@ func TestLandIsRefusedWhenItLeavesABrokenCheckFile(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			h, run := newLandHarness(t), newRunner(t)
-			p := h.startWard(wardOpts{noMirror: true, runner: run, required: c.required})
+			p := h.startWard(wardtest.Opts{NoMirror: true, Runner: run, Required: c.required})
 			base := h.seedMain()
 			if c.tip != "" {
 				base = h.seedChecked(c.tip)
@@ -924,7 +924,7 @@ func TestLandIsRefusedWhenItLeavesABrokenCheckFile(t *testing.T) {
 			id := h.postLand(p, "main", "feature/x", nil).ID
 			l := landState{State: "queued"}
 			for l.State == "queued" {
-				_, l = p.landGet(h.landToken(h.repo), id, "?wait=30&state=queued")
+				_, l = p.landGet(h.landToken(h.Repo), id, "?wait=30&state=queued")
 			}
 			if l.State != "failed" || l.Error.Code != c.code || !strings.Contains(l.Error.Message, c.message) || h.mainTip() != base || len(run.extra()) != 0 {
 				t.Fatalf("land = %+v, error %+v", l, l.Error)
@@ -935,15 +935,15 @@ func TestLandIsRefusedWhenItLeavesABrokenCheckFile(t *testing.T) {
 
 func TestLandResumedAfterARestartIsRefusedWhenItsFileLacksANewlyRequiredCheck(t *testing.T) {
 	h, run := newLandHarness(t), newRunner(t)
-	p := h.startWard(wardOpts{noMirror: true, runner: run})
+	p := h.startWard(wardtest.Opts{NoMirror: true, Runner: run})
 	base := h.seedChecked(`{"checks":[{"name":"review","run":["make","review"],"timeout_seconds":60}]}`)
 	h.branchFrom(base, "feature/x", ".ward/checks.json", unitChecks)
 	l := h.postLand(p, "main", "feature/x", nil)
 	req := run.next()
 	h.awaitLand(p, l.ID, "checking")
-	p.stop()
+	p.Stop()
 
-	p = h.startWard(wardOpts{noMirror: true, runner: run, required: requireReview})
+	p = h.startWard(wardtest.Opts{NoMirror: true, Runner: run, Required: requireReview})
 	p.answer(req, "pass", "ok")
 	if failed := h.awaitLand(p, l.ID, "failed"); failed.Error.Code != "required_check_missing" || h.mainTip() != base {
 		t.Fatalf("land = %+v: its own check file lacks the check that the new configuration requires", failed)
@@ -952,7 +952,7 @@ func TestLandResumedAfterARestartIsRefusedWhenItsFileLacksANewlyRequiredCheck(t 
 
 func TestLandEndsATrainBeforeALaterLandThatLeavesABrokenCheckFile(t *testing.T) {
 	h, run := newLandHarness(t), newRunner(t)
-	p := h.startWard(wardOpts{noMirror: true, runner: run})
+	p := h.startWard(wardtest.Opts{NoMirror: true, Runner: run})
 	base := h.seedChecked(unitChecks)
 	for name, file := range map[string]string{"a": "a.txt", "b": "b.txt", "c": ".ward/checks.json", "d": "d.txt"} {
 		h.branchFrom(base, "feature/"+name, file, map[bool]string{true: `{"checks":[`, false: name + "\n"}[name == "c"])
@@ -992,7 +992,7 @@ func TestLandRunsAnEgressCheckOnlyWhenTheRunnerEntryNamesIt(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			h, run := newLandHarness(t), newRunner(t)
-			p := h.startWard(wardOpts{noMirror: true, runner: run, egress: c.egress})
+			p := h.startWard(wardtest.Opts{NoMirror: true, Runner: run, Egress: c.egress})
 			base := h.seedChecked(c.tip)
 			h.branchFrom(base, "feature/x", c.change, map[bool]string{true: review, false: "c\n"}[c.change == ".ward/checks.json"])
 			id := h.postLand(p, "main", "feature/x", nil).ID
@@ -1020,10 +1020,10 @@ func TestLandDoesNotAskForAWaivedCheckAndIgnoresAnEndedWaiver(t *testing.T) {
 	hook := func(line string) {
 		ended.CompareAndSwap(false, strings.Contains(line, "waiver ended") && strings.Contains(line, "unit"))
 	}
-	h.logHook.Store(&hook)
+	h.LogHook.Store(&hook)
 	until := time.Now().Add(time.Hour).UTC().Truncate(time.Second).Format(time.RFC3339)
 	waivers := fmt.Sprintf(`[{"repo":"%%s","ref":"main","checks":["review"],"until":%q},{"repo":"%%s","ref":"main","checks":["unit"],"until":%q}]`, until, time.Now().Add(-time.Minute).UTC().Format(time.RFC3339))
-	p := h.startWard(wardOpts{noMirror: true, runner: run, waived: waivers})
+	p := h.startWard(wardtest.Opts{NoMirror: true, Runner: run, Waived: waivers})
 	base := h.seedChecked(`{"checks":[{"name":"review","run":["review"],"timeout_seconds":60},{"name":"unit","run":["make","test"],"timeout_seconds":60}]}`)
 	h.branchFrom(base, "feature/x", "x.txt", "x\n")
 	l := h.postLand(p, "main", "feature/x", nil)

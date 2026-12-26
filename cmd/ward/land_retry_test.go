@@ -17,6 +17,7 @@ import (
 	"go.majorcontext.com/motte/signing"
 
 	"go.majorcontext.com/ward/internal/token"
+	"go.majorcontext.com/ward/internal/wardtest"
 )
 
 type step func(*http.Request) (*http.Response, error)
@@ -48,15 +49,15 @@ func inTurn(steps ...step) step {
 
 func TestLandCommandReadsAnAcceptedLandAgainAndSendsAPostAgainOnlyWhenNoLandStarted(t *testing.T) {
 	work := t.TempDir()
-	if err := os.CopyFS(work, os.DirFS(workTemplate)); err != nil {
+	if err := os.CopyFS(work, os.DirFS(wardtest.WorkTemplate)); err != nil {
 		t.Fatal(err)
 	}
-	objs := commitObjs(nil, "", "x", 1700000000)
-	if err := writeLoose(filepath.Join(work, ".git"), objs); err != nil {
+	objs := wardtest.CommitObjs(nil, "", "x", 1700000000)
+	if err := wardtest.WriteLoose(filepath.Join(work, ".git"), objs); err != nil {
 		t.Fatal(err)
 	}
 	for _, ref := range []string{"refs/heads/b", "refs/remotes/origin/main"} {
-		if err := writeRef(filepath.Join(work, ".git"), ref, objs[len(objs)-1].id); err != nil {
+		if err := wardtest.WriteRef(filepath.Join(work, ".git"), ref, objs[len(objs)-1].Id); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -159,7 +160,7 @@ func TestLandCommandSignsEachRequestAndSendsTheEdgeHeadersToWardAlone(t *testing
 		io.WriteString(w, `{"id":"L1","state":"queued"}`)
 	}))
 	defer srv.Close()
-	env := map[string]string{"WARD_URL": srv.URL, "WARD_AGENT_KEY_FILE": writeText(t, pemOf(t, agent)), "WARD_DELEGATION_FILE": writeText(t, delegation+"\n"),
+	env := map[string]string{"WARD_URL": srv.URL, "WARD_AGENT_KEY_FILE": writeText(t, wardtest.PemOf(t, agent)), "WARD_DELEGATION_FILE": writeText(t, delegation+"\n"),
 		"WARD_HEADERS_FILE": writeText(t, "Edge-Id: id\n\nedge-secret:a: b\nContent-Type: text/plain\n")}
 	var errOut bytes.Buffer
 	code := runLand(t.Context(), []string{"-C", t.TempDir(), "native:r", "b"}, func(k string) string { return env[k] }, now, io.Discard, &errOut)
@@ -170,7 +171,7 @@ func TestLandCommandSignsEachRequestAndSendsTheEdgeHeadersToWardAlone(t *testing
 
 func TestLandCommandSignsAPollAgainWhenItsSignerWasTooSlow(t *testing.T) {
 	agent, delegation := delegatedAgent(t)
-	env := map[string]string{"WARD_URL": "http://ward.test", "WARD_AGENT_KEY_FILE": writeText(t, pemOf(t, agent)), "WARD_DELEGATION_FILE": writeText(t, delegation)}
+	env := map[string]string{"WARD_URL": "http://ward.test", "WARD_AGENT_KEY_FILE": writeText(t, wardtest.PemOf(t, agent)), "WARD_DELEGATION_FILE": writeText(t, delegation)}
 	dir := t.TempDir()
 	synctest.Test(t, func(t *testing.T) {
 		var sent, tokens []string

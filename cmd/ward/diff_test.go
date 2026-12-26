@@ -19,10 +19,10 @@ func TestRunnerDiffAppliesToTheBaseAndGivesTheTreeOfTheChange(t *testing.T) {
 	long := strings.Repeat("line\n", 40)
 	before := map[string]string{"a.txt": long + "old\n" + long, "gone.txt": "gone\n", "keep/b.txt": "b\n", "keep/sub/c.txt": "c\n", "file-to-dir": "f\n", "file-to-link": "f\n", "link-to-file": "symlink:a.txt"}
 	after := map[string]string{"a.txt": long + "new\n" + long + "tail\n", "keep/b.txt": "b\n", "keep/sub/c.txt": "c2\n", "added/d.txt": "d\n", "file-to-dir/e.txt": "e\n", "file-to-link": "symlink:a.txt", "link-to-file": "l\n"}
-	base := h.commitOn(h.mainTip(), before, "before")
-	head := h.commitOn(base, after, "after")
-	grant := func(context.Context) (string, error) { return h.motte.ReadGrant(t, h.repo), nil }
-	patch, err := runner.MotteFetcher{URL: h.motte.URL}.Diff(t.Context(), runnerproto.Request{BaseTree: h.treeOf(base), Tree: h.treeOf(head)}, grant, runnerdiff.Default)
+	base := h.CommitOn(h.mainTip(), before, "before")
+	head := h.CommitOn(base, after, "after")
+	grant := func(context.Context) (string, error) { return h.Motte.ReadGrant(t, h.Repo), nil }
+	patch, err := runner.MotteFetcher{URL: h.Motte.URL}.Diff(t.Context(), runnerproto.Request{BaseTree: h.treeOf(base), Tree: h.treeOf(head)}, grant, runnerdiff.Default)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -59,9 +59,9 @@ func TestRunnerDiffAppliesToTheBaseAndGivesTheTreeOfTheChange(t *testing.T) {
 	for i := range 64 {
 		empties[fmt.Sprintf("e/%d", i)] = ""
 	}
-	gone := h.commitOn(base, empties, "empty files")
-	siblings := h.commitOn(gone, h.with(gone, "e/new", "n\n"), "one more file")
-	if d, err := (runner.MotteFetcher{URL: h.motte.URL}).Diff(t.Context(), runnerproto.Request{BaseTree: h.treeOf(gone), Tree: h.treeOf(siblings)}, grant, runnerdiff.Limits{Bytes: 4096}); err != nil || !strings.Contains(string(d), "+n") {
+	gone := h.CommitOn(base, empties, "empty files")
+	siblings := h.CommitOn(gone, h.With(gone, "e/new", "n\n"), "one more file")
+	if d, err := (runner.MotteFetcher{URL: h.Motte.URL}).Diff(t.Context(), runnerproto.Request{BaseTree: h.treeOf(gone), Tree: h.treeOf(siblings)}, grant, runnerdiff.Limits{Bytes: 4096}); err != nil || !strings.Contains(string(d), "+n") {
 		t.Errorf("one new file among 64 unchanged ones under a small limit: %q, %v", d, err)
 	}
 }

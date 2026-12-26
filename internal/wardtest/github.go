@@ -1,4 +1,4 @@
-package main
+package wardtest
 
 import (
 	"crypto"
@@ -42,7 +42,7 @@ var appKey = sync.OnceValue(func() *rsa.PrivateKey {
 	return key
 })
 
-func newFakeGitHub(t *testing.T, r *remote, clk *fakeClock) *fakeGitHub {
+func NewFakeGitHub(t *testing.T, r *remote, clk *FakeClock) *fakeGitHub {
 	t.Helper()
 	key := appKey()
 	pemKey := pem.EncodeToMemory(&pem.Block{Type: "RSA PRIVATE KEY", Bytes: x509.MarshalPKCS1PrivateKey(key)})
@@ -70,7 +70,7 @@ func newFakeGitHub(t *testing.T, r *remote, clk *fakeClock) *fakeGitHub {
 			return
 		}
 		tok := fmt.Sprintf("ghs_issued%d", g.calls)
-		r.pass.set(tok)
+		r.Pass.Set(tok)
 		w.WriteHeader(http.StatusCreated)
 		_ = json.NewEncoder(w).Encode(map[string]string{"token": tok, "expires_at": clk.Now().Add(time.Hour).UTC().Format(time.RFC3339)})
 	}))
@@ -78,13 +78,13 @@ func newFakeGitHub(t *testing.T, r *remote, clk *fakeClock) *fakeGitHub {
 	return g
 }
 
-func (g *fakeGitHub) issued() int {
+func (g *fakeGitHub) Issued() int {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	return g.calls
 }
 
-func (g *fakeGitHub) refuse(status int) {
+func (g *fakeGitHub) Refuse(status int) {
 	g.mu.Lock()
 	g.status = status
 	g.mu.Unlock()
@@ -124,51 +124,4 @@ func checkAppJWT(jwt string, pub *rsa.PublicKey, now time.Time) error {
 		return fmt.Errorf("exp %d is not within 10 minutes", c.Exp)
 	}
 	return nil
-}
-
-func TestMirrorPushesWithAnInstallationTokenAndRefreshesItWhenItExpires(t *testing.T) {
-	h := newHarness(t)
-	clk := newFakeClock(func() { h.note("timer", "") })
-	gh := newFakeGitHub(t, h.remote, clk)
-	p := h.startWard(wardOpts{clock: clk, app: gh})
-	h.skip()
-
-	c1 := h.commit("a.txt", "1")
-	h.push("feature/a", c1, false)
-	h.relay(p)
-	h.waitTip("feature/a", c1)
-	if n := gh.issued(); n != 1 {
-		t.Fatalf("tokens issued = %d for the reconcile and a push inside the token life, want 1", n)
-	}
-
-	clk.advance(56 * time.Minute)
-	c2 := h.commit("a.txt", "2")
-	h.push("feature/a", c2, false)
-	h.relay(p)
-	h.waitTip("feature/a", c2)
-	if n := gh.issued(); n != 2 {
-		t.Fatalf("tokens issued = %d after the first token neared its expiry, want 2", n)
-	}
-}
-
-func TestMirrorShowsRefusedTokenExchangeAsRemoteAuthAndRecovers(t *testing.T) {
-	h := newHarness(t)
-	clk := newFakeClock(func() { h.note("timer", "") })
-	gh := newFakeGitHub(t, h.remote, clk)
-	p := h.startWard(wardOpts{clock: clk, app: gh})
-	h.skip()
-
-	gh.refuse(http.StatusUnauthorized)
-	clk.advance(56 * time.Minute)
-	c1 := h.commit("a.txt", "1")
-	h.push("feature/a", c1, false)
-	h.relay(p)
-	h.waitRef(p, "feature/a", func(r refView) bool {
-		return r.State == "failing" && r.Failure == "remote_auth" && !strings.Contains(r.Message, "ghs_")
-	})
-
-	gh.refuse(0)
-	h.waitFor("a retry timer", func() bool { return clk.pending() >= 1 })
-	clk.advance(10 * time.Minute)
-	h.waitTip("feature/a", c1)
 }

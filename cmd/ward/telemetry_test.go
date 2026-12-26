@@ -35,11 +35,11 @@ func traceInMemory() {
 
 // checkLandSpans fails the test unless the land with id l recorded its request, queue and step spans.
 func (h *harness) checkLandSpans(l string) {
-	h.t.Helper()
-	wake := func() { h.note("span", "") }
+	h.T.Helper()
+	wake := func() { h.Note("span", "") }
 	spanEnded.Store(&wake)
 	defer spanEnded.Store(nil)
-	h.waitFor("the span of the run", func() bool {
+	h.WaitFor("the span of the run", func() bool {
 		for _, s := range landSpans.GetSpans() {
 			for _, kv := range s.Attributes {
 				if s.Name == "ward.land.train" && kv.Key == "land_id" && kv.Value.AsString() == l {
@@ -65,12 +65,12 @@ func (h *harness) checkLandSpans(l string) {
 	}
 	for _, name := range []string{"ward.serve POST /v1/lands", "ward.land.enqueue", "ward.land.train"} {
 		if _, ok := got[name]; !ok {
-			h.t.Errorf("no span %q", name)
+			h.T.Errorf("no span %q", name)
 		}
 	}
 	for _, name := range []string{"ward.land.trial", "ward.land.send"} {
 		if run == "" || got[name] != run {
-			h.t.Errorf("span %q has parent %q, want the run %q", name, got[name], run)
+			h.T.Errorf("span %q has parent %q, want the run %q", name, got[name], run)
 		}
 	}
 }

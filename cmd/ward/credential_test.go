@@ -19,6 +19,7 @@ import (
 	"go.majorcontext.com/ward/internal/devicelogin"
 	"go.majorcontext.com/ward/internal/keytest"
 	"go.majorcontext.com/ward/internal/token"
+	"go.majorcontext.com/ward/internal/wardtest"
 )
 
 // signerKeyEnv turns the test binary into an external signer of the key file that it names.
@@ -54,7 +55,7 @@ func writeText(t *testing.T, text string) string {
 
 func delegatedAgent(t *testing.T) (*signing.Private, string) {
 	t.Helper()
-	device, agent := mustGenerate(t), mustGenerate(t)
+	device, agent := wardtest.MustGenerate(t), wardtest.MustGenerate(t)
 	d, err := grant.MintDelegation(device, grant.Delegation{Kid: signing.KeyID("dk_", device.Public()), AgentKey: agent.Public().String(), AgentKid: signing.KeyID("ak_", agent.Public()),
 		Principal: "dev@example.test", Scopes: []string{"land"}, Repos: []string{"native:r"}, Iat: 1, Exp: int64(time.Hour / time.Second)})
 	if err != nil {
@@ -66,15 +67,15 @@ func delegatedAgent(t *testing.T) (*signing.Private, string) {
 func TestTheFirstConfiguredCredentialWinsAndItsErrorIsReported(t *testing.T) {
 	t.Parallel()
 	now := func() time.Time { return time.Unix(1000, 0) }
-	static, device := mustGenerate(t), mustGenerate(t)
+	static, device := wardtest.MustGenerate(t), wardtest.MustGenerate(t)
 	agent, delegation := delegatedAgent(t)
 	keys := map[string]signing.Public{"static": static.Public(), signing.KeyID("dk_", device.Public()): device.Public(), signing.KeyID("ak_", agent.Public()): agent.Public()}
-	m := machine{signer: strings.Fields(signerCommand(writeText(t, pemOf(t, device)))), login: filepath.Join(t.TempDir(), "login.json")}
+	m := machine{signer: strings.Fields(signerCommand(writeText(t, wardtest.PemOf(t, device)))), login: filepath.Join(t.TempDir(), "login.json")}
 	if err := devicelogin.Save(m.login, devicelogin.Token{Value: "saved", Expires: now().Add(time.Hour)}); err != nil {
 		t.Fatal(err)
 	}
-	env := map[string]string{"WARD_TOKEN": "given", "WARD_KID": "static", "WARD_KEY_FILE": writeText(t, pemOf(t, static)), "WARD_ACCESS_TOKEN": "access",
-		"WARD_AGENT_KEY_FILE": writeText(t, pemOf(t, agent)), "WARD_DELEGATION_FILE": writeText(t, delegation), "WARD_SIGNER": strings.Join(m.signer, " ")}
+	env := map[string]string{"WARD_TOKEN": "given", "WARD_KID": "static", "WARD_KEY_FILE": writeText(t, wardtest.PemOf(t, static)), "WARD_ACCESS_TOKEN": "access",
+		"WARD_AGENT_KEY_FILE": writeText(t, wardtest.PemOf(t, agent)), "WARD_DELEGATION_FILE": writeText(t, delegation), "WARD_SIGNER": strings.Join(m.signer, " ")}
 	ed25519 := keytest.WriteEd25519PEM(t, filepath.Join(t.TempDir(), "ed.key"))
 	exit := func(code string) []string { return []string{"sh", "-c", "echo said " + code + " >&2; exit " + code} }
 	var said strings.Builder

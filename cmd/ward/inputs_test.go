@@ -17,7 +17,9 @@ import (
 	"testing"
 
 	"go.majorcontext.com/motte/client"
+
 	"go.majorcontext.com/ward/internal/runner"
+	"go.majorcontext.com/ward/internal/wardtest"
 	"go.majorcontext.com/ward/runnerdiff"
 	"go.majorcontext.com/ward/wardapi"
 )
@@ -37,8 +39,8 @@ func (r *fakeRunner) prove(p *wardProc, n int) []string {
 			r.t.Fatalf("request %+v: a commit has another tree", req)
 		}
 		dir := r.t.TempDir()
-		grant := func(context.Context) (string, error) { return r.h.motte.ReadGrant(r.t, r.h.repo), nil }
-		if err := (runner.MotteFetcher{URL: r.h.motte.URL}).Fetch(r.t.Context(), req, grant, dir); err != nil {
+		grant := func(context.Context) (string, error) { return r.h.Motte.ReadGrant(r.t, r.h.Repo), nil }
+		if err := (runner.MotteFetcher{URL: r.h.Motte.URL}).Fetch(r.t.Context(), req, grant, dir); err != nil {
 			r.t.Fatal(err)
 		}
 		cmd := exec.Command(req.Check.Run[0], req.Check.Run[1:]...)
@@ -56,16 +58,16 @@ func (r *fakeRunner) prove(p *wardProc, n int) []string {
 }
 
 func (h *harness) projects(file string) string {
-	h.t.Helper()
-	base := h.commitOn(h.mainTip(), map[string]string{"lib/l.txt": "good\n", "app/a.txt": "a\n", "site/s.txt": "s\n", ".ward/checks.json": file}, "seed")
-	h.push("main", base, false)
+	h.T.Helper()
+	base := h.CommitOn(h.mainTip(), map[string]string{"lib/l.txt": "good\n", "app/a.txt": "a\n", "site/s.txt": "s\n", ".ward/checks.json": file}, "seed")
+	h.Push("main", base, false)
 	h.protectMain()
 	return base
 }
 
 func TestProjectsThatShareARepositoryRunOnlyTheChecksThatALandCanAffect(t *testing.T) {
 	h, run := newLandHarness(t), newRunner(t)
-	p := h.startWard(wardOpts{noMirror: true, runner: run})
+	p := h.startWard(wardtest.Opts{NoMirror: true, Runner: run})
 	base := h.projects(threeProjects)
 	h.branchFrom(base, "feature/prime", "README", "r\n")
 	prime := h.postLand(p, "main", "feature/prime", nil)
@@ -73,7 +75,7 @@ func TestProjectsThatShareARepositoryRunOnlyTheChecksThatALandCanAffect(t *testi
 		t.Fatalf("the first land ran %v", got)
 	}
 	h.awaitLand(p, prime.ID, "landed")
-	h.hist.files[h.mainTip()] = h.with(base, "README", "r\n")
+	h.Hist.Files[h.mainTip()] = h.With(base, "README", "r\n")
 	for _, c := range []struct {
 		file, content string
 		want          []string
@@ -93,7 +95,7 @@ func TestProjectsThatShareARepositoryRunOnlyTheChecksThatALandCanAffect(t *testi
 				t.Errorf("a change of %s shows %+v, want a view that is reused unless it ran", c.file, ck)
 			}
 		}
-		h.hist.files[h.mainTip()] = files
+		h.Hist.Files[h.mainTip()] = files
 		if !slices.Equal(got, c.want) {
 			t.Errorf("a change of %s ran %v, want %v", c.file, got, c.want)
 		}
@@ -106,7 +108,7 @@ func TestProjectsThatShareARepositoryRunOnlyTheChecksThatALandCanAffect(t *testi
 }
 
 func (h *harness) provesWhatAChangeAddsAndNarrows(p *wardProc, run *fakeRunner) {
-	h.t.Helper()
+	h.T.Helper()
 	tip := h.mainTip()
 	for name, c := range map[string]struct{ file, want string }{
 		"drops-a-needed-input": {strings.TrimSuffix(strings.Replace(threeProjects, `"app","lib"`, `"app"`, 1), "}") + `,"unchecked":["lib"]}`, "app-test"},
@@ -117,48 +119,48 @@ func (h *harness) provesWhatAChangeAddsAndNarrows(p *wardProc, run *fakeRunner) 
 		run.prove(p, 1)
 		if got := h.awaitLand(p, l.ID, "failed"); got.Error.Code != "check_failed" || got.Error.Details["check"] != c.want ||
 			!slices.ContainsFunc(got.Checks, func(ck wardapi.LandCheck) bool { return ck.State == "fail" && ck.Tree == got.Error.Details["tree"] }) {
-			h.t.Errorf("%s: %+v, want a failure of %s on the tree of its check", name, got, c.want)
+			h.T.Errorf("%s: %+v, want a failure of %s on the tree of its check", name, got, c.want)
 		}
 	}
 }
 
 func (h *harness) coversEachDirectoryAndDeletesOneInTwoLands(p *wardProc, run *fakeRunner) {
-	h.t.Helper()
+	h.T.Helper()
 	tip := h.mainTip()
 	h.branchFrom(tip, "feature/new", "docs/d.txt", "d\n")
 	if l := h.awaitLand(p, h.postLand(p, "main", "feature/new", nil).ID, "failed"); l.Error.Code != "land_invalid" || !strings.Contains(l.Error.Message, `directory "docs"`) {
-		h.t.Fatalf("land = %+v", l.Error)
+		h.T.Fatalf("land = %+v", l.Error)
 	}
 	head, _, _ := strings.Cut(threeProjects, `	{"name":"site-test"`)
 	files := h.branchFiles(tip, "feature/move", map[string]string{".ward/checks.json": head + `],"unchecked":["site"]}`})
 	h.awaitLand(p, h.postLand(p, "main", "feature/move", nil).ID, "landed")
 	delete(files, "site/s.txt")
 	files[".ward/checks.json"] = head + "]}"
-	h.push("feature/delete", h.commitOn(h.mainTip(), files, "delete"), false)
+	h.Push("feature/delete", h.CommitOn(h.mainTip(), files, "delete"), false)
 	h.awaitLand(p, h.postLand(p, "main", "feature/delete", nil).ID, "landed")
 	if more := run.extra(); len(more) != 0 || !h.mainLacks("site/s.txt") {
-		h.t.Fatalf("the two lands ran %+v", more)
+		h.T.Fatalf("the two lands ran %+v", more)
 	}
 }
 
 func (h *harness) branchFiles(base, branch string, edits map[string]string) map[string]string {
-	h.t.Helper()
-	files := maps.Clone(h.hist.files[base])
+	h.T.Helper()
+	files := maps.Clone(h.Hist.Files[base])
 	maps.Copy(files, edits)
-	h.push(branch, h.commitOn(base, files, "edit"), false)
+	h.Push(branch, h.CommitOn(base, files, "edit"), false)
 	return files
 }
 
 func TestALandKeepsItsPassWhenTheLandBeforeItInTheTrainFailsInAnotherProject(t *testing.T) {
 	h, run := newLandHarness(t), newRunner(t)
-	p := h.startWard(wardOpts{noMirror: true, runner: run})
+	p := h.startWard(wardtest.Opts{NoMirror: true, Runner: run})
 	tip := h.projects(threeProjects)
 	h.branchFrom(tip, "feature/block", "site/1", "1\n")
 	h.branchFrom(tip, "feature/bad", "lib/l.txt", "broken\n")
 	h.branchFrom(tip, "feature/good", "site/2", "2\n")
 	block := h.postLand(p, "main", "feature/block", nil)
 	req := run.next()
-	h.push("feature/odd", h.commitOdd(tip, h.hist.files[tip], "100644 l.txt", "100664 l.txt"), false)
+	h.Push("feature/odd", h.commitOdd(tip, h.Hist.Files[tip], "100644 l.txt", "100664 l.txt"), false)
 	bad, good := h.postLand(p, "main", "feature/bad", nil), h.postLand(p, "main", "feature/good", nil)
 	odd := h.postLand(p, "main", "feature/odd", nil)
 	p.answer(req, "pass", "ok")
@@ -181,7 +183,7 @@ func TestALandKeepsItsPassWhenTheLandBeforeItInTheTrainFailsInAnotherProject(t *
 
 func TestATrainRunsNoEgressCommandOfALandThatHasNotLanded(t *testing.T) {
 	h, run := newLandHarness(t), newRunner(t)
-	p := h.startWard(wardOpts{noMirror: true, runner: run, egress: []string{"net"}})
+	p := h.startWard(wardtest.Opts{NoMirror: true, Runner: run, Egress: []string{"net"}})
 	base := h.seedChecked(unitChecks)
 	h.branchFrom(base, "feature/block", "b.txt", "b\n")
 	h.branchFrom(base, "feature/net", ".ward/checks.json", strings.TrimSuffix(unitChecks, "]}")+`,{"name":"net","egress":true,"run":["true"]}]}`)
@@ -209,44 +211,44 @@ func TestATrainRunsNoEgressCommandOfALandThatHasNotLanded(t *testing.T) {
 }
 
 func (h *harness) commitOdd(parent string, files map[string]string, old, odd string) string {
-	h.t.Helper()
-	objs, root := treeObjs(files)
-	i := slices.IndexFunc(objs, func(o gitObj) bool { return o.kind == "tree" && bytes.Contains(o.data, []byte(old)) })
-	tree := newObj("tree", bytes.Replace(objs[i].data, []byte(old), []byte(odd), 1))
-	from, _ := hex.DecodeString(objs[i].id)
-	to, _ := hex.DecodeString(tree.id)
-	root = newObj("tree", bytes.Replace(root.data, from, to, 1))
+	h.T.Helper()
+	objs, root := wardtest.TreeObjs(files)
+	i := slices.IndexFunc(objs, func(o wardtest.GitObj) bool { return o.Kind == "tree" && bytes.Contains(o.Data, []byte(old)) })
+	tree := wardtest.NewObj("tree", bytes.Replace(objs[i].Data, []byte(old), []byte(odd), 1))
+	from, _ := hex.DecodeString(objs[i].Id)
+	to, _ := hex.DecodeString(tree.Id)
+	root = wardtest.NewObj("tree", bytes.Replace(root.Data, from, to, 1))
 	who := "a <a@example.com> 1700000000 +0000"
-	c := newObj("commit", fmt.Appendf(nil, "tree %s\nparent %s\nauthor %s\ncommitter %s\n\nodd\n", root.id, parent, who, who))
+	c := wardtest.NewObj("commit", fmt.Appendf(nil, "tree %s\nparent %s\nauthor %s\ncommitter %s\n\nodd\n", root.Id, parent, who, who))
 	var put []client.Object
 	for _, o := range append(objs, tree, root, c) {
-		put = append(put, client.Object{Type: o.kind, Data: o.data})
+		put = append(put, client.Object{Type: o.Kind, Data: o.Data})
 	}
-	if _, err := h.hist.node.PutObjects(h.t.Context(), put); err != nil {
-		h.t.Fatal(err)
+	if _, err := h.Hist.Node.PutObjects(h.T.Context(), put); err != nil {
+		h.T.Fatal(err)
 	}
-	h.hist.files[c.id] = files
-	return c.id
+	h.Hist.Files[c.Id] = files
+	return c.Id
 }
 
 func TestALandWithViewsResumesAfterARestartListsItsRunsAndKeysADiffByTheView(t *testing.T) {
 	h, run := newLandHarness(t), newRunner(t)
-	p := h.startWard(wardOpts{noMirror: true, runner: run})
+	p := h.startWard(wardtest.Opts{NoMirror: true, Runner: run})
 	tip := h.projects(`{"checks":[{"name":"site-test","key":"diff","inputs":["site"],"run":["true"]}],"unchecked":["app","lib"]}`)
 	h.branchFiles(tip, "feature/x", map[string]string{"site/s.txt": "s2\n", "README": "r3\n"})
 	l := h.postLand(p, "main", "feature/x", nil)
 	req := run.next()
-	grant := func(context.Context) (string, error) { return h.motte.ReadGrant(t, h.repo), nil }
-	diff, err := (runner.MotteFetcher{URL: h.motte.URL}).Diff(t.Context(), req, grant, runnerdiff.Default)
+	grant := func(context.Context) (string, error) { return h.Motte.ReadGrant(t, h.Repo), nil }
+	diff, err := (runner.MotteFetcher{URL: h.Motte.URL}).Diff(t.Context(), req, grant, runnerdiff.Default)
 	if err != nil || !strings.Contains(string(diff), "site/s.txt") || strings.Contains(string(diff), "README") {
 		t.Fatalf("diff of the view = %q, %v", diff, err)
 	}
 	h.awaitLand(p, l.ID, "checking")
-	p.stop()
-	p = h.startWard(wardOpts{noMirror: true, runner: run})
+	p.Stop()
+	p = h.startWard(wardtest.Opts{NoMirror: true, Runner: run})
 	p.answer(req, "pass", "ok")
 	h.awaitLand(p, l.ID, "landed")
-	_, page := p.list(h.landToken(h.repo), "/v1/lands/"+l.ID+"/checks")
+	_, page := p.list(h.landToken(h.Repo), "/v1/lands/"+l.ID+"/checks")
 	if !slices.Contains(fields(page.Items, "request_id"), req.RequestID) || len(run.extra()) != 0 {
 		t.Fatalf("runs of the land = %+v, want %s in them", page.Items, req.RequestID)
 	}
@@ -254,7 +256,7 @@ func TestALandWithViewsResumesAfterARestartListsItsRunsAndKeysADiffByTheView(t *
 
 func TestALandWithInputsSaysWhenTheKeyOfWardCannotStoreAView(t *testing.T) {
 	h, run := newLandHarness(t), newRunner(t)
-	target, _ := url.Parse(h.motte.URL)
+	target, _ := url.Parse(h.Motte.URL)
 	rp := httputil.NewSingleHostReverseProxy(target)
 	motte := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if strings.HasPrefix(r.URL.Path, "/v1/vcs/packs/") {
@@ -265,7 +267,7 @@ func TestALandWithInputsSaysWhenTheKeyOfWardCannotStoreAView(t *testing.T) {
 		rp.ServeHTTP(w, r)
 	}))
 	t.Cleanup(motte.Close)
-	p := h.startWard(wardOpts{noMirror: true, runner: run, env: map[string]string{"WARD_MOTTE_URL": motte.URL}})
+	p := h.startWard(wardtest.Opts{NoMirror: true, Runner: run, Env: map[string]string{"WARD_MOTTE_URL": motte.URL}})
 	base := h.seedChecked(threeProjects)
 	h.branchFrom(base, "feature/x", "lib/l.txt", "good\n")
 	refused := func(l landState) {
@@ -293,7 +295,7 @@ func TestALandWithInputsSaysWhenTheKeyOfWardCannotStoreAView(t *testing.T) {
 	pass(h.postLand(p, "main", "feature/whole", nil))
 
 	tip := h.mainTip()
-	h.hist.files[tip] = files
+	h.Hist.Files[tip] = files
 	h.branchFrom(tip, "feature/block", "b.txt", "b\n")
 	h.branchFrom(tip, "feature/plain", "c.txt", "c\n")
 	h.branchFrom(tip, "feature/adds", ".ward/checks.json", threeProjects)

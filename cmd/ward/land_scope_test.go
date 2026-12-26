@@ -11,6 +11,8 @@ import (
 	"testing"
 
 	"go.majorcontext.com/motte/grant"
+
+	"go.majorcontext.com/ward/internal/wardtest"
 )
 
 // scopedMotte stands before a motte. It refuses a grant whose scope the key of ward lacks, as motte does. When newer, it
@@ -27,15 +29,15 @@ type scopedMotte struct {
 }
 
 func newScopedMotte(h *harness, newer bool, scopes, last []grant.Scope) *scopedMotte {
-	m := &scopedMotte{front: newFront(h.t), newer: newer, scopes: scopes, last: last}
-	m.at(h.motte.URL)
+	m := &scopedMotte{front: newFront(h.T), newer: newer, scopes: scopes, last: last}
+	m.at(h.Motte.URL)
 	refuse := func(w http.ResponseWriter, status int, code, message string) bool {
 		w.WriteHeader(status)
 		_, _ = fmt.Fprintf(w, `{"error":{"code":%q,"message":%q}}`, code, message)
 		return true
 	}
 	gate := func(w http.ResponseWriter, r *http.Request) bool {
-		c := seenGrant{r.Method, r.URL.Path, strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")}.claims(h.t)
+		c := wardtest.SeenGrant{Method: r.Method, Path: r.URL.Path, Token: strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")}.Claims(h.T)
 		name, isRepo := strings.CutPrefix(r.URL.EscapedPath(), "/v1/repos/")
 		name, isRefs := strings.CutSuffix(name, "/protected-refs")
 		m.mu.Lock()
@@ -57,7 +59,7 @@ func newScopedMotte(h *harness, newer bool, scopes, last []grant.Scope) *scopedM
 			if repo, _ := url.PathUnescape(name); repo != c.Repo {
 				return refuse(w, http.StatusForbidden, "vcs_repo_forbidden", "the repository is not readable")
 			}
-			r.Header.Set("Authorization", "Bearer "+h.motte.OperatorGrant(h.t))
+			r.Header.Set("Authorization", "Bearer "+h.Motte.OperatorGrant(h.T))
 		}
 		return false
 	}
@@ -90,17 +92,17 @@ func TestLandNeedsOperatorAtMotteOnlyForAnOlderMotte(t *testing.T) {
 			h := newLandHarness(t)
 			h.branchFrom(h.seedMain(), "feature/x", "c.txt", "c\n")
 			m := newScopedMotte(h, c.newer, c.scopes, c.last)
-			p := h.startWard(wardOpts{noMirror: true, env: map[string]string{"WARD_MOTTE_URL": m.URL, "WARD_HOMES": homesOf(h, "east", "https://east.example.test", mustGenerate(t))}})
+			p := h.startWard(wardtest.Opts{NoMirror: true, Env: map[string]string{"WARD_MOTTE_URL": m.URL, "WARD_HOMES": homesOf(h, "east", "https://east.example.test", wardtest.MustGenerate(t))}})
 			body := h.landBody("feature/x", map[string]any{"delete_branch": true})
 			switch c.repo {
 			case "deleted":
-				_, err := h.operatorClient().DeleteRepo(t.Context(), h.repoPath)
+				_, err := h.OperatorClient().DeleteRepo(t.Context(), h.RepoPath)
 				must(t, err)
 			case "unknown":
 				repo := "native:repo_" + strings.Repeat("A", 26)
-				body, h.repo = []byte(strings.Replace(string(body), h.repo, repo, 1)), repo
+				body, h.Repo = []byte(strings.Replace(string(body), h.Repo, repo, 1)), repo
 			}
-			code, out := p.do("POST", "/v1/lands", h.landToken(h.repo), body, map[string]string{})
+			code, out := p.Do("POST", "/v1/lands", h.landToken(h.Repo), body, map[string]string{})
 			if code != c.want {
 				t.Fatalf("land = %d %s, want %d", code, out, c.want)
 			}

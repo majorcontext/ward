@@ -1,4 +1,4 @@
-package main
+package wardtest
 
 import (
 	"bufio"
@@ -29,7 +29,7 @@ import (
 // or a push of the mirror starts the one process of its own git client and no server process. Fetch speaks protocol
 // version 2, as git does by default; push speaks version 0, as git does.
 func (r *remote) serveGit(w http.ResponseWriter, req *http.Request) {
-	sto := filesystem.NewStorage(osfs.New(r.dir), cache.NewObjectLRUDefault())
+	sto := filesystem.NewStorage(osfs.New(r.Dir), cache.NewObjectLRUDefault())
 	svc := path.Base(req.URL.Path)
 	advertise := strings.HasSuffix(req.URL.Path, "/info/refs")
 	if advertise {

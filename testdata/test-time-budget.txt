@@ -12,11 +12,11 @@ calibrate 0.055
 count internal/seamcheck processes 2
 leaf 10
 package default 10
-# cmd/ward holds the end-to-end tests of the land train, the mirror and the seed. They run a real motte test server and
-# git. The CPU bounds the package, and the number of lands is its cost: a land takes about 0.23 s of CPU with -race, and a
-# start of ward 0.03 s. More than two parallel tests for each CPU do not make it faster.
-# On four processors the package takes about 14 s. A CI runner took 17.3 s for tests that take 15 s there, and the
-# calibration called that runner fast, so it got no allowance. The number leaves room for such a runner.
+# cmd/ward holds the end-to-end tests of the land train, and internal/serve those of the mirror and the seed. They run a
+# real motte test server and git. The CPU bounds both packages, and the number of lands is the cost of cmd/ward: a land takes
+# about 0.23 s of CPU with -race, and a start of ward 0.03 s. More than two parallel tests for each CPU do not make them faster.
+# A CI runner can take a third more time than another one for the same code, and the calibration does not always see that, so
+# cmd/ward gets no less than 18 and new end-to-end tests of the mirror go to internal/serve.
 package cmd/ward 18
 # The container and gvisor suites start a container for each case and pull the test image once. A run of the two takes a few seconds with a warm image.
 package internal/runner/sandbox/container 40

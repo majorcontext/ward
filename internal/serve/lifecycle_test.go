@@ -1,4 +1,4 @@
-package main
+package serve_test
 
 import (
 	"context"
@@ -7,6 +7,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"go.majorcontext.com/ward/internal/wardtest"
 )
 
 type recorder struct {
@@ -15,7 +17,7 @@ type recorder struct {
 	stops  []string
 }
 
-func (s *recorder) observe(inject func(name string) error) hook {
+func (s *recorder) observe(inject func(name string) error) func(event, name string) error {
 	return func(event, name string) error {
 		s.mu.Lock()
 		defer s.mu.Unlock()
@@ -46,12 +48,13 @@ func TestEveryStartStepThatFailsOrIsCancelledStopsWhatStartedInReverse(t *testin
 					if mirror {
 						h = newHarness(t)
 					} else {
-						h = newLandHarness(t)
+						t.Parallel()
+						h = &harness{wardtest.NewLand(t)}
 					}
 					parent, cancel := context.WithCancel(t.Context())
 					defer cancel()
 					var rec recorder
-					p := h.startWard(wardOpts{noMirror: !mirror, noWait: true, failing: true, parent: parent, observe: rec.observe(func(n string) error {
+					p := h.StartWard(wardtest.Opts{NoMirror: !mirror, NoWait: true, Failing: true, Parent: parent, Observe: rec.observe(func(n string) error {
 						if n != name {
 							return nil
 						}
@@ -62,18 +65,18 @@ func TestEveryStartStepThatFailsOrIsCancelledStopsWhatStartedInReverse(t *testin
 						return errInjected
 					})})
 					select {
-					case <-p.ended:
+					case <-p.Ended:
 					case <-time.After(20 * time.Second): //lint:allow wallclock a wait on a goroutine that no bubble holds
 						t.Fatal("ward did not end")
 					}
-					p.stop()
+					p.Stop()
 					rec.mu.Lock()
 					defer rec.mu.Unlock()
-					if mode == "error" && !errors.Is(p.err, errInjected) {
-						t.Fatalf("ward ended with %v, want the injected error", p.err)
+					if mode == "error" && !errors.Is(p.Err, errInjected) {
+						t.Fatalf("ward ended with %v, want the injected error", p.Err)
 					}
-					if mode == "cancel" && p.err != nil {
-						t.Fatalf("ward ended with %v after a cancel", p.err)
+					if mode == "cancel" && p.Err != nil {
+						t.Fatalf("ward ended with %v after a cancel", p.Err)
 					}
 					reverse := func(n []string) []string { n = slices.Clone(n); slices.Reverse(n); return n }
 					failed := reverse(rec.starts[:len(rec.starts)-1])
@@ -81,7 +84,7 @@ func TestEveryStartStepThatFailsOrIsCancelledStopsWhatStartedInReverse(t *testin
 						mode == "cancel" && !slices.Equal(rec.stops, failed) && !slices.Equal(rec.stops, reverse(rec.starts)) {
 						t.Fatalf("starts %v, stops %v: every component that started must stop, last first", rec.starts, rec.stops)
 					}
-					if !h.view.closed.Load() {
+					if !h.View.Closed.Load() {
 						t.Fatal("the listener is still open")
 					}
 				})
