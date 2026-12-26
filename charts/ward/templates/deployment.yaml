@@ -2,9 +2,11 @@
 {{- $kid := required "motte.kid is required" .Values.motte.kid -}}
 {{- $keySecret := required "motte.keySecret.name is required" .Values.motte.keySecret.name -}}
 {{- if and .Values.trustedKeys .Values.trustedKeysSecret.name }}{{ fail "set at most one of trustedKeys and trustedKeysSecret.name" }}{{ end -}}
-{{- if .Values.mirrors -}}
-{{- $_ := required "publicUrl is required when mirrors is not empty" .Values.publicUrl -}}
-{{- $_ := required "hookSecret.name is required when mirrors is not empty" .Values.hookSecret.name -}}
+{{- if not (has .Values.mirrorEvents (list "subscription" "poll")) }}{{ fail "mirrorEvents must be subscription or poll" }}{{ end -}}
+{{- $hook := and .Values.mirrors (eq .Values.mirrorEvents "subscription") -}}
+{{- if $hook -}}
+{{- $_ := required "publicUrl is required when mirrors is not empty and mirrorEvents is subscription" .Values.publicUrl -}}
+{{- $_ := required "hookSecret.name is required when mirrors is not empty and mirrorEvents is subscription" .Values.hookSecret.name -}}
 {{- end -}}
 apiVersion: apps/v1
 kind: Deployment
@@ -72,11 +74,15 @@ spec:
             - name: WARD_HOMES
               value: {{ include "ward.homes" . | quote }}
             {{- end }}
-            {{- if .Values.mirrors }}
+            {{- if $hook }}
             - name: WARD_PUBLIC_URL
               value: {{ .Values.publicUrl | quote }}
             - name: WARD_HOOK_SECRET_FILE
               value: /var/run/ward/hook/secret
+            {{- end }}
+            {{- if .Values.mirrors }}
+            - name: WARD_MIRROR_EVENTS
+              value: {{ .Values.mirrorEvents | quote }}
             - name: WARD_MIRRORS
               value: {{ include "ward.mirrors" . | quote }}
             {{- end }}
@@ -147,7 +153,7 @@ spec:
             - name: motte-key
               mountPath: /var/run/ward/motte
               readOnly: true
-            {{- if .Values.mirrors }}
+            {{- if $hook }}
             - name: hook-secret
               mountPath: /var/run/ward/hook
               readOnly: true
@@ -172,7 +178,7 @@ spec:
             items:
               - key: {{ .Values.motte.keySecret.key }}
                 path: key
-        {{- if .Values.mirrors }}
+        {{- if $hook }}
         - name: hook-secret
           secret:
             secretName: {{ .Values.hookSecret.name }}

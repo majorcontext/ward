@@ -2,6 +2,7 @@ package mirror
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"time"
 
@@ -24,6 +25,8 @@ type MotteConfig struct {
 type motteSigner struct {
 	cfg    MotteConfig
 	grants *mottegrant.Cache
+	// polls refuses every operator grant.
+	polls bool
 }
 
 func (m motteSigner) client(scope grant.Scope, repo string) *client.Client {
@@ -34,7 +37,12 @@ func (m motteSigner) source(scope grant.Scope, repo string, refs ...string) func
 	return m.grants.Source(scope, repo, "ward", refs...)
 }
 
+var errPolls = errors.New("ward uses no operator grant while it polls")
+
 func (m motteSigner) operator() *client.Client {
+	if m.polls {
+		return client.New(m.cfg.URL, func(context.Context) (string, error) { return "", errPolls }, client.WithBudget(callBudget))
+	}
 	return m.client(grant.ScopeOperator, "")
 }
 

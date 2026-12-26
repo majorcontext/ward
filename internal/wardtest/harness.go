@@ -260,6 +260,12 @@ func New(t *testing.T) *Harness {
 	return Build(t, startMotte(t), newRemote(t))
 }
 
+// NewDelivering is a harness with a motte that delivers its events to the subscriptions by itself.
+func NewDelivering(t *testing.T) *Harness {
+	t.Helper()
+	return Build(t, startMotte(t, testserver.WithRun()), newRemote(t))
+}
+
 // NewLand is a harness for a test that needs no mirror. It shares the one motte of the package and makes no remote.
 // Each test has a repository of its own on that motte, and no such test reads the events of motte or its subscriptions.
 func NewLand(t *testing.T) *Harness {

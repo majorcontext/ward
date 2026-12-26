@@ -55,14 +55,17 @@ resource "google_monitoring_alert_policy" "ready" {
 locals {
   metric_prefix = replace(var.name, "-", "_")
 
-  events = {
+  events = merge({
     count_read   = "Minutes in which ward_checks_waiting was read."
     check_waits  = "Minutes in which a check had waited for 10 minutes or more."
     backup_fresh = "Minutes in which the last complete backup was younger than 26 hours."
-  }
+    }, length(var.mirrors) == 0 ? {} : {
+    events_read  = "Minutes in which each mirrored repository was read to its newest event less than 60 seconds ago."
+    mirror_fresh = "Minutes in which no change waited for its mirror for 25 minutes or more."
+  })
 
   # An event that never happened writes no point, so a query counts an empty answer as 0.
-  event_alerts = {
+  event_alerts = merge({
     check_waits = {
       name  = "a check waits"
       text  = "A check has waited for 10 minutes or more"
@@ -79,7 +82,18 @@ locals {
       text  = "No complete backup is known that is younger than 26 hours"
       query = "(sum(increase(${local.event_metric.backup_fresh}[10m])) or vector(0)) < 1"
     }
-  }
+    }, length(var.mirrors) == 0 ? {} : {
+    events_read = {
+      name  = "events of motte not read"
+      text  = "A mirrored repository was not read to its newest event for 5 minutes"
+      query = "(sum(increase(${local.event_metric.events_read}[5m])) or vector(0)) < 1"
+    }
+    mirror_fresh = {
+      name  = "mirror behind"
+      text  = "A change waits for its mirror for 30 minutes, or its age is unknown"
+      query = "(sum(increase(${local.event_metric.mirror_fresh}[5m])) or vector(0)) < 1"
+    }
+  })
 
   event_metric = { for event, _ in local.events : event => "logging_googleapis_com:user_${local.metric_prefix}_${event}{monitored_resource=\"global\"}" }
 }

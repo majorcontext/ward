@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"go.majorcontext.com/motte/grant"
 	"go.majorcontext.com/motte/meta"
 	"go.majorcontext.com/motte/signing"
 
@@ -538,6 +539,7 @@ func TestConfigRefusesWhatTheSpecificationRefuses(t *testing.T) {
 		"missing data dir":      {map[string]string{"WARD_DATA_DIR": ""}, "WARD_DATA_DIR"},
 		"short key":             {map[string]string{"WARD_MOTTE_KEY_FILE": short}, "WARD_MOTTE_KEY_FILE"},
 		"unknown trusted scope": {map[string]string{"WARD_TRUSTED_KEYS": `[{"kid":"c","key":"` + sk.Public().String() + `","scopes":["merge"]}]`}, "merge"},
+		"unknown event source":  {map[string]string{"WARD_MIRROR_EVENTS": "webhook"}, "WARD_MIRROR_EVENTS"},
 		"mirror without url":    {map[string]string{"WARD_MIRRORS": mirrors}, "WARD_PUBLIC_URL"},
 		"short hook secret":     {map[string]string{"WARD_MIRRORS": mirrors, "WARD_PUBLIC_URL": "http://w", "WARD_HOOK_SECRET_FILE": write("s", "short")}, "WARD_HOOK_SECRET_FILE"},
 		"bad budget":            {map[string]string{"WARD_CLONE_DISK_BUDGET": "-1"}, "WARD_CLONE_DISK_BUDGET"},
@@ -607,5 +609,64 @@ func TestMirrorDeletesClonesOfMirrorsThatAreNoLongerConfigured(t *testing.T) {
 	h.WaitFor("the batch", func() bool { return h.Count("batch") > 0 && h.Remote.Tip("refs/heads/feature/a") == c1 })
 	if _, err := os.Stat(stray); err == nil {
 		t.Fatal("the clone of an unconfigured repository is still there")
+	}
+}
+
+func TestMirrorChangesFromTheSubscriptionToPollingAndBackWithoutALostChange(t *testing.T) {
+	t.Parallel()
+	h := &harness{wardtest.NewDelivering(t)}
+	h.Remote.LogPushes()
+	change := func(content string) string {
+		c := h.Commit("a.txt", content)
+		h.Push("feature/a", c, false)
+		return c
+	}
+	p := h.StartWard(wardtest.Opts{})
+	c1 := change("1")
+	h.waitTip("feature/a", c1)
+	p.Stop()
+	c2 := change("2")
+	clock := wardtest.NewFakeClock(func() { h.Note("timer", "") })
+	p = h.StartWard(wardtest.Opts{Clock: clock, Proxied: true, Env: map[string]string{
+		"WARD_MIRROR_EVENTS": "poll", "WARD_PUBLIC_URL": "", "WARD_HOOK_SECRET_FILE": ""}})
+	arrives := func(commit string) {
+		h.WaitFor("the read of "+commit, func() bool {
+			clock.Advance(12 * time.Second)
+			return h.Remote.Tip("refs/heads/feature/a") == commit
+		})
+	}
+	arrives(c2)
+	c3 := change("3")
+	arrives(c3)
+	if subs, err := h.OperatorClient().Subscriptions(t.Context()); err != nil || len(subs) != 1 {
+		t.Fatalf("subscriptions = %v, %v; want the one of the earlier time", subs, err)
+	}
+	if code, _ := p.Do("POST", "/v1/hooks/motte", "", []byte("{}"), nil); code != http.StatusNotFound {
+		t.Errorf("the receiver answered %d while ward polls", code)
+	}
+	reconciles := h.Count("reconcile")
+	if code, _ := p.Do("POST", "/v1/mirrors/reset", h.Token(token.ScopeOperator, ""), nil, nil); code != http.StatusAccepted {
+		t.Errorf("reset answered %d", code)
+	}
+	h.WaitFor("the reconcile of the reset", func() bool {
+		clock.Advance(12 * time.Second)
+		return h.Count("reconcile") > reconciles
+	})
+	p.Stop()
+	for _, g := range h.Grants {
+		if g.Claims(t).Scope == grant.ScopeOperator {
+			t.Errorf("%s %s used an operator grant while ward polls", g.Method, g.Path)
+		}
+	}
+
+	c4 := change("4")
+	h.StartWard(wardtest.Opts{})
+	h.waitTip("feature/a", c4)
+	c5 := change("5")
+	h.waitTip("feature/a", c5)
+	for i, c := range []string{c1, c2, c3, c4, c5} {
+		if n := strings.Count(h.Remote.PushLog(), " "+c+" "); n != 1 {
+			t.Errorf("change %d was pushed %d times", i+1, n)
+		}
 	}
 }

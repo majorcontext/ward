@@ -72,6 +72,19 @@ jobs:
           ! helm template ward charts/ward -f charts/ward/ci/no-mirrors.yaml --set 'mirrors[0].name=m' --set 'mirrors[0].repo=native:r' --set 'mirrors[0].remote=https://h/r.git' --set 'mirrors[0].refs={main}' --set publicUrl=http://w --set hookSecret.name=h
       - run: |
           ! helm template ward charts/ward -f charts/ward/ci/values.yaml --set trustedKeysSecret.name=x
+      - run: |
+          helm template ward charts/ward -f charts/ward/ci/values.yaml > subscription.yaml
+          grep -A1 WARD_MIRROR_EVENTS subscription.yaml | grep -q '"subscription"'
+          grep -q WARD_PUBLIC_URL subscription.yaml
+          grep -q 'secretName: ward-hook' subscription.yaml
+          ! helm template ward charts/ward -f charts/ward/ci/values.yaml --set hookSecret.name=
+      - run: |
+          helm template ward charts/ward -f charts/ward/ci/values.yaml --set mirrorEvents=poll --set hookSecret.name= --set publicUrl= > poll.yaml
+          grep -A1 WARD_MIRROR_EVENTS poll.yaml | grep -q '"poll"'
+          grep -q WARD_MIRRORS poll.yaml
+          ! grep -Eq 'WARD_PUBLIC_URL|WARD_HOOK_SECRET_FILE|hook-secret' poll.yaml
+      - run: |
+          ! helm template ward charts/ward -f charts/ward/ci/values.yaml --set mirrorEvents=webhook
 
   tofu:
     runs-on: ubuntu-latest

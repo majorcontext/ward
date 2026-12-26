@@ -113,8 +113,8 @@ variable "secret_names" {
   description = "Names of more secrets of the server. The module makes each one empty, and the server reads it from the file /secrets/NAME."
 
   validation {
-    condition     = alltrue([for n in var.secret_names : can(regex("^[a-z][a-z0-9-]{0,40}$", n)) && !contains(["motte-key", "hook-secret", "backup-key"], n)])
-    error_message = "A name takes lowercase letters, digits and hyphens, and motte-key, hook-secret and backup-key belong to the module."
+    condition     = alltrue([for n in var.secret_names : can(regex("^[a-z][a-z0-9-]{0,40}$", n)) && !contains(["motte-key", "backup-key"], n)])
+    error_message = "A name takes lowercase letters, digits and hyphens, and motte-key and backup-key belong to the module."
   }
 }
 
@@ -127,7 +127,7 @@ variable "environment" {
     condition = alltrue([for k, v in var.environment :
       can(regex("^(WARD|OTEL)_[A-Z0-9_]+$", k)) && !startswith(k, "WARD_RUNNER_") && !strcontains(v, "\n") && !contains([
         "WARD_LISTEN", "WARD_DATA_DIR", "WARD_STATE_FILE", "WARD_MOTTE_URL", "WARD_MOTTE_KID", "WARD_MOTTE_KEY_FILE", "WARD_PUBLIC_URL",
-        "WARD_HOOK_SECRET_FILE", "WARD_TRUSTED_KEYS", "WARD_AUDIENCE", "WARD_MIRRORS", "WARD_RUNNERS", "WARD_CLONE_DISK_BUDGET",
+        "WARD_HOOK_SECRET_FILE", "WARD_TRUSTED_KEYS", "WARD_AUDIENCE", "WARD_MIRRORS", "WARD_MIRROR_EVENTS", "WARD_RUNNERS", "WARD_CLONE_DISK_BUDGET",
         "WARD_TLS_CERT", "WARD_TLS_KEY", "WARD_TOKEN",
       ], k)
     ])

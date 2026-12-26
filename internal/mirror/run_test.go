@@ -93,7 +93,7 @@ func TestASourceFailureDelaysNoDelete(t *testing.T) {
 			e := &Engine{store: st, syncer: &scripted{script: c.script}, remote: fakeremote.New(), clock: realClock{}, log: slog.New(slog.DiscardHandler),
 				motte: motteSigner{cfg: MotteConfig{URL: "http://motte", Kid: "k", Key: key}, grants: &mottegrant.Cache{Signer: mottegrant.Signer{Kid: "k", Key: key}}},
 				creds: map[string]gitcred.Credential{"m": passwordfile.Credential{User: "u", File: secret}}}
-			e.m = newMetrics(st, realClock{})
+			e.m = newMetrics(e)
 			e.run(t.Context(), Entry{Name: "m", Repo: "native:r", Remote: "https://remote"}, []*target{
 				{ref: Ref{Name: "update"}, git: "refs/heads/update", commit: "c1"},
 				{ref: Ref{Name: "gone"}, git: "refs/heads/gone"},
@@ -125,7 +125,7 @@ func TestAWholeCallErrorKeepsTheSourceFailures(t *testing.T) {
 	e := &Engine{store: st, syncer: &scripted{script: []step{denied}}, remote: fakeremote.New(), clock: realClock{}, log: slog.New(slog.DiscardHandler),
 		motte: motteSigner{cfg: MotteConfig{URL: "http://motte", Kid: "k", Key: key}, grants: &mottegrant.Cache{Signer: mottegrant.Signer{Kid: "k", Key: key}}},
 		creds: map[string]gitcred.Credential{"m": passwordfile.Credential{User: "u", File: secret}}}
-	e.m = newMetrics(st, realClock{})
+	e.m = newMetrics(e)
 	e.run(t.Context(), Entry{Name: "m", Repo: "native:r", Remote: "https://remote"}, []*target{
 		{ref: Ref{Name: "update"}, git: "refs/heads/update", commit: "c1"},
 		{ref: Ref{Name: "gone"}, git: "refs/heads/gone"},
@@ -137,14 +137,22 @@ func TestAWholeCallErrorKeepsTheSourceFailures(t *testing.T) {
 
 type failingWant struct{ Store }
 
-func (failingWant) RequestWant(context.Context, string, string, string, int64) error {
+func (failingWant) RequestWant(context.Context, string, string, string, int64, time.Time) error {
 	return errors.New("database unavailable")
 }
 
 func TestStartReturnsAStoreFailure(t *testing.T) {
 	t.Parallel()
-	e := &Engine{store: failingWant{}}
+	e := &Engine{store: failingWant{}, clock: realClock{}}
 	if err := e.Start(context.Background()); err == nil {
 		t.Fatal("Start hid the store failure: a service would serve with mirroring stopped")
+	}
+}
+
+func TestNoOperatorGrantIsSignedWhileWardPolls(t *testing.T) {
+	t.Parallel()
+	m := motteSigner{cfg: MotteConfig{URL: "http://motte.invalid"}, polls: true}
+	if _, err := m.operator().Subscriptions(t.Context()); !errors.Is(err, errPolls) {
+		t.Fatalf("operator call = %v, want a refusal before the request", err)
 	}
 }

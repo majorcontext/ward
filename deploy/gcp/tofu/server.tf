@@ -12,7 +12,7 @@ locals {
     scopes = ["runner", "check"]
   }]
 
-  secret_names = toset(concat(["motte-key"], length(var.mirrors) > 0 ? ["hook-secret"] : [], var.secret_names))
+  secret_names = toset(concat(["motte-key"], var.secret_names))
 
   server_environment = merge(var.environment, {
     WARD_LISTEN            = ":8080"
@@ -20,14 +20,13 @@ locals {
     WARD_MOTTE_URL         = var.motte_url
     WARD_MOTTE_KID         = var.motte_kid
     WARD_MOTTE_KEY_FILE    = "/secrets/motte-key"
-    WARD_PUBLIC_URL        = local.url
     WARD_AUDIENCE          = local.url
     WARD_TRUSTED_KEYS      = jsonencode(concat(var.trusted_keys, local.runner_keys))
     WARD_RUNNERS           = jsonencode(local.runners)
     WARD_CLONE_DISK_BUDGET = tostring(floor(var.state_disk_size_gb * 1024 * 1024 * 1024 / 2))
     }, length(var.mirrors) == 0 ? {} : {
-    WARD_MIRRORS          = jsonencode(var.mirrors)
-    WARD_HOOK_SECRET_FILE = "/secrets/hook-secret"
+    WARD_MIRRORS       = jsonencode(var.mirrors)
+    WARD_MIRROR_EVENTS = "poll"
   })
 
   module_environment = {

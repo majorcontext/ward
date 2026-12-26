@@ -4,13 +4,15 @@ package mirror
 import (
 	"context"
 	"errors"
+	"log/slog"
+	"slices"
+	"time"
+
 	"go.majorcontext.com/ward/internal/gitcred"
 	"go.majorcontext.com/ward/internal/gitremote"
 	"go.majorcontext.com/ward/internal/mottegrant"
 	"go.majorcontext.com/ward/internal/syncer"
 	"go.majorcontext.com/ward/internal/workflow"
-	"log/slog"
-	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
 
@@ -21,6 +23,16 @@ const (
 	hookPath = "/v1/hooks/motte"
 )
 
+// EventSource says how ward learns of the ref events of motte.
+type EventSource string
+
+const (
+	// EventsSubscription is the delivery of motte to the hook route of ward, with a catch-up. It needs the scope operator at motte.
+	EventsSubscription EventSource = "subscription"
+	// EventsPoll is a read of the events of each repository, with a read grant of that repository.
+	EventsPoll EventSource = "poll"
+)
+
 // Config is the configuration of the engine.
 type Config struct {
 	DataDir    string
@@ -28,6 +40,8 @@ type Config struct {
 	PublicURL  string
 	HookSecret []byte
 	Mirrors    []Entry
+	// Events is the event source. Empty means EventsSubscription.
+	Events EventSource
 	// GitHubAPI is the API base URL for the GitHub App credential. Empty means the default of the GitHub App credential.
 	GitHubAPI  string
 	DiskBudget int64
@@ -48,7 +62,7 @@ type Options struct {
 	Remote gitremote.Remote
 	Syncer syncer.Syncer
 	Drive  workflow.Factory
-	// Done is called after a unit of work ends: kind is batch, reconcile, catchup, reset, init, cleanup, seed or seed_refused, and mirror is empty
+	// Done is called after a unit of work ends: kind is batch, reconcile, catchup, read, reset, init, cleanup, seed or seed_refused, and mirror is empty
 	// for work that belongs to no mirror. It must not block.
 	Done func(kind, mirror string)
 }
@@ -67,6 +81,7 @@ type Engine struct {
 	entries map[string]Entry
 	creds   map[string]gitcred.Credential
 	driver  workflow.Handle
+	reads   *reads
 }
 
 // New builds an engine over a state store.
@@ -92,11 +107,12 @@ func New(cfg Config, store Store, opts Options) *Engine {
 	e := &Engine{
 		remote: opts.Remote, syncer: opts.Syncer,
 		cfg: cfg, store: store, clock: opts.Clock, log: opts.Logger, done: opts.Done,
-		motte:   motteSigner{cfg: cfg.Motte, grants: &mottegrant.Cache{Signer: mottegrant.Signer{Kid: cfg.Motte.Kid, Key: cfg.Motte.Key}}},
-		m:       newMetrics(store, opts.Clock),
+		motte:   motteSigner{cfg: cfg.Motte, grants: &mottegrant.Cache{Signer: mottegrant.Signer{Kid: cfg.Motte.Kid, Key: cfg.Motte.Key}}, polls: cfg.Events == EventsPoll},
+		reads:   &reads{start: opts.Clock.Now(), of: map[string]readState{}},
 		entries: map[string]Entry{},
 		creds:   map[string]gitcred.Credential{},
 	}
+	e.m = newMetrics(e)
 	e.driver = opts.Drive(workflow.Bound{Step: e.step, Pending: e.pending, Clock: opts.Clock, Log: opts.Logger})
 	for _, en := range cfg.Mirrors {
 		e.entries[en.Name] = en
@@ -116,6 +132,19 @@ func (e *Engine) Mirror(name string) (Entry, bool) {
 
 // Mirrors returns the entries in configuration order.
 func (e *Engine) Mirrors() []Entry { return e.cfg.Mirrors }
+
+// Polls reports whether ward reads the events itself, so that it serves no hook route.
+func (e *Engine) Polls() bool { return e.cfg.Events == EventsPoll }
+
+func (e *Engine) mirrorNames(repos ...string) []string {
+	var out []string
+	for _, en := range e.cfg.Mirrors {
+		if len(repos) == 0 || slices.Contains(repos, en.Repo) {
+			out = append(out, en.Name)
+		}
+	}
+	return out
+}
 
 func (e *Engine) notify(kind, mirror string) {
 	if e.done != nil {
@@ -183,7 +212,7 @@ func (e *Engine) reset(ctx context.Context, version int64) error {
 	if err != nil {
 		return err
 	}
-	if err := e.store.FinishReset(ctx, id, cursor, version); err != nil {
+	if err := e.store.FinishReset(ctx, id, cursor, version, e.mirrorNames(), e.clock.Now()); err != nil {
 		return err
 	}
 	e.signalAll()

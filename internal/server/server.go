@@ -96,8 +96,11 @@ func New(d Deps) *Server {
 	s.mux.HandleFunc("GET /health", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
 	s.mux.HandleFunc("GET /ready", s.ready)
 	s.mux.Handle("GET /metrics", promhttp.HandlerFor(d.Registry, promhttp.HandlerOpts{}))
-	s.mux.HandleFunc("POST "+hookRoute, s.hook)
-	s.mux.HandleFunc("POST "+hookRoute+"/reset", s.reset)
+	if d.Engine == nil || !d.Engine.Polls() {
+		s.mux.HandleFunc("POST "+hookRoute, s.hook)
+		s.mux.HandleFunc("POST "+hookRoute+"/reset", s.reset)
+	}
+	s.mux.HandleFunc("POST /v1/mirrors/reset", s.reset)
 	s.mux.HandleFunc("GET /v1/mirrors", s.listMirrors)
 	s.mux.HandleFunc("GET /v1/mirrors/{name}", s.getMirror)
 	s.mux.HandleFunc("POST /v1/mirrors/{name}/reconcile", s.reconcile)

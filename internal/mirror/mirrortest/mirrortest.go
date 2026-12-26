@@ -185,6 +185,21 @@ func Run(t *testing.T, newStore func(t *testing.T) mirror.Store) {
 			t.Fatalf("after SetPushed = %+v", got)
 		}
 	})
+	t.Run("a ref that a reconcile finds is as old as the oldest request, or as its own change", func(t *testing.T) {
+		s := newStore(t)
+		deliver(s, hit(1, 1, "older", "m"), at.Add(-time.Hour))
+		s.RequestWant(ctx, "m", mirror.WantReconcile, "", 0, at)
+		later := at.Add(time.Hour)
+		if err := s.Reconciled(ctx, "m", map[string]string{"new": "", "older": ""}, later, 1, 0); err != nil {
+			t.Fatal(err)
+		}
+		if got := refOf(t, s, "m", "new"); !got.DirtySince.Equal(at) || !got.NextAttempt.Equal(later) {
+			t.Fatalf("new ref = %+v", got)
+		}
+		if got := refOf(t, s, "m", "older"); !got.DirtySince.Equal(at.Add(-time.Hour)) {
+			t.Fatalf("older ref = %+v", got)
+		}
+	})
 	t.Run("the seed records a state, refs and a cleanup that removes them", func(t *testing.T) {
 		s := newStore(t)
 		if st, err := s.Seed(ctx, "m"); err != nil || st != "" {
@@ -250,6 +265,51 @@ func Run(t *testing.T, newStore func(t *testing.T) mirror.Store) {
 			t.Fatalf("n = %+v", n)
 		}
 	})
+	t.Run("the oldest change is the oldest dirty ref or open reconcile of the named mirrors", func(t *testing.T) {
+		s := newStore(t)
+		want := func(since time.Time, names ...string) {
+			t.Helper()
+			if got, err := s.OldestChange(ctx, names); err != nil || !got.Equal(since) {
+				t.Errorf("oldest change of %v = %v, %v; want %v", names, got, err, since)
+			}
+		}
+		s.RequestWant(ctx, "k", mirror.WantSeed, "", 0, at)
+		s.RequestWant(ctx, "m", mirror.WantReconcile, "", 0, at.Add(time.Hour))
+		deliver(s, hit(1, 1, "a", "n"), at.Add(time.Minute))
+		want(time.Time{})
+		want(time.Time{}, "k")
+		want(at.Add(time.Hour), "k", "m")
+		want(at.Add(time.Minute), "m", "n")
+		s.RecordPush(ctx, "n", "a", 1, "s", at)
+		want(time.Time{}, "n")
+	})
+	t.Run("a reader of the oldest change never sees a reconcile that is neither open nor dirty", func(t *testing.T) {
+		s := newStore(t)
+		s.RequestWant(ctx, "m", mirror.WantReconcile, "", 0, at)
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			for v := int64(1); v <= 50; v++ {
+				s.Reconciled(ctx, "m", map[string]string{"a": ""}, at, v, 0)
+				s.RequestWant(ctx, "m", mirror.WantReconcile, "", 0, at)
+				s.RecordPush(ctx, "m", "a", v, "s", at)
+			}
+		}()
+		for open := true; open; {
+			select {
+			case <-done:
+				open = false
+			default:
+			}
+			if got, err := s.OldestChange(ctx, []string{"m"}); err != nil || got.IsZero() {
+				<-done
+				t.Fatalf("oldest change = %v, %v", got, err)
+			}
+		}
+		if ws, _ := s.Wants(ctx); len(ws) != 1 || refOf(t, s, "m", "a").Dirty {
+			t.Fatalf("the writer did not take each step: wants = %+v", ws)
+		}
+	})
 	t.Run("a want keeps its version across retries and clears only at the version that a run saw", func(t *testing.T) {
 		s := newStore(t)
 		want := func() mirror.Want {
@@ -259,28 +319,32 @@ func Run(t *testing.T, newStore func(t *testing.T) mirror.Store) {
 			}
 			return ws[0]
 		}
-		s.RequestWant(ctx, "m", mirror.WantReconcile, "", 7)
+		s.RequestWant(ctx, "m", mirror.WantReconcile, "", 7, at)
 		s.DeferWant(ctx, "m", mirror.WantReconcile, 1, 2, at)
 		if w := want(); w.Version != 1 || w.Attempts != 2 || w.Tag != 7 || !w.NextAt.Equal(at) {
 			t.Fatalf("after a retry = %+v", w)
 		}
-		s.RequestWant(ctx, "m", mirror.WantReconcile, "", 0)
+		s.RequestWant(ctx, "m", mirror.WantReconcile, "", 0, at.Add(time.Hour))
 		s.DeferWant(ctx, "m", mirror.WantReconcile, 1, 5, at)
 		s.ClearWant(ctx, "m", mirror.WantReconcile, 1)
-		if w := want(); w.Version != 2 || w.Attempts != 0 || !w.NextAt.IsZero() {
-			t.Fatalf("a request after the read must survive a defer and a clear at the old version: %+v", w)
+		if w := want(); w.Version != 2 || w.Attempts != 0 || !w.NextAt.IsZero() || !w.Since.Equal(at) {
+			t.Fatalf("a request after the read must survive a defer and a clear at the old version, and keep the time of the first: %+v", w)
 		}
 		s.Reconciled(ctx, "m", nil, at, 2, 0)
 		s.DeferWant(ctx, "m", mirror.WantReconcile, 2, 1, at)
 		if ws, _ := s.Wants(ctx); len(ws) != 0 {
 			t.Fatalf("wants = %+v", ws)
 		}
+		s.RequestWant(ctx, "m", mirror.WantReconcile, "", 0, at.Add(time.Hour))
+		if w := want(); !w.Since.Equal(at.Add(time.Hour)) {
+			t.Fatalf("a request after a finished run = %+v", w)
+		}
 	})
 	t.Run("a reset writes only the service record and a mirror stores the epoch that it reconciled at", func(t *testing.T) {
 		s := newStore(t)
 		deliver(s, hit(1, 5, "main", "m"), at)
-		s.RequestWant(ctx, mirror.ServiceScope, mirror.WantReset, "", 0)
-		if err := s.FinishReset(ctx, "sub", "c", 1); err != nil {
+		s.RequestWant(ctx, mirror.ServiceScope, mirror.WantReset, "", 0, at)
+		if err := s.FinishReset(ctx, "sub", "c", 1, nil, at); err != nil {
 			t.Fatal(err)
 		}
 		svc, _ := s.Service(ctx)
@@ -299,7 +363,7 @@ func Run(t *testing.T, newStore func(t *testing.T) mirror.Store) {
 	t.Run("a finished seed is done and asks for a reconcile", func(t *testing.T) {
 		s := newStore(t)
 		s.DeferWant(ctx, "m", mirror.WantSeed, 0, 3, at)
-		if err := s.FinishSeed(ctx, "m"); err != nil {
+		if err := s.FinishSeed(ctx, "m", at); err != nil {
 			t.Fatal(err)
 		}
 		state, _ := s.Seed(ctx, "m")
@@ -349,6 +413,75 @@ func Run(t *testing.T, newStore func(t *testing.T) mirror.Store) {
 		}
 		if refs, _ := s.Refs(ctx, "m", "", 10); len(refs) != 1 {
 			t.Fatalf("the service write made a trigger: %+v", refs)
+		}
+	})
+	t.Run("a read cursor belongs to one repository and moves only from the value that a run saw", func(t *testing.T) {
+		s := newStore(t)
+		if ok, err := s.RecordRead(ctx, "a", "", "c1"); err != nil || ok {
+			t.Fatalf("a read without a cursor = %v, %v", ok, err)
+		}
+		if err := s.StartRead(ctx, "a", "c1", []string{"m", "n"}, at); err != nil {
+			t.Fatal(err)
+		}
+		if ws, _ := s.Wants(ctx); len(ws) != 2 || ws[0].Scope != "m" || ws[1].Scope != "n" || ws[0].Kind != mirror.WantReconcile || !ws[0].Since.Equal(at) {
+			t.Fatalf("wants = %+v, want a reconcile of each mirror", ws)
+		}
+		s.StartRead(ctx, "b", "b1", nil, at)
+		if ok, err := s.RecordRead(ctx, "a", "c1", "c2"); err != nil || !ok {
+			t.Fatalf("read = %v, %v", ok, err)
+		}
+		if ok, err := s.RecordRead(ctx, "a", "c1", "c3"); err != nil || ok {
+			t.Fatalf("a read from an old cursor = %v, %v", ok, err)
+		}
+		a, _ := s.ReadCursor(ctx, "a")
+		b, _ := s.ReadCursor(ctx, "b")
+		none, err := s.ReadCursor(ctx, "c")
+		if a != "c2" || b != "b1" || none != "" || err != nil {
+			t.Fatalf("cursors = %q, %q, %q, %v", a, b, none, err)
+		}
+	})
+	t.Run("a reset of the reads removes every cursor and clears only the request that it saw", func(t *testing.T) {
+		s := newStore(t)
+		s.StartRead(ctx, "a", "c1", nil, at)
+		s.RequestWant(ctx, mirror.ServiceScope, mirror.WantReset, "", 0, at)
+		s.RequestWant(ctx, mirror.ServiceScope, mirror.WantReset, "", 0, at)
+		for version, left := range []int{1, 1, 0} {
+			if err := s.ResetReads(ctx, int64(version)); err != nil {
+				t.Fatal(err)
+			}
+			c, _ := s.ReadCursor(ctx, "a")
+			if ws, _ := s.Wants(ctx); c != "" || len(ws) != left {
+				t.Fatalf("reset at version %d: cursor = %q, wants = %+v", version, c, ws)
+			}
+		}
+	})
+	t.Run("the event source changes with the state that belongs to it", func(t *testing.T) {
+		s := newStore(t)
+		source := func(want mirror.EventSource) {
+			t.Helper()
+			if svc, err := s.Service(ctx); err != nil || svc.Events != want {
+				t.Fatalf("service = %+v, %v; want source %q", svc, err, want)
+			}
+		}
+		source(mirror.EventsSubscription)
+		s.StartRead(ctx, "a", "of an earlier time", nil, at)
+		s.RequestWant(ctx, mirror.ServiceScope, mirror.WantCatchUp, "", 0, at)
+		s.RequestWant(ctx, mirror.ServiceScope, mirror.WantReset, "", 0, at)
+		s.RequestWant(ctx, "m", mirror.WantReconcile, "", 0, at)
+		if err := s.StartPolling(ctx, []string{"m", "k"}, at.Add(time.Hour)); err != nil {
+			t.Fatal(err)
+		}
+		source(mirror.EventsPoll)
+		c, _ := s.ReadCursor(ctx, "a")
+		if ws, _ := s.Wants(ctx); c != "" || len(ws) != 2 || ws[0].Scope != "k" || !ws[0].Since.Equal(at.Add(time.Hour)) || ws[1].Scope != "m" || !ws[1].Since.Equal(at) {
+			t.Fatalf("cursor = %q, wants = %+v; want the reconciles alone", c, ws)
+		}
+		if err := s.FinishReset(ctx, "sub", "c", 0, []string{"m", "n"}, at.Add(time.Hour)); err != nil {
+			t.Fatal(err)
+		}
+		source(mirror.EventsSubscription)
+		if ws, _ := s.Wants(ctx); len(ws) != 3 || !ws[1].Since.Equal(at) || !ws[2].Since.Equal(at.Add(time.Hour)) {
+			t.Fatalf("wants = %+v, want a reconcile of each mirror", ws)
 		}
 	})
 }

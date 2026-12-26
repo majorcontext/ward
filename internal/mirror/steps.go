@@ -15,7 +15,14 @@ const (
 	waitGuard               = time.Minute
 )
 
-func repoKey(repo string) workflow.Key { return workflow.Key("mirror:" + repo) }
+const (
+	repoPrefix = "mirror:"
+	readPrefix = "mirror-events:"
+)
+
+func repoKey(repo string) workflow.Key { return workflow.Key(repoPrefix + repo) }
+
+func readKey(repo string) workflow.Key { return workflow.Key(readPrefix + repo) }
 
 func (e *Engine) repos() []string {
 	var out []string
@@ -31,6 +38,9 @@ func (e *Engine) pending(context.Context) ([]workflow.Key, error) {
 	keys := []workflow.Key{serviceKey}
 	for _, repo := range e.repos() {
 		keys = append(keys, repoKey(repo))
+		if e.Polls() {
+			keys = append(keys, readKey(repo))
+		}
 	}
 	return keys, nil
 }
@@ -59,7 +69,10 @@ func (e *Engine) step(ctx context.Context, key workflow.Key) (workflow.Next, err
 	if key == serviceKey {
 		return e.serviceStep(ctx)
 	}
-	return e.repoStep(ctx, strings.TrimPrefix(string(key), "mirror:"))
+	if repo, ok := strings.CutPrefix(string(key), readPrefix); ok {
+		return e.readStep(ctx, repo)
+	}
+	return e.repoStep(ctx, strings.TrimPrefix(string(key), repoPrefix))
 }
 
 func next(did bool, now, at time.Time) workflow.Next {
@@ -105,7 +118,6 @@ func (e *Engine) serviceStep(ctx context.Context) (workflow.Next, error) {
 	}
 	svc := wantsOf(ws, ServiceScope)
 	var at time.Time
-	did := false
 	for _, kind := range []string{WantInit, WantReset, WantCatchUp} {
 		w, ok := svc[kind]
 		if !ok {
@@ -120,14 +132,14 @@ func (e *Engine) serviceStep(ctx context.Context) (workflow.Next, error) {
 			e.log.Warn("control step failed", "kind", kind, "attempt", w.Attempts+1, "error", Sanitize(err))
 			at = earliest(at, e.defer_(ctx, w))
 		} else {
-			did = true
-			continue
+			// The run can have changed the other requests, so the next step reads them again.
+			return next(true, now, at), nil
 		}
 		if kind == WantInit {
 			break
 		}
 	}
-	return next(did, now, at), nil
+	return next(false, now, at), nil
 }
 
 func (e *Engine) runService(ctx context.Context, w Want) error {
@@ -135,28 +147,62 @@ func (e *Engine) runService(ctx context.Context, w Want) error {
 	case WantInit:
 		return e.initialize(ctx, w)
 	case WantReset:
+		if e.Polls() {
+			return e.resetReads(ctx, w.Version)
+		}
 		return e.reset(ctx, w.Version)
+	}
+	if e.Polls() {
+		return e.store.ClearWant(ctx, ServiceScope, WantCatchUp, w.Version)
 	}
 	return e.catchUp(ctx, w.Version)
 }
 
 func (e *Engine) initialize(ctx context.Context, w Want) error {
-	if err := e.ensureSubscription(ctx); err != nil {
+	if err := e.prepareEvents(ctx); err != nil {
 		return err
 	}
-	if err := e.store.RequestWant(ctx, ServiceScope, WantBoot, "", 0); err != nil {
+	if err := e.store.RequestWant(ctx, ServiceScope, WantBoot, "", 0, e.clock.Now()); err != nil {
 		return err
 	}
-	if err := e.store.RequestWant(ctx, ServiceScope, WantCatchUp, "", 0); err != nil {
-		return err
+	if !e.Polls() {
+		if err := e.store.RequestWant(ctx, ServiceScope, WantCatchUp, "", 0, e.clock.Now()); err != nil {
+			return err
+		}
 	}
 	if err := e.store.ClearWant(ctx, ServiceScope, WantInit, w.Version); err != nil {
 		return err
 	}
 	e.signalAll()
+	if e.Polls() {
+		for _, repo := range e.repos() {
+			e.signal(ctx, readKey(repo))
+		}
+	}
 	e.signal(ctx, serviceKey)
 	e.notify("init", "")
 	return nil
+}
+
+// prepareEvents makes sure that motte has the subscription of ward. A change from poll skips events, so it is a Reset, and
+// that ends a Reset that was requested before.
+func (e *Engine) prepareEvents(ctx context.Context) error {
+	if e.Polls() {
+		return nil
+	}
+	svc, err := e.store.Service(ctx)
+	if err != nil {
+		return err
+	}
+	if svc.Events != EventsPoll {
+		return e.ensureSubscription(ctx)
+	}
+	ws, err := e.store.Wants(ctx)
+	if err != nil {
+		return err
+	}
+	e.log.Info("events: poll to subscription")
+	return e.reset(ctx, wantsOf(ws, ServiceScope)[WantReset].Version)
 }
 
 func (e *Engine) seedWanted(ctx context.Context, en Entry, known bool) (bool, error) {
@@ -181,6 +227,14 @@ func (e *Engine) repoStep(ctx context.Context, repo string) (workflow.Next, erro
 		return workflow.Next{}, err
 	}
 	boot := wantsOf(ws, ServiceScope)[WantBoot].Version
+	mayReconcile := true
+	if e.Polls() {
+		cursor, err := e.store.ReadCursor(ctx, repo)
+		if err != nil {
+			return workflow.Next{}, err
+		}
+		mayReconcile = cursor != ""
+	}
 	var at time.Time
 	did := false
 	for _, en := range e.cfg.Mirrors {
@@ -188,7 +242,7 @@ func (e *Engine) repoStep(ctx context.Context, repo string) (workflow.Next, erro
 			continue
 		}
 		mine := wantsOf(ws, en.Name)
-		worked, wait, err := e.mirrorStep(ctx, en, mine, svc.ResetEpoch, boot, now)
+		worked, wait, err := e.mirrorStep(ctx, en, mine, svc.ResetEpoch, boot, now, mayReconcile)
 		if err != nil {
 			return workflow.Next{}, err
 		}
@@ -198,7 +252,7 @@ func (e *Engine) repoStep(ctx context.Context, repo string) (workflow.Next, erro
 	return next(did, now, at), nil
 }
 
-func (e *Engine) mirrorStep(ctx context.Context, en Entry, mine map[string]Want, epoch, boot int64, now time.Time) (worked bool, at time.Time, err error) {
+func (e *Engine) mirrorStep(ctx context.Context, en Entry, mine map[string]Want, epoch, boot int64, now time.Time, mayReconcile bool) (worked bool, at time.Time, err error) {
 	known, err := e.store.HasMirror(ctx, en.Name)
 	if err != nil {
 		return false, at, err
@@ -253,7 +307,7 @@ func (e *Engine) mirrorStep(ctx context.Context, en Entry, mine map[string]Want,
 		return worked, at, err
 	}
 	rw, requested := mine[WantReconcile]
-	if requested || !known || mirrorEpoch < epoch {
+	if mayReconcile && (requested || !known || mirrorEpoch < epoch) {
 		if rw.NextAt.After(now) {
 			at = earliest(at, rw.NextAt)
 		} else {
@@ -288,7 +342,7 @@ func (e *Engine) seeded(ctx context.Context, en Entry, w Want, boot int64, at *t
 		return true
 	case errors.Is(err, errSeedRefused):
 		e.log.Warn("seed refused", "mirror", en.Name, "error", err.Error())
-		if err := e.store.RequestWant(ctx, en.Name, WantSeedRefused, err.Error(), boot); err != nil && ctx.Err() == nil {
+		if err := e.store.RequestWant(ctx, en.Name, WantSeedRefused, err.Error(), boot, e.clock.Now()); err != nil && ctx.Err() == nil {
 			e.log.Error("store a refused seed", "mirror", en.Name, "error", Sanitize(err))
 		}
 		e.m.seeds.WithLabelValues(en.Name, "refused").Inc()
@@ -302,16 +356,49 @@ func (e *Engine) seeded(ctx context.Context, en Entry, w Want, boot int64, at *t
 }
 
 func (e *Engine) Start(ctx context.Context) error {
-	if err := e.store.RequestWant(ctx, ServiceScope, WantInit, "", 0); err != nil {
+	if err := e.store.RequestWant(ctx, ServiceScope, WantInit, "", 0, e.clock.Now()); err != nil {
+		return err
+	}
+	if err := e.requestOpenReconciles(ctx); err != nil {
 		return err
 	}
 	return e.driver.Start(ctx)
 }
 
+// requestOpenReconciles stores the time from which a mirror waits for the reconcile that the state implies. It runs before ward
+// serves a request, so no scrape sees a change of the event source without its open reconciles.
+func (e *Engine) requestOpenReconciles(ctx context.Context) error {
+	svc, err := e.store.Service(ctx)
+	if err != nil {
+		return err
+	}
+	if e.Polls() && svc.Events != EventsPoll {
+		e.log.Info("events: subscription to poll")
+		return e.store.StartPolling(ctx, e.mirrorNames(), e.clock.Now())
+	}
+	changed := !e.Polls() && svc.Events == EventsPoll
+	for _, name := range e.mirrorNames() {
+		known, err := e.store.HasMirror(ctx, name)
+		if err != nil {
+			return err
+		}
+		epoch, err := e.store.MirrorEpoch(ctx, name)
+		if err != nil {
+			return err
+		}
+		if changed || !known || epoch < svc.ResetEpoch {
+			if err := e.store.RequestWant(ctx, name, WantReconcile, "", 0, e.clock.Now()); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
 func (e *Engine) Wait() { e.driver.Wait() }
 
 func (e *Engine) RequestReset(ctx context.Context) error {
-	if err := e.store.RequestWant(ctx, ServiceScope, WantReset, "", 0); err != nil {
+	if err := e.store.RequestWant(ctx, ServiceScope, WantReset, "", 0, e.clock.Now()); err != nil {
 		return err
 	}
 	e.signal(ctx, serviceKey)
@@ -323,7 +410,7 @@ func (e *Engine) RequestReconcile(ctx context.Context, name string) (bool, error
 	if !ok {
 		return false, nil
 	}
-	if err := e.store.RequestWant(ctx, name, WantReconcile, "", 0); err != nil {
+	if err := e.store.RequestWant(ctx, name, WantReconcile, "", 0, e.clock.Now()); err != nil {
 		return true, err
 	}
 	e.signal(ctx, repoKey(en.Repo))

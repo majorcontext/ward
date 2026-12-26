@@ -10,6 +10,8 @@ long=${LONG:-600}
 pause=${PAUSE:-30}
 state_disk=${STATE:-/mnt/disks/state}
 
+scrape=
+age=
 waiting=0
 readable=yes
 since=
@@ -19,9 +21,19 @@ tick=$SECONDS
 seen=no
 state=
 
-waiting_count() {
-  curl -sf --max-time 4 "${METRICS_URL:-http://127.0.0.1:8080/metrics}" |
-    sed -n 's/^ward_checks_waiting \([0-9][0-9.e+]*\)$/\1/p'
+metric() {
+  sed -n "s/^$1 \([0-9][0-9.e+-]*\)$/\1/p" <<< "$scrape"
+}
+
+# younger reads an age, and is true when it is known and below a limit. A Go program writes 1000000 seconds as 1e+06, and
+# less than 0.0001 seconds as 9e-05.
+younger() {
+  age=$(metric "$1")
+  case $age in
+    '' | *e+*) return 1 ;;
+    *e-*) return 0 ;;
+  esac
+  [ "${age%%.*}" -lt "$2" ]
 }
 
 say_state() {
@@ -65,7 +77,8 @@ backup_is_fresh() {
 }
 
 while :; do
-  waiting=$(waiting_count)
+  scrape=$(curl -sf --max-time 4 "${METRICS_URL:-http://127.0.0.1:8080/metrics}")
+  waiting=$(metric ward_checks_waiting)
   case $waiting in
     '')
       # A missing sample means that the number is unknown. It starts nothing, and it does not end a wait.
@@ -89,6 +102,8 @@ while :; do
     test "$seen" = no || event count_read "$waiting checks wait"
     seen=no
     ! backup_is_fresh || event backup_fresh "the last complete backup is younger than 26 hours"
+    ! younger ward_mirror_read_age_seconds 60 || event events_read "every mirrored repository was read to its newest event less than 60 seconds ago"
+    ! younger ward_mirror_change_age_seconds 1500 || event mirror_fresh "the oldest change waits for its mirror since $age seconds"
     if [ -n "$since" ] && [ $((SECONDS - since)) -ge "$long" ]; then
       event check_waits "a check waits since $((SECONDS - since)) seconds"
     fi

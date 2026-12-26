@@ -96,6 +96,11 @@ run "defaults" {
     condition     = contains(split("\n", local.server_files["/etc/ward/module.env"]), "RUNNER=ward-runner") && length(jsondecode(local.server_environment.WARD_TRUSTED_KEYS)) == 2
     error_message = "With its key, the server must trust the runner and start it."
   }
+
+  assert {
+    condition     = keys(google_monitoring_alert_policy.event) == ["backup_fresh", "check_waits", "count_read"] && !strcontains(local.server_files["/etc/ward/environment"], "WARD_MIRROR")
+    error_message = "Without a mirror no age exists, so its alert would always fire."
+  }
 }
 
 run "without_the_key_of_the_runner" {
@@ -251,7 +256,7 @@ run "refuses_large_ranges_in_a_recovery" {
   expect_failures = [var.recovery_source_ranges]
 }
 
-run "mirrors_need_a_hook_secret" {
+run "mirrors_poll_and_have_alerts" {
   command = plan
 
   variables {
@@ -260,8 +265,32 @@ run "mirrors_need_a_hook_secret" {
   }
 
   assert {
-    condition     = keys(google_secret_manager_secret.server) == ["backup-key", "forge-key", "hook-secret", "motte-key"] && contains(split("\n", local.server_files["/etc/ward/module.env"]), "SECRET_NAMES=\"forge-key hook-secret motte-key\"")
+    condition     = keys(google_secret_manager_secret.server) == ["backup-key", "forge-key", "motte-key"] && contains(split("\n", local.server_files["/etc/ward/module.env"]), "SECRET_NAMES=\"forge-key motte-key\"")
     error_message = "The server must read each secret, but not the key of the backup."
+  }
+
+  assert {
+    condition     = contains(split("\n", local.server_files["/etc/ward/environment"]), "WARD_MIRROR_EVENTS=poll") && !strcontains(local.server_files["/etc/ward/environment"], "WARD_PUBLIC_URL") && !strcontains(local.server_files["/etc/ward/environment"], "WARD_HOOK_SECRET_FILE")
+    error_message = "A mirror must poll motte, and motte must not call ward."
+  }
+
+  assert {
+    condition     = alltrue([for e in ["events_read", "mirror_fresh"] : contains(keys(google_logging_metric.event), e) && strcontains(google_monitoring_alert_policy.event[e].conditions[0].condition_prometheus_query_language[0].query, "[5m])) or vector(0)) < 1")])
+    error_message = "Each age of the mirrors must have an alert that also fires when nothing arrives."
+  }
+}
+
+run "the_name_of_the_old_hook_secret_keeps_it" {
+  command = plan
+
+  variables {
+    mirrors      = [{ name = "widgets", repo = "native:widgets", remote = "https://git.example.com/widgets.git", refs = ["main"] }]
+    secret_names = ["hook-secret"]
+  }
+
+  assert {
+    condition     = google_secret_manager_secret.server["hook-secret"].secret_id == "ward-hook-secret"
+    error_message = "secret_names must keep the hook secret of an earlier module at its address and with its name."
   }
 }
 

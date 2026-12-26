@@ -4,6 +4,7 @@ package sqlite
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/url"
@@ -98,9 +99,9 @@ func (s *Store) tx(ctx context.Context, fn func(stmtTx) error) error {
 }
 
 func (s *Store) Service(ctx context.Context) (mirror.Service, error) {
-	out := mirror.Service{LastSeq: map[int]int64{}}
+	out := mirror.Service{LastSeq: map[int]int64{}, Events: mirror.EventsSubscription}
 	err := s.tx(ctx, func(tx stmtTx) error {
-		err := tx.QueryRowContext(ctx, `SELECT subscription_id, events_cursor, reset_epoch FROM service`).Scan(&out.SubscriptionID, &out.EventsCursor, &out.ResetEpoch)
+		err := tx.QueryRowContext(ctx, `SELECT subscription_id, events_cursor, reset_epoch, events_mode FROM service`).Scan(&out.SubscriptionID, &out.EventsCursor, &out.ResetEpoch, &out.Events)
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return err
 		}
@@ -157,7 +158,7 @@ func advance(ctx context.Context, tx stmtTx, e api.Event) (mirror.HookResult, er
 		INSERT INTO partitions (partition, last_seq) VALUES (?, ?)
 		ON CONFLICT (partition) DO UPDATE SET last_seq = excluded.last_seq`, e.Partition, e.Seq)
 	if err == nil && res == mirror.HookGap {
-		err = requestWant(ctx, tx, mirror.ServiceScope, mirror.WantCatchUp, "", 0)
+		err = requestWant(ctx, tx, mirror.ServiceScope, mirror.WantCatchUp, "", 0, time.Time{})
 	}
 	return res, err
 }
@@ -302,11 +303,15 @@ func (s *Store) SetPushed(ctx context.Context, name, ref, pushed string) error {
 
 func (s *Store) Reconciled(ctx context.Context, name string, targets map[string]string, now time.Time, version, epoch int64) error {
 	return s.tx(ctx, func(tx stmtTx) error {
+		since := micro(now)
+		if err := tx.QueryRowContext(ctx, `SELECT since FROM wants WHERE scope = ? AND kind = ? AND since > 0`, name, mirror.WantReconcile).Scan(&since); err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
 		for ref, pushed := range targets {
 			if err := trigger(ctx, tx, name, ref, -1, 0, now); err != nil {
 				return err
 			}
-			if _, err := tx.ExecContext(ctx, `UPDATE refs SET pushed = ? WHERE mirror = ? AND ref = ?`, pushed, name, ref); err != nil {
+			if _, err := tx.ExecContext(ctx, `UPDATE refs SET pushed = ?, dirty_since = MIN(dirty_since, ?) WHERE mirror = ? AND ref = ?`, pushed, since, name, ref); err != nil {
 				return err
 			}
 		}
@@ -456,6 +461,20 @@ func (s *Store) Stats(ctx context.Context) ([]mirror.Stats, error) {
 		return rows.Err()
 	})
 	return out, err
+}
+
+func (s *Store) OldestChange(ctx context.Context, mirrors []string) (time.Time, error) {
+	list, err := json.Marshal(append([]string{}, mirrors...))
+	if err != nil {
+		return time.Time{}, err
+	}
+	var oldest sql.NullInt64
+	err = s.q.QueryRowContext(ctx, `
+		WITH names AS (SELECT value FROM json_each(?))
+		SELECT MIN(since) FROM (
+			SELECT dirty_since AS since FROM refs WHERE dirty = 1 AND mirror IN names
+			UNION ALL SELECT since FROM wants WHERE kind = ? AND scope IN names)`, string(list), mirror.WantReconcile).Scan(&oldest)
+	return fromMicro(oldest.Int64), err
 }
 
 // Prune deletes the lands that ended and the check requests that closed before the time before, and the leases that

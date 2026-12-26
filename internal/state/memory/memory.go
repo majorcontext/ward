@@ -47,6 +47,7 @@ type Store struct {
 	cleaned     map[string]bool
 	refs        map[refKey]*mirror.Ref
 	wants       map[[2]string]mirror.Want
+	reads       map[string]string
 	wantVersion map[string]int64
 
 	requests []*check.Request
@@ -78,7 +79,7 @@ func (s *Store) stamp(key string) {
 // New returns an empty store.
 func New(opts ...Option) *Store {
 	s := &Store{
-		service:     mirror.Service{LastSeq: map[int]int64{}},
+		service:     mirror.Service{LastSeq: map[int]int64{}, Events: mirror.EventsSubscription},
 		mirrors:     map[string]bool{},
 		mirrorEpoch: map[string]int64{},
 		seeds:       map[string]string{},
@@ -86,6 +87,7 @@ func New(opts ...Option) *Store {
 		cleaned:     map[string]bool{},
 		refs:        map[refKey]*mirror.Ref{},
 		wants:       map[[2]string]mirror.Want{},
+		reads:       map[string]string{},
 		wantVersion: map[string]int64{},
 		now:         time.Now,
 		closedAt:    map[string]time.Time{},

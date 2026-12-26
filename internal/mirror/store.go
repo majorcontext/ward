@@ -47,6 +47,8 @@ type Service struct {
 	EventsCursor   string
 	LastSeq        map[int]int64
 	ResetEpoch     int64
+	// Events is the source that the stored cursors belong to.
+	Events EventSource
 }
 
 // HookResult is how the sequence of a delivered event compares with the partition state.
@@ -99,6 +101,8 @@ type Want struct {
 	NextAt      time.Time
 	Message     string
 	Tag         int64
+	// Since is the time of the oldest request that no run has finished.
+	Since time.Time
 }
 
 // Store is the transactional state store. Each method that writes is one transaction.
@@ -118,15 +122,30 @@ type Store interface {
 	// RecordFailure counts a failed action. It moves next_attempt only when the version of the ref is still version.
 	RecordFailure(ctx context.Context, mirror, ref string, version int64, class Class, message string, next, now time.Time) error
 	SetPushed(ctx context.Context, mirror, ref, pushed string) error
-	// Reconciled triggers each ref of targets, sets its pushed value, and records the mirror.
+	// Reconciled triggers each ref of targets, sets its pushed value, and records the mirror. A ref is dirty at least since the
+	// oldest request of the reconcile, because its change can be that old.
 	Reconciled(ctx context.Context, mirror string, targets map[string]string, now time.Time, version, epoch int64) error
 	Wants(ctx context.Context) ([]Want, error)
-	RequestWant(ctx context.Context, scope, kind, message string, tag int64) error
+	// RequestWant gives the want a new version. It keeps Since of a want that exists.
+	RequestWant(ctx context.Context, scope, kind, message string, tag int64, now time.Time) error
 	DeferWant(ctx context.Context, scope, kind string, version int64, attempts int, next time.Time) error
 	ClearWant(ctx context.Context, scope, kind string, version int64) error
-	FinishReset(ctx context.Context, id, cursor string, version int64) error
+	// FinishReset stores the subscription, makes it the event source and requests a reconcile of the mirrors.
+	FinishReset(ctx context.Context, id, cursor string, version int64, mirrors []string, now time.Time) error
+	// StartPolling makes polling the event source and requests a reconcile of the mirrors. It removes every read cursor and the
+	// wants of the subscription.
+	StartPolling(ctx context.Context, mirrors []string, now time.Time) error
+	// ResetReads removes every read cursor and clears the reset want at the version.
+	ResetReads(ctx context.Context, version int64) error
+	// ReadCursor returns the read cursor of a repository, or empty when it has none.
+	ReadCursor(ctx context.Context, repo string) (string, error)
+	// StartRead stores a cursor that skips events, and requests a reconcile of the mirrors in the same transaction.
+	StartRead(ctx context.Context, repo, cursor string, mirrors []string, now time.Time) error
+	// RecordRead moves the read cursor of a repository from one value to the next. It returns false when the stored cursor is
+	// not from, because a reset ran during the read.
+	RecordRead(ctx context.Context, repo, from, to string) (bool, error)
 	MirrorEpoch(ctx context.Context, mirror string) (int64, error)
-	FinishSeed(ctx context.Context, mirror string) error
+	FinishSeed(ctx context.Context, mirror string, now time.Time) error
 	// Seed returns the seed record of a mirror: empty, started or done.
 	Seed(ctx context.Context, mirror string) (string, error)
 	SetSeed(ctx context.Context, mirror, state string) error
@@ -141,4 +160,7 @@ type Store interface {
 	StateRefs(ctx context.Context, mirror string) ([]string, error)
 	Refs(ctx context.Context, mirror, after string, limit int) ([]Ref, error)
 	Stats(ctx context.Context) ([]Stats, error)
+	// OldestChange returns the time of the oldest dirty ref or open request for a reconcile of the mirrors, zero if none. It reads
+	// both from one snapshot, because the end of a reconcile turns its request into dirty refs.
+	OldestChange(ctx context.Context, mirrors []string) (time.Time, error)
 }

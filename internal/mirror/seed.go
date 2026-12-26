@@ -113,7 +113,7 @@ func (e *Engine) seed(ctx context.Context, en Entry) (err error) {
 		e.m.seeds.WithLabelValues(en.Name, "failed").Inc()
 		return err
 	}
-	if err := e.store.FinishSeed(ctx, en.Name); err != nil {
+	if err := e.store.FinishSeed(ctx, en.Name, e.clock.Now()); err != nil {
 		return err
 	}
 	e.m.seeds.WithLabelValues(en.Name, "seeded").Inc()

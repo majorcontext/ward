@@ -57,6 +57,8 @@ const (
 	read    = "count_read"
 	fresh   = "backup_fresh"
 	waits   = "check_waits"
+	events  = "events_read"
+	copied  = "mirror_fresh"
 	failure = "ERROR"
 )
 
@@ -134,6 +136,29 @@ func TestWatchSaysThatTheBackupIsFreshOnlyFor26Hours(t *testing.T) {
 	for backup, want := range map[string]bool{"": false, "x\n": false, ago(26*time.Hour + time.Minute): false, ago(26*time.Hour - time.Minute): true} {
 		if got, _ := watch(t, "r", "0", backup, idle); slices.Contains(got[0], fresh) != want {
 			t.Errorf("last backup %q: calls %v, want %s: %v", backup, got[0], fresh, want)
+		}
+	}
+}
+
+func TestWatchSaysThatTheMirrorsAreFreshOnlyBelowTheirLimits(t *testing.T) {
+	t.Parallel()
+	need(t, "bash", "curl")
+	const readAge, changeAge = "ward_mirror_read_age_seconds ", "ward_mirror_change_age_seconds "
+	rounds := []round{
+		{readAge + "0\n" + changeAge + "0\n", "", 0, []string{events, copied}},
+		{readAge + "59.9\n" + changeAge + "1499.5\n", "", 0, []string{events, copied}},
+		{readAge + "9.5e-05\n", "", 0, []string{events}},
+		{readAge + "60\n" + changeAge + "1500\n", "", 0, nil},
+		{readAge + "1.5e+06\n" + changeAge + "NaN\n", "", 0, nil},
+		{failure, "", 0, nil},
+	}
+	got, log := watch(t, "", "0", "", rounds)
+	if !strings.Contains(log, "mirror_fresh: the oldest change waits for its mirror since 0 seconds") {
+		t.Errorf("the log does not say that no change waits:\n%s", log)
+	}
+	for i, r := range rounds {
+		if !slices.Equal(got[i], r.want) {
+			t.Errorf("round %d: calls %v, want %v", i, got[i], r.want)
 		}
 	}
 }

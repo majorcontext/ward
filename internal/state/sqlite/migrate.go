@@ -99,9 +99,19 @@ ALTER TABLE mirrors ADD COLUMN reset_epoch INTEGER NOT NULL DEFAULT 0;`,
 ) WITHOUT ROWID;
 CREATE INDEX audit_at ON audit (at DESC, id DESC);`,
 	`CREATE TABLE passed_lands (id TEXT PRIMARY KEY, body TEXT NOT NULL, created_at INTEGER NOT NULL) WITHOUT ROWID;`,
+	`CREATE TABLE event_reads (repo TEXT PRIMARY KEY, cursor TEXT NOT NULL);
+ALTER TABLE service ADD COLUMN events_mode TEXT NOT NULL DEFAULT 'subscription';
+ALTER TABLE wants ADD COLUMN since INTEGER NOT NULL DEFAULT 0;`,
 }
 
+// sinceMigration is the migration whose rows of wants take the time of the migration, because nobody stored their time.
+const sinceMigration = 12
+
 func migrate(ctx context.Context, db *sql.DB, path string, now time.Time) error {
+	return migrateTo(ctx, db, path, now, migrations)
+}
+
+func migrateTo(ctx context.Context, db *sql.DB, path string, now time.Time, migrations []string) error {
 	var tables int
 	if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM sqlite_master`).Scan(&tables); err != nil {
 		return err
@@ -139,6 +149,12 @@ func migrate(ctx context.Context, db *sql.DB, path string, now time.Time) error 
 					_ = tx.Rollback()
 					return fmt.Errorf("migration %d: %w", v, err)
 				}
+			}
+		}
+		if v == sinceMigration {
+			if _, err := tx.ExecContext(ctx, `UPDATE wants SET since = ?`, micro(now)); err != nil {
+				_ = tx.Rollback()
+				return fmt.Errorf("migration %d: %w", v, err)
 			}
 		}
 		if _, err := tx.ExecContext(ctx, `INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)`, v, micro(now)); err != nil {

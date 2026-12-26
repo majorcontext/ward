@@ -141,9 +141,16 @@ func Load(getenv func(string) string) (Config, error) {
 }
 
 func (c *Config) loadMirrorEnv(getenv func(string) string) error {
-	if len(c.Mirror.Mirrors) > 0 {
+	switch c.Mirror.Events = mirror.EventSource(getenv("WARD_MIRROR_EVENTS")); c.Mirror.Events {
+	case "":
+		c.Mirror.Events = mirror.EventsSubscription
+	case mirror.EventsSubscription, mirror.EventsPoll:
+	default:
+		return errors.New("WARD_MIRROR_EVENTS must be subscription or poll")
+	}
+	if len(c.Mirror.Mirrors) > 0 && c.Mirror.Events == mirror.EventsSubscription {
 		if getenv("WARD_PUBLIC_URL") == "" || getenv("WARD_HOOK_SECRET_FILE") == "" {
-			return errors.New("WARD_PUBLIC_URL and WARD_HOOK_SECRET_FILE are required when a mirror is configured")
+			return errors.New("WARD_PUBLIC_URL and WARD_HOOK_SECRET_FILE are required when a mirror is configured and WARD_MIRROR_EVENTS is subscription")
 		}
 		c.Mirror.PublicURL = strings.TrimRight(getenv("WARD_PUBLIC_URL"), "/")
 		raw, err := os.ReadFile(getenv("WARD_HOOK_SECRET_FILE"))

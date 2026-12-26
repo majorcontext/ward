@@ -30,6 +30,13 @@ func (r *Remote) Fail(url string, k gitremote.Kind) {
 	r.fail[url] = k
 }
 
+// Recover ends the failure of url.
+func (r *Remote) Recover(url string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	delete(r.fail, url)
+}
+
 func (r *Remote) failure(url string) error {
 	if k, ok := r.fail[url]; ok {
 		return &gitremote.Error{Kind: k, Transport: true, Err: errors.New("fakeremote: the call failed")}

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"go.majorcontext.com/ward/internal/land"
+	"go.majorcontext.com/ward/internal/mirror"
 )
 
 // A file that an earlier release made has the tables and no schema_migrations. Open must keep its rows and bring it to the
@@ -131,5 +132,45 @@ func TestOpenKeepsTemporaryFilesInMemory(t *testing.T) {
 	var store int
 	if err := s.db.QueryRow(`PRAGMA temp_store`).Scan(&store); err != nil || store != 2 {
 		t.Fatalf("temp_store = %d, %v; want 2 (memory)", store, err)
+	}
+}
+
+func TestPollingStateMigratesForwardAndAnEarlierReleaseRefusesIt(t *testing.T) {
+	t.Parallel()
+	path := filepath.Join(t.TempDir(), "state.db")
+	// earlier opens the file as the release before the migration does.
+	earlier := func(then string) error {
+		db, err := sql.Open("sqlite", path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = db.Close() }()
+		if err := migrateTo(t.Context(), db, path, time.Unix(500, 0), migrations[:sinceMigration-1]); err != nil {
+			return err
+		}
+		_, err = db.Exec(then)
+		return err
+	}
+	if err := earlier(`INSERT INTO service (id, subscription_id, events_cursor) VALUES (1, 'sub', 'c');
+		INSERT INTO wants (scope, kind, version) VALUES ('m', 'reconcile', 3)`); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Unix(1000, 0)
+	s, err := Open(t.Context(), path, WithClock(func() time.Time { return now }))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if svc, err := s.Service(t.Context()); err != nil || svc.SubscriptionID != "sub" || svc.EventsCursor != "c" || svc.Events != mirror.EventsSubscription {
+		t.Errorf("service = %+v, %v", svc, err)
+	}
+	if ws, err := s.Wants(t.Context()); err != nil || len(ws) != 1 || !ws[0].Since.Equal(now) {
+		t.Errorf("wants = %+v, %v; want the time of the migration", ws, err)
+	}
+	_ = s.Close()
+	if err := earlier(""); err == nil || err.Error() != "the file has schema version 12 and this release knows 11" {
+		t.Errorf("the earlier release opens the file = %v, want a refusal", err)
+	}
+	if err := errors.Join(os.Rename(path+".v11", path), earlier("")); err != nil {
+		t.Errorf("the earlier release opens the copy = %v", err)
 	}
 }

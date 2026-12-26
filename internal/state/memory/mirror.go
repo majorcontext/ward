@@ -74,7 +74,7 @@ func (s *Store) RecordHook(_ context.Context, ev api.Event) (mirror.HookResult, 
 	defer s.lock()()
 	res := s.advance(ev)
 	if res == mirror.HookGap {
-		s.requestWant(mirror.ServiceScope, mirror.WantCatchUp, "", 0)
+		s.requestWant(mirror.ServiceScope, mirror.WantCatchUp, "", 0, time.Time{})
 	}
 	return res, nil
 }
@@ -154,10 +154,14 @@ func (s *Store) SetPushed(_ context.Context, name, ref, pushed string) error {
 
 func (s *Store) Reconciled(_ context.Context, name string, targets map[string]string, now time.Time, version, epoch int64) error {
 	defer s.lock()()
+	since := s.wants[[2]string{name, mirror.WantReconcile}].Since
 	for ref, pushed := range targets {
 		s.trigger(name, ref, -1, 0, now)
 		r := s.refs[refKey{name, ref}]
 		r.Pushed, r.PushedSet = pushed, true
+		if !since.IsZero() && since.Before(r.DirtySince) {
+			r.DirtySince = since
+		}
 	}
 	s.mirrors[name] = true
 	s.mirrorEpoch[name] = epoch
@@ -228,6 +232,27 @@ func (s *Store) Refs(_ context.Context, name, after string, limit int) ([]mirror
 	for _, r := range s.sortedRefs(name) {
 		if r.Name > after && len(out) < limit {
 			out = append(out, r)
+		}
+	}
+	return out, nil
+}
+
+func (s *Store) OldestChange(_ context.Context, mirrors []string) (time.Time, error) {
+	defer s.lock()()
+	var out time.Time
+	count := func(name string, since time.Time) {
+		if slices.Contains(mirrors, name) && (out.IsZero() || since.Before(out)) {
+			out = since
+		}
+	}
+	for k, r := range s.refs {
+		if r.Dirty {
+			count(k.mirror, r.DirtySince)
+		}
+	}
+	for k, w := range s.wants {
+		if k[1] == mirror.WantReconcile {
+			count(k[0], w.Since)
 		}
 	}
 	return out, nil

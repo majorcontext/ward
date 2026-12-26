@@ -22,10 +22,12 @@ const (
 )
 
 // backoff is the wait after the nth failed attempt (n from 1): 1 s doubled each attempt up to 5 minutes, plus up to 20 percent of jitter.
-func backoff(n int) time.Duration {
-	d := backoffCap
+func backoff(n int) time.Duration { return backoffUpTo(n, backoffCap) }
+
+func backoffUpTo(n int, limit time.Duration) time.Duration {
+	d := limit
 	if n >= 1 && n <= 20 {
-		d = min(backoffBase<<(n-1), backoffCap)
+		d = min(backoffBase<<(n-1), limit)
 	}
 	return d + time.Duration(rand.Float64()*0.2*float64(d))
 }

@@ -27,9 +27,9 @@ var bareTemplate, WorkTemplate string
 
 // startMotte runs a motte whose metadata and objects live in memory. A database file makes each query lock files and each
 // commit sync them, and a bucket file is synced too: both cost more than the work.
-func startMotte(t testing.TB) *testserver.Server {
+func startMotte(t testing.TB, opts ...testserver.Option) *testserver.Server {
 	t.Helper()
-	return testserver.Start(t, testserver.InMemory())
+	return testserver.Start(t, append(opts, testserver.InMemory())...)
 }
 
 // sharedMotte is the motte of the tests that need no mirror.

@@ -125,7 +125,7 @@ OpenTofu reads the lock file of the root only. Keep the exact version above, whi
 | `runner_public_key` | `null` | key that the runner made; without it no runner is trusted or started |
 | `region`, `zone` | `us-east1`, `us-east1-b` | place of both VMs |
 | `name` | `ward` | prefix of the resource names |
-| `mirrors` | `[]` | `WARD_MIRRORS`; with a mirror, the secret `hook-secret` is also made |
+| `mirrors` | `[]` | `WARD_MIRRORS`; the mirrors ask motte for changes (`WARD_MIRROR_EVENTS=poll`), see [Mirrors](#mirrors) |
 | `secret_names` | `[]` | more empty secrets, which ward reads as `/secrets/NAME` |
 | `environment` | `{}` | more `WARD_` and `OTEL_` settings; no secret |
 | `server_running` | `true` | `false` stops the server and keeps the state |
@@ -168,12 +168,12 @@ The right to start the runner is a custom role with `compute.instances.get` and 
 
 ## The key of ward at motte
 
-ward signs a grant of one minute for each call, with one key. The key needs the scopes `read` and `merge`. Add `operator` with a mirror, or with a motte that does not take `read` on the two routes below. Add `import` only when a check file has `inputs`, because only then ward writes views into motte.
+ward signs a grant of one minute for each call, with one key. The key needs the scopes `read` and `merge`, also with a mirror. Add `operator` only with a motte that does not take `read` on the two routes below. Add `import` only when a check file has `inputs`, because only then ward writes views into motte.
 
 | Scope | Why |
 |---|---|
-| `operator` | with a mirror: reads the events of motte and subscribes to them. With an older motte also: reads the home of a repository (`GET /v1/repos/{path}`, only with `WARD_HOMES`), and which refs are protected before it deletes a landed branch (`GET /v1/repos/{repo}/protected-refs`) |
-| `read` | reads commits, trees and refs, and gives a runner its read grant. With a motte that takes it there, also the two routes above |
+| `operator` | only with an older motte: reads the home of a repository (`GET /v1/repos/{path}`, only with `WARD_HOMES`), and which refs are protected before it deletes a landed branch (`GET /v1/repos/{repo}/protected-refs`) |
+| `read` | reads commits, trees and refs, and the events of the mirrored repositories, and gives a runner its read grant. With a motte that takes it there, also the two routes above |
 | `merge` | tries and makes a land, and moves refs |
 | `import` | writes the view of a check with `inputs` |
 
@@ -184,7 +184,7 @@ ward signs a grant of one minute for each call, with one key. The key needs the 
 | `read` and `merge` | read all code of each repository whose name they know, move or delete each ref that no fixed pattern of motte names, also a protected one, without a check, and write the name of any person on it |
 | also `operator` | list and delete repositories, change the protection of refs, and make user tokens, device keys and subscriptions, which **stay valid after you remove the key of ward** |
 
-So keep the key without `operator` when you have no mirror. To take it away: update motte to a release whose `docs/architecture.md` lists `read` for the two routes, update ward, then remove the scope from the key in `trusted_keys` of motte. Before you go back to an older motte or ward, give it back. Without it an older motte or ward keeps each landed branch, and with `WARD_HOMES` it starts no land.
+So keep the key without `operator`. To take it away: update motte to a release whose `docs/architecture.md` lists `read` for the two routes, update ward, then remove the scope from the key in `trusted_keys` of motte. Before you go back to an older motte or ward, give it back. Without it an older motte or ward keeps each landed branch, and with `WARD_HOMES` it starts no land.
 
 After a theft:
 
@@ -208,7 +208,36 @@ The key is in Secret Manager, and in the memory of the server VM and a file that
 - Only `/v1/` and `/ready` pass. Every other path, and every address outside `allowed_source_ranges`, gets 404. `/metrics` needs no token, so it stays inside the VM.
 - An address over `requests_per_minute` gets 429, not 404. The runner waits and tries again after a 429. `ward land` does not: it tries again only after a status of 500 or more, so it ends with an error, while the land goes on in ward.
 - With limited `allowed_source_ranges`, or in a recovery, the limits hold for `/v1/`. `/ready` stays open for every address, with the same limit of requests, because Google's uptime check comes from many addresses.
-- With limited `allowed_source_ranges`, add the addresses of motte when you use a mirror, because motte calls `/v1/hooks/motte`.
+- motte never calls ward, also not for a mirror. With a mirror, `/v1/hooks/motte` answers 404.
+
+## Mirrors
+
+With `mirrors`, ward reads the events of each mirrored repository at motte about every 10 seconds, with a `read` grant. So a mirror needs no scope `operator`, no hook secret and no address of motte in `allowed_source_ranges`. `docs/architecture.md`, section Polling, says how ward loses no change.
+
+Two alerts watch the mirrors, see [Alerts](#alerts):
+
+- **events of motte not read** comes 5 to 6 minutes after the last time that every repository was read to its newest event. ward tries a failed read again after at most 72 seconds, so several attempts failed before it.
+- **mirror behind** comes when a change waits for 30 minutes. ward tries a failed push again after at most 6 minutes (5, and up to 20 percent more), so a short failure of the remote passes without an alert, and several attempts in a row failed before one.
+
+**A first copy can take more than 30 minutes.** The first reconcile or the seed of a large repository then raises "mirror behind". The alert is right, because the remote does not have the changes yet, and it ends with the copy. Look at `GET /v1/mirrors/NAME`: `seeding` or `pending` without a failure means that it goes on. A mirror in the state `seed_refused` counts as not mirrored, so the alert stays until you repair or remove it.
+
+### From a module whose mirrors had a hook secret
+
+An earlier release of this module used a subscription, and made the secret `ward-hook-secret`. **Without step 2, the update deletes this secret and its versions in the same apply that first starts to ask motte**, and a way back then needs a new one.
+
+1. Make a fresh backup, see [Update](#update), and write down its STAMP, the old `ref` and the old `ward_image`.
+2. In one change, set the new `ref` of the module and the new `ward_image`, and add `hook-secret` to `secret_names`. The earlier module refuses this name, so it cannot go in before. The plan must not destroy `google_secret_manager_secret.server["hook-secret"]`. Apply.
+3. Wait until the server says that no change waits. Look only at lines that are newer than the apply:
+
+   ```bash
+   gcloud logging read 'jsonPayload.event="mirror_fresh" AND logName="projects/PROJECT_ID/logs/ward"' --project PROJECT_ID --limit 5
+   ```
+
+   `the oldest change waits for its mirror since 0 seconds` means that ward read the events of every mirrored repository, reconciled each mirror and pushed what differed. While motte refuses the reads, the number grows. A repository that changes all the time shows 0 only between two changes.
+4. Delete the subscription at motte, as `docs/architecture.md`, section Change of the event source, says. This needs `operator`.
+5. Take `operator` away from the key of ward at motte. Then remove `hook-secret` from `secret_names` and apply. This deletes the secret.
+
+To go back, see [Update](#update).
 
 ## The runner
 
@@ -238,7 +267,15 @@ A check can arrive in the moment of the shutdown. The runner then loses its leas
 
 An apply that changes the metadata of the runner does not restart it. A change of its machine type stops it, and a check that runs then starts again.
 
-**Go back.** ward refuses a state file that a newer release migrated. So [restore](#backup-and-restore) a backup from before the update, and set the old `ward_image` in the same apply as `restore_backup`. Everything that ward wrote since then is lost. To have a fresh backup before an update, change `rollout`, apply, and wait for the backup that runs 15 minutes after the start.
+**Go back.** ward refuses a state file that a newer release migrated. So [restore](#backup-and-restore) a backup from before the update, and set the old `ward_image` in the same apply as `restore_backup`. Everything that ward wrote since then is lost, also each land and each check result. To have a fresh backup before an update, change `rollout`, apply, and wait for the backup that runs 15 minutes after the start.
+
+**Go back to a module whose mirrors had a hook secret.** The old `ward_image` alone does not start: it needs `WARD_PUBLIC_URL` and `WARD_HOOK_SECRET_FILE`, which only the old module sets. The module has no switch for it. These things go back together, in this order:
+
+1. Give the key of ward at motte the scope `operator` again.
+2. Make sure that `ward-hook-secret` has a value. When you removed it, add `hook-secret` to `secret_names`, apply, and add a version of 16 to 256 random bytes. With a new value, also delete the subscription of ward at motte when it is still there, because motte signs with the old value.
+3. Do steps 1 to 3 of [Restore](#restore), with the STAMP of a backup from before the update. This closes the edge.
+4. In one change, set the old `ref` of the module, the old `ward_image` and `restore_backup = "STAMP"`, and remove `hook-secret` from `secret_names`: the old module makes the secret itself and refuses the name. The plan must not destroy `google_secret_manager_secret.server["hook-secret"]`. Apply.
+5. Go on with step 5 of Restore. With limited `allowed_source_ranges`, add the addresses of motte when you open the edge, because motte calls `/v1/hooks/motte` again.
 
 ## The outside bucket
 
@@ -305,7 +342,7 @@ This runs without a caller as soon as ward starts in step 4:
 | The check requests | ward replaces a request that waited too long with a new one | no: no runner takes it before step 6 |
 | The prune | deletes at the start, and then each hour, the lands that ended and the requests that closed more than 30 days ago. When you need them, read them in the backup itself: it is a SQLite file, packed with gzip | no |
 | A land that ward passed on to another ward | goes on there, and needs nothing of this ward | **Yes.** Taking `merge` away here does not stop it; ask the operator of the other ward |
-| Mirrors | copy the refs that motte has now to the remote, with their own credentials, which the missing `merge` does not stop. A seed that was in progress goes on; it writes to motte and needs `merge`. Calls of motte get 404, and the mirror catches up at the start in step 6 | no: they follow motte and no caller |
+| Mirrors | copy the refs that motte has now to the remote, with their own credentials, which the missing `merge` does not stop. A seed that was in progress goes on; it writes to motte and needs `merge`. The reads of motte go on, from new cursors when motte no longer has the events since the backup | no: they follow motte and no caller |
 
 After it, make the user tokens again that are newer than the backup, and send each land again that is newer and not on its ref. ward does not know them.
 
@@ -331,6 +368,8 @@ As a test, call the module with another `name`, another `hostname`, `server_runn
 | server not ready | `https://hostname/ready` fails from more than one place for 5 minutes; also on while `server_running` is `false`, and in a recovery while the server VM is replaced |
 | a check waits | the count was above 0 for 10 minutes without a break; the runner does not start, or it has too much work. A steady flow of new checks can cause it too, although each one waits for a short time only |
 | waiting checks unknown | the server did not read `ward_checks_waiting` for 10 minutes, so nothing starts the runner |
+| events of motte not read | only with a mirror: ward did not read each mirrored repository to its newest event for 5 minutes, or its age is unknown, for example because ward does not run |
+| mirror behind | only with a mirror: a change waits for its mirror for 30 minutes, or its age is unknown. See [Mirrors](#mirrors) |
 | runner does not stop | the runner has run for more than 6 hours, although Google should stop it before that |
 | no backup | no complete backup is known that is younger than 26 hours. The server says each minute that its last one is fresh, and the alert comes 10 minutes after the last of these, so it is also on when that service is dead, and on a new disk or after a restore until the first backup |
 
@@ -362,6 +401,8 @@ List prices in us-east1 in December 2026, for a month of 730 hours, with the run
 - Each 10 more hours of the runner cost 1.94. Always on, it costs about 142 in place of 11.65.
 - **The load balancer is not in the sum.** Google takes one price for up to 5 forwarding rules of a project, and the motte module in the same project already pays it. Without motte in the project, add about 18.
 - Each 10 GiB more of the runner disk cost 1.00, also while the VM is stopped.
+- Each mirrored repository without changes makes about 263,000 requests a month, 1.5 GB with their answers. Cloud NAT takes about 0.07 for it. Traffic to another region or provider costs more.
+- Alerts cost nothing now. Google plans to charge not before September 2027: 0.35 for each metric in an alert. The two alerts of a mirror then add about 0.75, with the points that they read.
 - Limited `allowed_source_ranges` add one rule of Cloud Armor for `/ready`, 1.00, and one more for each group of 4 ranges after the first. The runner is one of them.
 
 The outside bucket is extra.
