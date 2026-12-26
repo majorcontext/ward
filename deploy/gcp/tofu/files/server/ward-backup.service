@@ -1,0 +1,13 @@
+[Unit]
+Description=copy the state of ward outside
+After=ward.service
+StartLimitIntervalSec=12h
+StartLimitBurst=5
+
+[Service]
+Type=oneshot
+EnvironmentFile=/etc/ward/module.env
+ExecStart=/bin/bash /etc/ward/backup.sh
+TimeoutStartSec=30min
+Restart=on-failure
+RestartSec=10min

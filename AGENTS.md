@@ -28,7 +28,7 @@ The CI job `leak` runs `leaklint` of `go.majorcontext.com/tools` against the sec
 - Put each external provider behind an interface that the consumer owns. See `docs/architecture.md` "Provider seams".
 - Give each seam a conformance suite that every implementation runs, and at least two implementations. A local or in-memory implementation counts.
 - Import a provider SDK only in an implementation package or under `cmd/`.
-- Name a provider host only in a file of `testdata/provider-hosts.txt`.
+- Name a provider host only in a file of `testdata/provider-hosts.txt`. A non-Go file under `deploy/` may name one without a listing; a Go file under `deploy/` follows this rule.
 - Update the seams table in the same diff as a change to a seam.
 - A seam that does not meet the rule is a gap row in the table and a line of `testdata/seam-gaps.txt`. The list only shrinks.
 - The package `seams` of `go.majorcontext.com/tools` enforces these rules in `go test`, through `internal/seamcheck`.
@@ -62,6 +62,8 @@ test -z "$(gofmt -l .)"
 GOOS=js GOARCH=wasm go build ./internal/workflow ./internal/workflow/local ./internal/workflow/manual ./internal/land ./internal/mirror ./internal/syncer/fakesyncer ./internal/check ./internal/prune
 test -z "$(go list -deps ./internal/workflow ./internal/workflow/local ./internal/workflow/manual ./internal/land ./internal/mirror ./internal/syncer/fakesyncer ./internal/check ./internal/prune | grep -x os/exec)"
 LEAK_DENYLIST="$(cat denylist.txt)" go tool leaklint
+tofu -chdir=deploy/gcp/tofu init -backend=false -lockfile=readonly && tofu -chdir=deploy/gcp/tofu validate && tofu -chdir=deploy/gcp/tofu test
+shellcheck -x -P deploy/gcp/tofu/files/server deploy/gcp/tofu/files/*/*.sh deploy/gcp/tests/*.sh
 ```
 
-`ward check` runs the checks of `.ward/checks.json` locally. The `chart` and `leak` jobs stay on GitHub.
+`ward check` runs the checks of `.ward/checks.json` locally. The `chart`, `leak` and `tofu` jobs stay on GitHub, and so does the workflow `gcp`, which boots the runner of `deploy/gcp` in a VM. They need a network, which a ward check has not. The tests of the module use a mock provider and no account.

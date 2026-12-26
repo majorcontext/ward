@@ -1,0 +1,12 @@
+# Only the host itself may ask the metadata server. What a container sends arrives on a bridge, so it passes prerouting,
+# and what the host sends does not. The priority puts the rule before the address translation of the container engine.
+table inet ward_metadata
+delete table inet ward_metadata
+
+table inet ward_metadata {
+  chain prerouting {
+    type filter hook prerouting priority raw; policy accept;
+    ip daddr 169.254.169.254 counter drop
+    ip6 daddr fd20:ce::254 counter drop
+  }
+}

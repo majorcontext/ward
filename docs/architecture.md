@@ -43,6 +43,7 @@ Non-goals:
 | `internal/telemetry` | OTLP export of traces and metrics. | W2 |
 | `go.majorcontext.com/tools` (`tool` directives of `go.mod`) | Repository tooling that ward shares with other repositories and runs with `go tool`: `leaklint` (denylist scan), `testtime` (test time budget, enforced in CI's reference environment, not in the land check) and `lint` (the analyzers `wallclock` and `paralleltests`). The files `testdata/test-time-budget.txt` and `testdata/serial-tests.txt` stay in this repository. | W1 |
 | `images/ward`, `charts/ward`, `.github/workflows/image.yml` | Container image, Helm chart and image release (see Release). | W3 |
+| `deploy/gcp` | OpenTofu module that runs the server and one runner on Google Cloud, with the scripts that start, stop and back up (see its README). No Go package of ward uses it. | W3 |
 | `internal/release`, `.github/workflows/release.yml` | Release of the `ward` command-line binary (see Release). | W3 |
 | Change requests, review, merge queue, CI orchestration, import host | See Planned work. | Not built |
 

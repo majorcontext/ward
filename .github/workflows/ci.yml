@@ -16,6 +16,8 @@ jobs:
       SEAMS_REQUIRED: "1"
       # The container sandbox suite fails, and does not skip, when no engine answers. The fake suites always run.
       WARD_REQUIRE_ENGINE: "1"
+      # The same for the script tests of deploy/gcp and the programs that they run.
+      WARD_REQUIRE_SCRIPTS: "1"
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
@@ -70,6 +72,23 @@ jobs:
           ! helm template ward charts/ward -f charts/ward/ci/no-mirrors.yaml --set 'mirrors[0].name=m' --set 'mirrors[0].repo=native:r' --set 'mirrors[0].remote=https://h/r.git' --set 'mirrors[0].refs={main}' --set publicUrl=http://w --set hookSecret.name=h
       - run: |
           ! helm template ward charts/ward -f charts/ward/ci/values.yaml --set trustedKeysSecret.name=x
+
+  tofu:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: opentofu/setup-opentofu@a1320f892987e89d278cc92dc5adc984fb93aca4 # v2.0.2
+        with:
+          tofu_version: 1.12.6
+          tofu_wrapper: false
+      # The ward runners give a check no network, and the init downloads the provider.
+      - run: tofu -chdir=deploy/gcp/tofu fmt -check -recursive
+      - run: tofu -chdir=deploy/gcp/tofu init -backend=false -lockfile=readonly -input=false
+      - run: tofu -chdir=deploy/gcp/tofu validate
+      - run: tofu -chdir=deploy/gcp/tofu test
+      - run: shellcheck -x -P deploy/gcp/tofu/files/server deploy/gcp/tofu/files/*/*.sh deploy/gcp/tests/*.sh
 
   leak:
     # A fork pull request gets no secrets, so the job cannot run for it.

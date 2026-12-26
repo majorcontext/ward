@@ -1,0 +1,26 @@
+name: gcp
+
+on:
+  pull_request:
+    paths: ["deploy/gcp/**", ".github/workflows/gcp.yml"]
+
+permissions:
+  contents: read
+
+jobs:
+  # The checks of the repository have no network and no KVM, so this runs only here.
+  runner:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5 # v5.5.0
+        with:
+          go-version-file: go.mod
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends qemu-system-x86 qemu-utils genisoimage netcat-openbsd
+      - run: sudo chmod 666 /dev/kvm
+      - run: bash deploy/gcp/tests/runner.sh
+        env:
+          WARD_IMAGE: ghcr.io/majorcontext/ward@sha256:cb8cf773b7494d32ac9191adb2067211bc3432774247ab701bda7941a7d87044

@@ -1,0 +1,10 @@
+[Unit]
+Description=start the check runner when a check waits
+After=ward.service
+StartLimitIntervalSec=0
+
+[Service]
+EnvironmentFile=/etc/ward/module.env
+ExecStart=/bin/bash /etc/ward/watch.sh
+Restart=always
+RestartSec=5

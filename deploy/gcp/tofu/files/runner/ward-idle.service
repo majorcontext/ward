@@ -1,0 +1,9 @@
+[Unit]
+Description=stop the VM when no check runs
+SuccessAction=poweroff
+StartLimitIntervalSec=0
+
+[Service]
+ExecStart=/bin/bash /etc/ward-runner/idle.sh
+Restart=on-failure
+RestartSec=5
