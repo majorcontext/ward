@@ -103,6 +103,79 @@ run "defaults" {
   }
 }
 
+run "an_outside_backup_stays_as_it_is" {
+  command = plan
+
+  assert {
+    condition     = length(google_storage_bucket.backup) + length(google_storage_bucket_iam_member.backup) == 0 && !contains(keys(google_project_service.api), "storage.googleapis.com")
+    error_message = "With the outside bucket, the module must make no bucket."
+  }
+
+  assert {
+    condition = alltrue([
+      !contains(keys(local.server_files), "/etc/ward/inside.sh"),
+      !strcontains(local.server_files["/etc/ward/module.env"], "LIB="),
+      contains(split("\n", local.server_files["/etc/ward/module.env"]), "OUTSIDE=outside:example-backup/ward"),
+      contains(split("\n", local.server_files["/etc/ward/rclone.env"]), "RCLONE_CONFIG_OUTSIDE_TYPE=s3"),
+    ])
+    error_message = "A change of these files replaces the server of each deployment that has an outside bucket."
+  }
+}
+
+run "backs_up_to_a_bucket_in_the_project" {
+  command = apply
+
+  variables {
+    backup                = null
+    backup_retention_days = 30
+  }
+
+  assert {
+    condition = [for b in google_storage_bucket.backup : [
+      b.name, b.location, b.uniform_bucket_level_access, b.public_access_prevention, b.force_destroy, b.deletion_policy,
+      b.soft_delete_policy[0].retention_duration_seconds, [for r in b.lifecycle_rule : [one(r.action).type, one(r.condition).age]],
+    ]] == [["example-project-ward-backup", "us-east1", true, "enforced", false, "PREVENT", 604800, [["Delete", 30]]]]
+    error_message = "The bucket must be private and protected, and must delete only old copies."
+  }
+
+  assert {
+    condition = { for m in google_storage_bucket_iam_member.backup : m.role => [m.bucket, m.member] } == {
+      for role in ["roles/storage.objectCreator", "roles/storage.objectViewer"] : role => ["example-project-ward-backup", google_service_account.server.member]
+    }
+    error_message = "The server may make and read copies, and may not delete or replace one."
+  }
+
+  assert {
+    condition     = keys(google_secret_manager_secret.server) == ["motte-key"] && google_project_iam_member.server_logs.role == "roles/logging.logWriter"
+    error_message = "The bucket in the project needs no key and no role on the project."
+  }
+
+  assert {
+    condition = alltrue([
+      contains(keys(local.server_files), "/etc/ward/inside.sh"),
+      contains(split("\n", local.server_files["/etc/ward/module.env"]), "LIB=/etc/ward/inside.sh"),
+      contains(split("\n", local.server_files["/etc/ward/module.env"]), "OUTSIDE=outside:example-project-ward-backup/ward"),
+      contains(split("\n", local.server_files["/etc/ward/rclone.env"]), "RCLONE_CONFIG_OUTSIDE_TYPE=google cloud storage"),
+      strcontains(local.server_files["/etc/systemd/system/ward-backup.timer"], "OnCalendar=*-*-* 03:47:00 UTC"),
+    ])
+    error_message = "The server must copy its state to the bucket in the project each day."
+  }
+}
+
+run "deletes_the_copies_only_without_protection" {
+  command = plan
+
+  variables {
+    backup              = null
+    deletion_protection = false
+  }
+
+  assert {
+    condition     = [for b in google_storage_bucket.backup : [b.force_destroy, b.deletion_policy]] == [[true, "DELETE"]]
+    error_message = "A test without protection must go away with its copies."
+  }
+}
+
 run "without_the_key_of_the_runner" {
   command = plan
 
@@ -317,7 +390,19 @@ run "refuses_bad_values" {
     environment            = { WARD_TOKEN = "example" }
     secret_names           = ["backup-key"]
     recovery_source_ranges = ["::ffff:0:0/96"]
+    backup                 = { endpoint = "http://s3.example.com", bucket = "example-backup" }
+    backup_retention_days  = 7.5
   }
 
-  expect_failures = [var.ward_image, var.runner_public_key, var.runner_max_run_seconds, var.environment, var.secret_names, var.recovery_source_ranges]
+  expect_failures = [var.ward_image, var.runner_public_key, var.runner_max_run_seconds, var.environment, var.secret_names, var.recovery_source_ranges, var.backup, var.backup_retention_days]
+}
+
+run "refuses_a_short_retention" {
+  command = plan
+
+  variables {
+    backup_retention_days = 6
+  }
+
+  expect_failures = [var.backup_retention_days]
 }

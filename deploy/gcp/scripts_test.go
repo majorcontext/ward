@@ -495,7 +495,11 @@ install() { mkdir "${@: -1}"; }
 func TestBackupMarksOnlyACompleteCopyAndRestorePutsItBackOnce(t *testing.T) {
 	t.Parallel()
 	need(t, "bash", "curl", "python3")
-	for name, damaged := range map[string]bool{"good upload": false, "damaged upload": true} {
+	for name, c := range map[string]struct {
+		lib     string
+		damaged bool
+	}{"good upload": {"lib.sh", false}, "damaged upload": {"lib.sh", true}, "good upload in the project": {"inside.sh", false}, "damaged upload in the project": {"inside.sh", true}} {
+		damaged := c.damaged
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			dir := t.TempDir()
@@ -537,6 +541,9 @@ esac
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				switch r.URL.Path {
 				case "/v1/projects/p/secrets/ward-backup-key/versions/latest:access":
+					if c.lib == "inside.sh" {
+						t.Error("a backup in the project has no key to read")
+					}
 					_, _ = io.WriteString(w, `{"name": "x", "payload": {"data": "S0VZ"}}`)
 				case "/v2/entries:write":
 					body, _ := io.ReadAll(r.Body)
@@ -547,7 +554,7 @@ esac
 			}))
 			defer srv.Close()
 			env := append(os.Environ(), "DIR="+dir, "PATH="+dir+":"+os.Getenv("PATH"), "STATE="+filepath.Join(dir, "disk"), "RUN="+dir,
-				"LIB=tofu/files/server/lib.sh", "BACKUP=tofu/files/server/backup.py", "PROJECT=p", "NAME=ward", "OUTSIDE=outside:bucket/ward",
+				"LIB=tofu/files/server/"+c.lib, "BACKUP=tofu/files/server/backup.py", "PROJECT=p", "NAME=ward", "OUTSIDE=outside:bucket/ward",
 				"PYTHON_IMAGE=IMAGE", "RCLONE_IMAGE=IMAGE", "no_proxy=*", "METADATA_URL="+srv.URL, "SECRETS_URL="+srv.URL, "LOGGING_URL="+srv.URL)
 			if damaged {
 				env = append(env, "DAMAGED=yes")

@@ -241,7 +241,7 @@ variable "runsc" {
 variable "deletion_protection" {
   type        = bool
   default     = true
-  description = "Refuse to delete the disk of the state. Set it to false, and apply, only before you delete a test."
+  description = "Refuse to delete the disk of the state and the bucket of the backups. Set it to false, and apply, only before you delete a test."
 }
 
 variable "allowed_source_ranges" {
@@ -269,21 +269,33 @@ variable "backup" {
     prefix   = optional(string, "ward")
     time     = optional(string, "03:47")
   })
-  description = "S3-compatible bucket outside Google for the backups: the https endpoint, the bucket, its region, a key prefix, and the time of day in UTC."
+  default     = null
+  description = "S3-compatible bucket outside Google for the backups: the https endpoint, the bucket, its region, a key prefix, and the time of day in UTC. With null, the backups go to a bucket in the project, and the loss of the project loses them too."
 
   validation {
-    condition     = startswith(var.backup.endpoint, "https://")
+    condition     = var.backup == null ? true : startswith(var.backup.endpoint, "https://")
     error_message = "backup.endpoint must be an https URL."
   }
 
   validation {
-    condition     = can(regex("^([01][0-9]|2[0-3]):[0-5][0-9]$", var.backup.time))
+    condition     = var.backup == null ? true : can(regex("^([01][0-9]|2[0-3]):[0-5][0-9]$", var.backup.time))
     error_message = "backup.time must be HH:MM."
   }
 
   validation {
-    condition     = can(regex("^[A-Za-z0-9._-]+$", var.backup.bucket)) && can(regex("^[A-Za-z0-9._/-]+$", var.backup.prefix))
+    condition     = var.backup == null ? true : can(regex("^[A-Za-z0-9._-]+$", var.backup.bucket)) && can(regex("^[A-Za-z0-9._/-]+$", var.backup.prefix))
     error_message = "backup.bucket and backup.prefix take letters, digits, dots, underscores and hyphens, and prefix also slashes."
+  }
+}
+
+variable "backup_retention_days" {
+  type        = number
+  default     = 14
+  description = "Google deletes a backup in the bucket of the project after this number of days. Without effect when backup is set."
+
+  validation {
+    condition     = var.backup_retention_days >= 7 && var.backup_retention_days <= 365 && floor(var.backup_retention_days) == var.backup_retention_days
+    error_message = "backup_retention_days must be a whole number from 7 to 365."
   }
 }
 

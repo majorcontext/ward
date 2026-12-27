@@ -63,6 +63,7 @@ GOOS=js GOARCH=wasm go build ./internal/workflow ./internal/workflow/local ./int
 test -z "$(go list -deps ./internal/workflow ./internal/workflow/local ./internal/workflow/manual ./internal/land ./internal/mirror ./internal/syncer/fakesyncer ./internal/check ./internal/prune | grep -x os/exec)"
 LEAK_DENYLIST="$(cat denylist.txt)" go tool leaklint
 tofu -chdir=deploy/gcp/tofu init -backend=false -lockfile=readonly && tofu -chdir=deploy/gcp/tofu validate && tofu -chdir=deploy/gcp/tofu test
+dir=$(mktemp -d) && cp -r deploy/gcp/tofu/. "$dir" && rm -rf "$dir/.terraform" && cp deploy/gcp/terraform/lock.hcl "$dir/.terraform.lock.hcl" && terraform -chdir="$dir" init -backend=false -lockfile=readonly -input=false && terraform -chdir="$dir" validate && terraform -chdir="$dir" test
 shellcheck -x -P deploy/gcp/tofu/files/server deploy/gcp/tofu/files/*/*.sh deploy/gcp/tests/*.sh
 ```
 

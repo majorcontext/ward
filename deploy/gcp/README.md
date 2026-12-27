@@ -8,7 +8,7 @@ The module in `tofu/` runs one ward server and one check runner in one Google Cl
 | State | a disk of its own for the SQLite file and the clones, with daily snapshots |
 | Runner | one VM with Debian 13, gVisor and nested virtualization, stopped most of the time |
 | HTTPS | global load balancer with a managed certificate for your domain, and Cloud Armor |
-| Backup | daily copy of the state to an S3-compatible bucket outside Google |
+| Backup | daily copy of the state to a bucket in the project, or to an S3-compatible bucket outside Google |
 | Alerts | Cloud Monitoring, see [Alerts](#alerts) |
 
 The module makes its own network, NAT and accounts. It has no path to the network, the database, the bucket or the secrets of motte: ward and the runner reach motte only at its public URL. ward itself has no code for a provider (`docs/architecture.md`, section Runner host), so everything that talks to Google is a small script in `tofu/files/`.
@@ -20,8 +20,8 @@ The module makes its own network, NAT and accounts. It has no path to the networ
 These steps need a person:
 
 1. Have a project with a billing account, and the role Owner on it for the apply. Look at the quota for N2 CPUs in the region: the runner needs 4.
-2. Have a private bucket for the OpenTofu state, with versioning on. See [State](#state).
-3. Make the outside bucket, its lock and its key. See [The outside bucket](#the-outside-bucket).
+2. Have a private bucket for the state of OpenTofu or Terraform, with versioning on. See [State](#state).
+3. Decide if you want the backups outside Google. Without `backup` they stay in the project, and there is nothing to prepare. Read first [what that does not cover](#the-bucket-in-the-project). With `backup`, make the outside bucket, its lock and its key. See [The outside bucket](#the-outside-bucket).
 4. Make the key that ward signs its motte grants with: `ward keygen --public ward.pub > ward.key`. Add the public key to `trusted_keys` of motte. See [The key of ward at motte](#the-key-of-ward-at-motte).
 5. Make a key for each caller in the same way, and give the module the public keys only.
 6. Make a notification channel in Cloud Monitoring, and copy its name.
@@ -33,6 +33,7 @@ After the first apply:
 
    ```bash
    gcloud secrets versions add ward-motte-key --project PROJECT_ID --data-file ward.key
+   # Only with an outside bucket.
    gcloud secrets versions add ward-backup-key --project PROJECT_ID --data-file BACKUP_KEY_FILE
    ```
 9. When motte limits its callers by address, add the output `nat_address` as `ADDRESS/32` to `peer_source_ranges` of the motte module.
@@ -95,10 +96,11 @@ module "ward" {
   # Set it after the first apply.
   # runner_public_key = "PUBLIC_KEY_OF_THE_RUNNER"
 
-  backup = {
-    endpoint = "https://ACCOUNT_ID.r2.cloudflarestorage.com"
-    bucket   = "example-ward-backup"
-  }
+  # Without it, the backups stay in the project.
+  # backup = {
+  #   endpoint = "https://ACCOUNT_ID.r2.cloudflarestorage.com"
+  #   bucket   = "example-ward-backup"
+  # }
 
   notification_channels = ["projects/PROJECT_ID/notificationChannels/CHANNEL_ID"]
 }
@@ -109,6 +111,8 @@ output "ward" {
 ```
 
 OpenTofu reads the lock file of the root only. Keep the exact version above, which this repository tests. Run `tofu get`, then `tofu providers lock -platform=linux_amd64 -platform=linux_arm64 -platform=darwin_arm64`, and commit the `.terraform.lock.hcl` that it writes.
+
+**Terraform works too.** This repository tests the module with OpenTofu 1.12.6 and Terraform 1.15.5. Write `terraform` in place of `tofu` in each command here. The two use different registries, so the lock file must come from the tool that you use: `terraform get`, then `terraform providers lock` with the same platforms. Use one tool for one state, and do not change between them.
 
 ### Inputs
 
@@ -121,7 +125,8 @@ OpenTofu reads the lock file of the root only. Keep the exact version above, whi
 | `trusted_keys` | required | public keys of the callers; the module adds the key of the runner |
 | `check_image` | required | image in which the checks run, by digest, from a public registry |
 | `repositories` | required | repositories whose checks the runner runs |
-| `backup` | required | `endpoint` and `bucket` of the outside bucket; `region` (`auto`), `prefix` (`ward`) and `time` (`03:47`, UTC) |
+| `backup` | `null` | without it the backups stay in the project, see [The bucket in the project](#the-bucket-in-the-project). Or `endpoint` and `bucket` of the outside bucket; `region` (`auto`), `prefix` (`ward`) and `time` (`03:47`, UTC) |
+| `backup_retention_days` | `14` | days until Google deletes a copy in the bucket in the project, 7 to 365; no effect with `backup` |
 | `runner_public_key` | `null` | key that the runner made; without it no runner is trusted or started |
 | `region`, `zone` | `us-east1`, `us-east1-b` | place of both VMs |
 | `name` | `ward` | prefix of the resource names |
@@ -141,7 +146,7 @@ OpenTofu reads the lock file of the root only. Keep the exact version above, whi
 | `runner_max_run_seconds` | `14400` | Google stops the runner after this time |
 | `runner_rollout` | `1` | change it to update the system of the runner at its next start |
 | `runsc` | 20261214.0 | release of gVisor and its SHA-512 |
-| `deletion_protection` | `true` | protects the disk of the state |
+| `deletion_protection` | `true` | protects the disk of the state and the bucket in the project |
 | `allowed_source_ranges` | `["*"]` | addresses that reach the server; the runner is always in |
 | `requests_per_minute` | `1200` | limit of one address |
 | `python_image`, `rclone_image` | pinned | images of the backup, by digest |
@@ -151,17 +156,17 @@ Both disks can grow and never shrink. After a larger `runner_disk_size_gb`, Debi
 
 ### Outputs
 
-`url`, `dns_records`, `nat_address`, `secrets`, `server_service_account`, `runner` and `state_disk`. None is a secret.
+`url`, `dns_records`, `nat_address`, `secrets`, `server_service_account`, `runner` and `state_disk`. None is a secret. `secrets` names `backup-key` only with `backup`. The bucket in the project has no output: its name is `PROJECT_ID-NAME-backup`, with the `name` of the module.
 
 ## State
 
-The state of OpenTofu holds no private key: the module makes empty secrets, a person fills them, and the runner makes its own key. It does hold the names and addresses of every resource, the public keys and the `environment` map. Someone who can write it can make the next apply replace or delete resources, so keep it in a private, encrypted backend that only the people who apply can read.
+The state of OpenTofu or Terraform holds no private key: the module makes empty secrets, a person fills them, and the runner makes its own key. It does hold the names and addresses of every resource, the public keys and the `environment` map. Someone who can write it can make the next apply replace or delete resources, so keep it in a private, encrypted backend that only the people who apply can read.
 
 ## Accounts
 
 | Account | Can do |
 |---|---|
-| `NAME-server` | write logs; read the secrets of this module; read and start the one runner VM |
+| `NAME-server` | write logs; read the secrets of this module; read and start the one runner VM; without `backup`, make and read objects in the bucket in the project, but not replace or delete one |
 | runner | none: the VM has no service account |
 
 The right to start the runner is a custom role with `compute.instances.get` and `compute.instances.start`, bound on that VM and not on the project. The only role on the project is `roles/logging.logWriter`. No VM has a public address or an open SSH port.
@@ -192,7 +197,7 @@ After a theft:
 2. When the key had `operator`, list and revoke what the thief may have made: `GET /v1/tokens`, `GET /v1/keys` and the subscriptions of motte. In each case, read `GET /v1/audit`.
 3. Compare the refs with a clone, and restore motte from its backup when something is gone.
 
-**A break-in on the server VM** gives this key and every other secret of the module, so also the credentials of the mirrors and the key of the backups, and the state with its audit trail. **A break-in on the runner VM**, for example out of a check, gives the key of the runner, the checkouts and caches of every repository that it serves, and read grants of one minute for the ones with a live lease. With the key of the runner, a thief can also say that a check passed when it did not. **ward keeps a false pass for ever**, because the key of a result holds the environment of the check and not the runner. So after a break-in on the runner VM:
+**A break-in on the server VM** gives this key and every other secret of the module, so also the credentials of the mirrors, the key of the outside bucket or the right to read and add copies in the bucket in the project, and the state with its audit trail. **A break-in on the runner VM**, for example out of a check, gives the key of the runner, the checkouts and caches of every repository that it serves, and read grants of one minute for the ones with a live lease. With the key of the runner, a thief can also say that a check passed when it did not. **ward keeps a false pass for ever**, because the key of a result holds the environment of the check and not the runner. So after a break-in on the runner VM:
 
 1. Take the scope `merge` away from the key of ward at motte. A land in the state `landing` has passed its checks already, and ward repeats its stored call after each start, so it could still land with a false pass. Without `merge`, motte refuses the call and the land ends with an error.
 2. Set `runner_public_key = null` and `check_image` to another digest, in one apply. ward then refuses each request of the old key, and judges each land that is not in the state `landing` without the old passes. Never set the old digest again.
@@ -277,9 +282,49 @@ An apply that changes the metadata of the runner does not restart it. A change o
 4. In one change, set the old `ref` of the module, the old `ward_image` and `restore_backup = "STAMP"`, and remove `hook-secret` from `secret_names`: the old module makes the secret itself and refuses the name. The plan must not destroy `google_secret_manager_secret.server["hook-secret"]`. Apply.
 5. Go on with step 5 of Restore. With limited `allowed_source_ranges`, add the addresses of motte when you open the edge, because motte calls `/v1/hooks/motte` again.
 
+## The bucket in the project
+
+Without `backup`, the module makes the private bucket `PROJECT_ID-ward-backup` in the region of the server, and the copies go there under `ward/` each day at 03:47 UTC. rclone uses the account of the server, so there is no key. That account can make and read a copy, and can neither replace nor delete one. Google deletes a copy after `backup_retention_days`. For 7 more days an Owner can bring it back with `gcloud storage restore`.
+
+**Nothing outside Google has a copy then.** So the module does not help against these:
+
+- the loss of the project, of the Google account, of the organization or of the billing account;
+- a person or a program with the role Owner or Editor on the project who deletes the state and the copies, by mistake or not;
+- the loss of the region: the disk, its snapshots and the bucket are all in it;
+- a mistake that somebody finds after `backup_retention_days`, because no copy from before it is left.
+
+The code is not in the state: motte has it. What is lost is in ward only: the tokens, the registered keys, the lands, the results of the checks and the audit trail.
+
+Google deletes old copies also when no new ones come, for example while `server_running` is `false`. Before a long stop, set `backup_retention_days` higher, and do it more than a day before the first copy that you need reaches its last day, because Google can follow the old rule for 24 hours after a change. Or hold a copy as step 1 of [Restore](#restore) shows, or download it.
+
+A thief on the server VM can add a copy with a mark that fits and any STAMP. After a break-in, take only a copy whose two objects have a creation time from before it. Google sets that time, and `gcloud storage ls -l` shows it.
+
+### Turn the outside backup on
+
+1. Make [the outside bucket](#the-outside-bucket), its lock and its key.
+2. Take the bucket in the project out of the state. The bucket and its copies stay, and Google still deletes each copy after its days. **Without this step the apply fails in the middle**, because the bucket is protected, and ward can stay away until you repeat it.
+
+   ```bash
+   tofu state rm 'module.ward.google_storage_bucket.backup[0]'
+   ```
+3. Set `backup` and apply. The plan must not destroy the bucket. This replaces the server VM, and takes its rights on the bucket in the project away.
+4. Fill the secret `ward-backup-key` within 15 minutes, before the first backup. When you were later, change `rollout` and apply.
+5. Wait for the first backup and restore it once as a test. `restore_backup` reads only the bucket that is set, so an older copy needs step 2 of the other direction first. Delete the old bucket by hand when you no longer need its copies.
+
+### Turn the outside backup off
+
+1. Read above what you lose.
+2. When the bucket `PROJECT_ID-ward-backup` is still there from an earlier time, take it back into the state: remove `backup` from the root module, then run
+
+   ```bash
+   tofu import 'module.ward.google_storage_bucket.backup[0]' PROJECT_ID/PROJECT_ID-ward-backup
+   ```
+3. Remove `backup` and apply. This makes the bucket, replaces the server VM, and deletes the secret `ward-backup-key` with its versions. The first copy comes 15 minutes later.
+4. Revoke the key at the other provider. The copies there stay until you or the lifecycle rule of that bucket delete them.
+
 ## The outside bucket
 
-The backup needs an S3-compatible bucket at another provider. This example uses Cloudflare R2:
+With `backup`, the copies go to an S3-compatible bucket at another provider, and the module makes no bucket in the project. This example uses Cloudflare R2:
 
 ```bash
 npx wrangler r2 bucket create example-ward-backup
@@ -307,15 +352,32 @@ A copy holds the hashes of tokens, the public keys and the audit trail, and no p
 
 ## Backup and restore
 
-Each day, and 15 minutes after each start of the server VM, a service copies the state file while ward runs. It uses the backup function of SQLite, so the copy is one consistent state. It tests the copy with `integrity_check`, uploads it as `PREFIX/state/STAMP.db.gz`, reads it back, compares it, and only then writes `PREFIX/complete/STAMP`. **Only a copy with this mark is a backup.** The mark proves that the copy is complete, not who made it. The clones are not in it, because ward makes them again from motte.
+Each day, and 15 minutes after each start of the server VM, a service copies the state file while ward runs. It uses the backup function of SQLite, so the copy is one consistent state. It tests the copy with `integrity_check`, uploads it to the bucket as `PREFIX/state/STAMP.db.gz`, reads it back, compares it, and only then writes `PREFIX/complete/STAMP`. **Only a copy with this mark is a backup.** The mark proves that the copy is complete, not who made it. The clones are not in it, because ward makes them again from motte. All of this is the same for both buckets. In the bucket in the project, PREFIX is `ward`.
 
-Google also keeps a snapshot of the disk for each of the last 14 days. They help against a mistake, and not against the loss of the project.
+Google also keeps a snapshot of the disk for each of the last 14 days. They help against a mistake, and not against the loss of the project or of the region.
 
 ### Restore
 
 **A backup brings back rights that somebody revoked after it.** So nobody but you may reach ward until you revoked them again (`docs/architecture.md`, section State store). The plan refuses `restore_backup` until an earlier apply has closed the edge.
 
-1. Choose a STAMP of `PREFIX/complete/`, for example `20260102T034700Z`. After a theft of the backup key, see [The outside bucket](#the-outside-bucket) first. Write down what you know of the time after it: revoked tokens and keys, and lands.
+1. Choose a STAMP of `PREFIX/complete/`, for example `20260102T034700Z`. In the bucket in the project, this lists them with their creation times:
+
+   ```bash
+   gcloud storage ls -l gs://PROJECT_ID-ward-backup/ward/complete/
+   ```
+
+   There, hold both objects of the STAMP before any apply, so that Google does not delete them in the recovery. A higher `backup_retention_days` is not enough, because Google can follow the old rule for 24 hours after a change. Go on only when the second command prints `True` for both:
+
+   ```bash
+   for object in state/STAMP.db.gz complete/STAMP; do
+     gcloud storage objects update gs://PROJECT_ID-ward-backup/ward/$object --temporary-hold
+     gcloud storage objects describe gs://PROJECT_ID-ward-backup/ward/$object --format 'value(name, temporary_hold)'
+   done
+   ```
+
+   When the rule already deleted one of them, an administrator can bring it back with `gcloud storage restore` for 7 days; hold it then, and only after that go on.
+
+   After a theft of the backup key or a break-in on the server VM, read first the section of your bucket, [in the project](#the-bucket-in-the-project) or [outside](#the-outside-bucket). Write down what you know of the time after it: revoked tokens and keys, and lands.
 2. Set `recovery_source_ranges` to your own addresses, and apply. This closes the edge, and replaces the server VM so that it starts no runner. Google needs some time to apply the rules everywhere. Go on only when this prints 404 at another address, better at some of them, and something else at yours: 401, or 502 or 503 while ward does not run.
 
    ```bash
@@ -328,6 +390,7 @@ Google also keeps a snapshot of the disk for each of the last 14 days. They help
 5. Check that `/ready` answers 200. **Revoke again** each token and each key that somebody revoked since the backup. Look at the open lands: for every repository, ask `GET /v1/lands?repo=REPO&state=STATE` with each of the states `queued`, `checking` and `landing`.
 6. Remove `restore_backup` and `recovery_source_ranges`, and apply. This replaces the server VM once more, opens the edge and lets the runner start.
 7. When each land that must not run has ended, give `merge` back. Until then every land fails.
+8. In the bucket in the project, take the hold away: run `gcloud storage objects update` with `--no-temporary-hold` for the same two objects. With the hold, they stay for good.
 
 A restore that loses its power goes on at the next start, also when you removed `restore_backup` in the meantime. So open the edge only after step 5.
 
@@ -348,18 +411,24 @@ After it, make the user tokens again that are newer than the backup, and send ea
 
 **After the loss of the state disk**, step 2 makes a new disk. ward starts with an empty state behind the closed edge, and writes backups of it, so keep the STAMP that you chose.
 
-**After the loss of the project**, the steps are the same in a new project, with these differences:
+**After the loss of the project**, only an outside bucket has a copy. The steps are the same in a new project, with these differences:
 
-- Before step 2, do the steps of [Before the first apply](#before-the-first-apply) again: a new project, a new bucket for the state of OpenTofu, and a new key of ward at motte, without `merge` when step 3 needs that. Remove the old key there. The outside bucket stays; make a new key for it.
+- Before step 2, do the steps of [Before the first apply](#before-the-first-apply) again: a new project, a new bucket for the state of OpenTofu or Terraform, and a new key of ward at motte, without `merge` when step 3 needs that. Remove the old key there. The outside bucket stays; make a new key for it.
 - In step 2, set `runner_public_key = null`, because the key of the old runner is gone. This apply makes the edge, closed from its first rule. Then set the DNS records and wait for the certificate, fill `ward-backup-key` and the secrets of the mirrors, and leave `ward-motte-key` empty. ward does not start without it, so there is no empty state, and the `curl` at your address prints 502 or 503.
 - After step 4, the log of the server says that the backup is restored. Fill `ward-motte-key` then; ward starts within seconds.
 - Add the new `nat_address` at motte when it limits its callers, and read the public key of the runner as in the first setup. Set `runner_public_key` in step 6.
 
 **The first start with a new disk** reads the whole disk before it formats it, because only a disk that is zero to its last byte is new. For 20 GiB this takes about 2.5 minutes, an estimate from the 146 MiB/s that Google gives for this disk. The unit has no start timeout that could cut it off.
 
-**When the server does not format or mount the disk**, its log says why. A disk with a damaged file system is not empty, and a disk with a read error is not formatted either. Take a snapshot, and repair it on another VM with `e2fsck -b 32768`. Or restore a backup on a new disk: set `deletion_protection = false` and apply, and in step 2 add `-replace=module.ward.google_compute_disk.state -replace=module.ward.google_compute_instance.server` to the apply. Set `deletion_protection` back in step 6.
+**When the server does not format or mount the disk**, its log says why. A disk with a damaged file system is not empty, and a disk with a read error is not formatted either. Take a snapshot, and repair it on another VM with `e2fsck -b 32768`. Or restore a backup on a new disk: set `deletion_protection = false` and apply, and in step 2 add `-replace=module.ward.google_compute_disk.state -replace=module.ward.google_compute_instance.server` to the apply. This also takes the protection of the bucket in the project away, so look that the plan does not destroy `google_storage_bucket.backup`. Set `deletion_protection` back in step 6.
 
-As a test, call the module with another `name`, another `hostname`, `server_running = true`, `runner_public_key = null`, no `mirrors`, the real `backup`, `recovery_source_ranges` and then `restore_backup`. **Use a key at motte that has only the scope `read`**, or the test server works on the real lands. It also writes its own backups, so give it a key of the bucket that can only read: its restore works, and its own backup then fails.
+As a test, call the module with another `name`, another `hostname`, `server_running = true`, `runner_public_key = null`, no `mirrors`, the same `backup`, `recovery_source_ranges` and then `restore_backup`. **Use a key at motte that has only the scope `read`**, or the test server works on the real lands. With an outside bucket, it also writes its own backups there, so give it a key of the bucket that can only read: its restore works, and its own backup then fails. Without one, the test has its own empty bucket. After the apply with `recovery_source_ranges`, copy the backup to it, here for the `name` `ward-test`:
+
+```bash
+for object in state/STAMP.db.gz complete/STAMP; do
+  gcloud storage cp gs://PROJECT_ID-ward-backup/ward/$object gs://PROJECT_ID-ward-test-backup/ward/$object
+done
+```
 
 ## Alerts
 
@@ -405,19 +474,20 @@ List prices in us-east1 in December 2026, for a month of 730 hours, with the run
 - Alerts cost nothing now. Google plans to charge not before September 2027: 0.35 for each metric in an alert. The two alerts of a mirror then add about 0.75, with the points that they read.
 - Limited `allowed_source_ranges` add one rule of Cloud Armor for `/ready`, 1.00, and one more for each group of 4 ranges after the first. The runner is one of them.
 
-The outside bucket is extra.
+The bucket in the project costs about 0.02 for each GiB, in the estimate above. Google also counts a deleted copy for its 7 days. An outside bucket is extra.
 
 ## What is proven
 
 Without a real project, these parts ran:
 
-- The tests of the module, and a full plan with fake values.
+- The tests of the module, and a full plan with fake values, each with OpenTofu and with Terraform 1.15.5, and with and without `backup`.
 - The scripts of the server against a fake Google API and a fake `/metrics`: count above 0, 0, missing, an API error, a VM that stops, and a refused start.
 - A backup and a restore with a real ward under constant writes, and rclone to a local S3 server. A land that waited for its check in the backup went on after the restore.
+- The same backup and restore for the bucket in the project, also on an empty disk: with the settings that the module makes, a real ward under constant writes, and rclone, first to a local directory, then with its Cloud Storage backend to a small stand-in for the API. The stand-in allows only to make, read and list objects. The backup needed nothing more, and an overwrite and a delete were refused.
 - A restore that is killed before each of its changes of the disk, and then a start with the same stamp, without one, and with another one. The disk was a directory, so this does not prove the order in which a real disk keeps the writes.
 - The test for an empty disk, with the real programs: a file system with a damaged first block, and data in the last byte only.
 - The check of the closed edge, with the real provider of OpenTofu against a local copy of the API.
 - A lease that a killed runner lost: ward counted the check again, the service asked for the start, and the land finished.
 - In CI (`.github/workflows/gcp.yml`), Debian 13 with the real start script: the setup, the key, a second start, the shutdown, and that a container can neither read nor write the metadata server with the rule, and can do both without it.
 
-Only a real apply can prove these: the rights of the accounts, the certificate and the edge, Container-Optimized OS with these units, gVisor with the KVM of a nested machine, the guest attributes, `max_run_duration`, the alerts, the lock of the outside bucket, that the edge is closed everywhere, and the time from a waiting check to its start.
+Only a real apply can prove these: the rights of the accounts, the certificate and the edge, Container-Optimized OS with these units, gVisor with the KVM of a nested machine, the guest attributes, `max_run_duration`, the alerts, the lock of the outside bucket, that rclone gets the account of the VM and that the roles on the bucket in the project are enough, that Google deletes its old copies, that the edge is closed everywhere, and the time from a waiting check to its start.

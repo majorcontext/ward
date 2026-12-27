@@ -29,7 +29,7 @@ locals {
     WARD_MIRROR_EVENTS = "poll"
   })
 
-  module_environment = {
+  module_environment = merge({
     PROJECT      = var.project_id
     ZONE         = var.zone
     NAME         = var.name
@@ -37,12 +37,19 @@ locals {
     WARD_IMAGE   = var.ward_image
     PYTHON_IMAGE = var.python_image
     RCLONE_IMAGE = var.rclone_image
-    OUTSIDE      = "outside:${var.backup.bucket}/${var.backup.prefix}"
+    OUTSIDE      = var.backup == null ? "outside:${google_storage_bucket.backup[0].name}/ward" : "outside:${var.backup.bucket}/${var.backup.prefix}"
     RESTORE      = var.restore_backup == null ? "" : var.restore_backup
     SECRET_NAMES = "\"${join(" ", local.secret_names)}\""
-  }
+    }, var.backup == null ? {
+    LIB = "/etc/ward/inside.sh"
+  } : {})
 
-  rclone_environment = {
+  rclone_environment = var.backup == null ? {
+    RCLONE_CONFIG_OUTSIDE_TYPE               = "google cloud storage"
+    RCLONE_CONFIG_OUTSIDE_ENV_AUTH           = "true"
+    RCLONE_CONFIG_OUTSIDE_BUCKET_POLICY_ONLY = "true"
+    RCLONE_CONFIG_OUTSIDE_NO_CHECK_BUCKET    = "true"
+    } : {
     RCLONE_CONFIG_OUTSIDE_TYPE                    = "s3"
     RCLONE_CONFIG_OUTSIDE_PROVIDER                = "Other"
     RCLONE_CONFIG_OUTSIDE_ENV_AUTH                = "true"
@@ -55,6 +62,7 @@ locals {
   server_files = merge(
     { for name in ["lib.sh", "state-disk.sh", "start.sh", "watch.sh", "backup.sh", "backup.py", "restore.sh"] : "/etc/ward/${name}" => file("${path.module}/files/server/${name}") },
     { for name in ["ward.service", "ward-watch.service", "ward-backup.service"] : "/etc/systemd/system/${name}" => file("${path.module}/files/server/${name}") },
+    var.backup == null ? { "/etc/ward/inside.sh" = file("${path.module}/files/server/inside.sh") } : {},
     {
       "/etc/ward/environment" = join("", [for k, v in local.server_environment : "${k}=${v}\n"])
       "/etc/ward/module.env"  = join("", [for k, v in local.module_environment : "${k}=${v}\n"])
@@ -66,7 +74,7 @@ locals {
 
         [Timer]
         OnBootSec=15min
-        OnCalendar=*-*-* ${var.backup.time}:00 UTC
+        OnCalendar=*-*-* ${var.backup == null ? "03:47" : var.backup.time}:00 UTC
         Persistent=true
       UNIT
     },
@@ -99,7 +107,7 @@ resource "google_project_iam_member" "server_logs" {
 }
 
 resource "google_secret_manager_secret" "server" {
-  for_each = setunion(local.secret_names, ["backup-key"])
+  for_each = setunion(local.secret_names, var.backup == null ? [] : ["backup-key"])
 
   project   = var.project_id
   secret_id = "${var.name}-${each.value}"
@@ -235,5 +243,6 @@ resource "google_compute_instance" "server" {
     google_compute_security_policy.edge,
     google_project_iam_member.server_logs,
     google_secret_manager_secret_iam_member.server,
+    google_storage_bucket_iam_member.backup,
   ]
 }

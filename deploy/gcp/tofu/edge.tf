@@ -124,7 +124,7 @@ resource "google_compute_security_policy" "edge" {
 
   lifecycle {
     precondition {
-      condition     = !anytrue([for r in var.recovery_source_ranges : try(cidrcontains(r, google_compute_address.nat.address), false)])
+      condition     = !anytrue([for r in var.recovery_source_ranges : try(cidrhost("${google_compute_address.nat.address}/${split("/", r)[1]}", 0) == cidrhost(r, 0), false)])
       error_message = "recovery_source_ranges holds the address of the NAT, so the runner would reach ward in the recovery."
     }
   }
