@@ -359,6 +359,10 @@ func (e *Engine) Start(ctx context.Context) error {
 	if err := e.store.RequestWant(ctx, ServiceScope, WantInit, "", 0, e.clock.Now()); err != nil {
 		return err
 	}
+	// The events of a repository make no trigger for a mirror that is not configured, so its return needs a reconcile.
+	if err := e.store.ExpireMirrors(ctx, e.mirrorNames()); err != nil {
+		return err
+	}
 	if err := e.requestOpenReconciles(ctx); err != nil {
 		return err
 	}

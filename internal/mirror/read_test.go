@@ -583,3 +583,18 @@ func TestTheSignOfSuccessStaysAwayWhenAReconcileEndsDuringAScrape(t *testing.T) 
 		t.Error("the reconcile did not end during the scrape")
 	}
 }
+
+func TestAMirrorThatReturnsGetsTheChangesOfItsAbsence(t *testing.T) {
+	t.Parallel()
+	r := newRig(t)
+	r.change("a", "main")
+	r.start("a", "a-second")
+	r.round()
+	r.start("a")
+	c := r.change("a", "main")
+	r.round()
+	r.want("a", "main", c)
+	r.start("a", "a-second")
+	r.round()
+	r.want("a-second", "main", c)
+}

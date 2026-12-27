@@ -670,3 +670,20 @@ func TestMirrorChangesFromTheSubscriptionToPollingAndBackWithoutALostChange(t *t
 		}
 	}
 }
+
+func TestTheOnlyMirrorGetsBackADeletedRefWhenItReturns(t *testing.T) {
+	h := newHarness(t)
+	c := h.Commit("a.txt", "1")
+	h.Push("feature/a", c, false)
+	p := h.StartWard(wardtest.Opts{})
+	h.waitTip("feature/a", c)
+	p.Stop()
+	p = h.StartWard(wardtest.Opts{NoMirror: true})
+	if code, _ := p.Do("GET", "/health", "", nil, nil); code != http.StatusOK {
+		t.Fatalf("ward without a mirror answered %d", code)
+	}
+	p.Stop()
+	h.Remote.DeleteRef("refs/heads/feature/a")
+	h.StartWard(wardtest.Opts{})
+	h.waitTip("feature/a", c)
+}

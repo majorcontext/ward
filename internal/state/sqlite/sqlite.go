@@ -328,6 +328,14 @@ func (s *Store) HasMirror(ctx context.Context, name string) (bool, error) {
 	return n > 0, err
 }
 
+func (s *Store) ExpireMirrors(ctx context.Context, names []string) error {
+	list, err := json.Marshal(append([]string{}, names...))
+	if err != nil {
+		return err
+	}
+	return s.exec(ctx, `UPDATE mirrors SET reset_epoch = -1 WHERE name NOT IN (SELECT value FROM json_each(?))`, string(list))
+}
+
 func (s *Store) Seed(ctx context.Context, name string) (string, error) {
 	var state string
 	err := s.q.QueryRowContext(ctx, `SELECT state FROM seeds WHERE mirror = ?`, name).Scan(&state)

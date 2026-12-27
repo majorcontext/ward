@@ -174,6 +174,16 @@ func (s *Store) HasMirror(_ context.Context, name string) (bool, error) {
 	return s.mirrors[name], nil
 }
 
+func (s *Store) ExpireMirrors(_ context.Context, names []string) error {
+	defer s.lock()()
+	for name := range s.mirrors {
+		if !slices.Contains(names, name) {
+			s.mirrorEpoch[name] = -1
+		}
+	}
+	return nil
+}
+
 func (s *Store) Seed(_ context.Context, name string) (string, error) {
 	defer s.lock()()
 	return s.seeds[name], nil

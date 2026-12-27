@@ -104,6 +104,11 @@ func Run(ctx context.Context, getenv func(string) string, ln net.Listener, opts 
 			engine = mirror.New(cfg.Mirror, store, opts)
 			return engine.Start(ctx)
 		}, stop: func() { engine.Wait() }})
+	} else {
+		// No engine runs to do this, and a mirror that returns later needs a reconcile.
+		steps = append(steps, component{name: "mirrors", start: func(ctx context.Context) error {
+			return store.ExpireMirrors(ctx, nil)
+		}, stop: func() {}})
 	}
 	steps = append(steps,
 		component{name: "prune", start: func(ctx context.Context) error {

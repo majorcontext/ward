@@ -360,6 +360,19 @@ func Run(t *testing.T, newStore func(t *testing.T) mirror.Store) {
 			t.Fatalf("epoch after a reconcile = %d", e)
 		}
 	})
+	t.Run("a mirror that is not named any more keeps its record and loses its epoch", func(t *testing.T) {
+		s := newStore(t)
+		s.Reconciled(ctx, "m", nil, at, 0, 0)
+		s.Reconciled(ctx, "n", nil, at, 0, 0)
+		if err := s.ExpireMirrors(ctx, []string{"n"}); err != nil {
+			t.Fatal(err)
+		}
+		m, _ := s.MirrorEpoch(ctx, "m")
+		n, _ := s.MirrorEpoch(ctx, "n")
+		if has, _ := s.HasMirror(ctx, "m"); !has || m != -1 || n != 0 {
+			t.Fatalf("record %v, epochs %d and %d", has, m, n)
+		}
+	})
 	t.Run("a finished seed is done and asks for a reconcile", func(t *testing.T) {
 		s := newStore(t)
 		s.DeferWant(ctx, "m", mirror.WantSeed, 0, 3, at)

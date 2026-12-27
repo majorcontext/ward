@@ -157,6 +157,9 @@ type Store interface {
 	// FinishSeedCleanup removes refs from the seed record and from the ref state of the mirror, and records the cleanup.
 	FinishSeedCleanup(ctx context.Context, mirror string, refs []string) error
 	HasMirror(ctx context.Context, name string) (bool, error)
+	// ExpireMirrors sets the epoch of each recorded mirror that names does not hold to -1. It keeps the record, because a mirror
+	// without one could seed again.
+	ExpireMirrors(ctx context.Context, names []string) error
 	StateRefs(ctx context.Context, mirror string) ([]string, error)
 	Refs(ctx context.Context, mirror, after string, limit int) ([]Ref, error)
 	Stats(ctx context.Context) ([]Stats, error)
