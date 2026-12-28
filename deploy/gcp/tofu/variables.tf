@@ -90,6 +90,33 @@ variable "repositories" {
   }
 }
 
+variable "egress_checks" {
+  type        = map(list(string))
+  default     = {}
+  description = "Checks that may have \"egress\": true, as a map from a repository to the names of its checks. Every other check has no network."
+
+  validation {
+    condition     = alltrue([for repo, checks in var.egress_checks : contains(var.repositories, repo) && length(checks) > 0 && alltrue([for c in checks : can(regex("^[a-z0-9-]{1,40}$", c))])])
+    error_message = "egress_checks takes repositories of the input repositories, each with at least one name of a check."
+  }
+}
+
+variable "egress_hosts" {
+  type        = list(string)
+  default     = []
+  description = "Exact host names that the checks of egress_checks reach over TLS on port 443, for example [\"proxy.golang.org\", \"sum.golang.org\"]."
+
+  validation {
+    condition     = alltrue([for h in var.egress_hosts : can(regex("^([a-z0-9]([a-z0-9-]*[a-z0-9])?\\.)+[a-z]([a-z0-9-]*[a-z0-9])?$", h))])
+    error_message = "egress_hosts takes full host names in lower case: no address, no port and no pattern."
+  }
+
+  validation {
+    condition     = (length(var.egress_hosts) == 0) == (length(var.egress_checks) == 0)
+    error_message = "Set egress_hosts and egress_checks together, or neither."
+  }
+}
+
 variable "runner_public_key" {
   type        = string
   default     = null

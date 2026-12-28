@@ -1,10 +1,10 @@
 locals {
   # The image that a check runs in is its environment, so its digest keys the results.
-  runners = [for repo in var.repositories : {
+  runners = [for repo in var.repositories : merge({
     repo = repo
     kids = [local.runner_kid]
     env  = var.check_image
-  }]
+  }, contains(keys(var.egress_checks), repo) ? { egress_checks = var.egress_checks[repo] } : {})]
 
   runner_keys = var.runner_public_key == null ? [] : [{
     kid    = local.runner_kid

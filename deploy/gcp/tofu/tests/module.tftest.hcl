@@ -103,6 +103,78 @@ run "defaults" {
   }
 }
 
+run "gives_no_check_a_network" {
+  command = plan
+
+  assert {
+    condition     = contains(split("\n", google_compute_instance.runner.metadata["ward-module-env"]), "EGRESS_HOSTS=''") && !strcontains(local.server_environment.WARD_RUNNERS, "egress")
+    error_message = "Without the two inputs no check may reach a host."
+  }
+}
+
+run "lets_the_named_checks_reach_the_listed_hosts" {
+  command = plan
+
+  variables {
+    repositories  = ["native:widgets", "native:gears"]
+    egress_checks = { "native:widgets" = ["test", "lint"] }
+    egress_hosts  = ["proxy.example.com", "sums.example.com"]
+  }
+
+  assert {
+    condition     = [for r in jsondecode(local.server_environment.WARD_RUNNERS) : [r.repo, try(r.egress_checks, null)]] == [["native:widgets", ["test", "lint"]], ["native:gears", null]]
+    error_message = "Only the named checks of the named repository may have egress."
+  }
+
+  assert {
+    condition     = contains(split("\n", google_compute_instance.runner.metadata["ward-module-env"]), "EGRESS_HOSTS='proxy.example.com sums.example.com'")
+    error_message = "The runner must get the listed hosts."
+  }
+}
+
+run "refuses_egress_for_an_unknown_repository" {
+  command = plan
+
+  variables {
+    egress_checks = { "native:other" = ["test"] }
+    egress_hosts  = ["proxy.example.com"]
+  }
+
+  expect_failures = [var.egress_checks]
+}
+
+run "refuses_egress_to_an_address" {
+  command = plan
+
+  variables {
+    egress_checks = { "native:widgets" = ["test"] }
+    egress_hosts  = ["proxy.example.com", "169.254.169.254"]
+  }
+
+  expect_failures = [var.egress_hosts]
+}
+
+run "refuses_a_pattern_of_hosts" {
+  command = plan
+
+  variables {
+    egress_checks = { "native:widgets" = ["test"] }
+    egress_hosts  = ["*.example.com"]
+  }
+
+  expect_failures = [var.egress_hosts]
+}
+
+run "refuses_hosts_without_a_check" {
+  command = plan
+
+  variables {
+    egress_hosts = ["proxy.example.com"]
+  }
+
+  expect_failures = [var.egress_hosts]
+}
+
 run "an_outside_backup_stays_as_it_is" {
   command = plan
 

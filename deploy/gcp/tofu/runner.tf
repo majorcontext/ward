@@ -9,6 +9,7 @@ locals {
     CHECK_IMAGE    = var.check_image
     CHECK_MEMORY   = var.runner_check_memory
     CONCURRENCY    = var.runner_concurrency
+    EGRESS_HOSTS   = "'${join(" ", var.egress_hosts)}'"
     ROLLOUT        = "'${replace(var.runner_rollout, "'", "")}'"
     RUNSC_URL      = "https://storage.googleapis.com/gvisor/releases/release/${var.runsc.version}/x86_64/gvisor.tar.bz2"
     RUNSC_SHA512   = var.runsc.sha512
@@ -60,7 +61,7 @@ resource "google_compute_instance" "runner" {
   }
 
   metadata = merge(
-    { for name in ["setup.sh", "idle.sh", "metadata.nft", "ward-idle.service"] : "ward-${replace(name, ".", "-")}" => file("${path.module}/files/runner/${name}") },
+    { for name in ["setup.sh", "idle.sh", "metadata.nft", "ward-idle.service", "egress.py", "ward-egress.service"] : "ward-${replace(name, ".", "-")}" => file("${path.module}/files/runner/${name}") },
     {
       startup-script          = file("${path.module}/files/runner/startup.sh")
       ward-module-env         = join("", [for k, v in local.runner_environment : "${k}=${v}\n"])

@@ -13,7 +13,7 @@ dir=$(mktemp -d)
 mkdir "$dir"/{attributes,guest,seed}
 trap 'kill $(jobs -p) 2> /dev/null; rm -rf "$dir"' EXIT
 
-for file in setup.sh idle.sh metadata.nft ward-idle.service; do
+for file in setup.sh idle.sh metadata.nft ward-idle.service egress.py ward-egress.service; do
   cp "../tofu/files/runner/$file" "$dir/attributes/ward-${file//./-}"
 done
 cp ../tofu/files/runner/startup.sh "$dir/attributes/startup-script"
@@ -25,6 +25,7 @@ WARD_IMAGE=$WARD_IMAGE
 CHECK_IMAGE=$python
 CHECK_MEMORY=1g
 CONCURRENCY=1
+EGRESS_HOSTS='proxy.golang.org sum.golang.org'
 ROLLOUT=1
 RUNSC_URL=https://storage.googleapis.com/gvisor/releases/release/$version/x86_64/gvisor.tar.bz2
 RUNSC_SHA512=$sha512
@@ -53,7 +54,7 @@ go build -o "$dir/fakemetadata" ./fakemetadata
 for boot in 1 2; do
   echo "== boot $boot"
   # The guest switches itself off. After the second boot only the idle service does that.
-  timeout 900 qemu-system-x86_64 -enable-kvm -cpu host -smp 2 -m 4096 -nographic -no-reboot \
+  timeout 1500 qemu-system-x86_64 -enable-kvm -cpu host -smp 4 -m 8192 -nographic -no-reboot \
     -drive "file=$dir/disk.qcow2,if=virtio" -drive "file=$dir/seed.iso,if=virtio,format=raw,readonly=on" \
     -device virtio-net-pci,netdev=net \
     -netdev "user,id=net,net=169.254.169.0/24,guestfwd=tcp:169.254.169.254:80-cmd:nc 127.0.0.1 8169" < /dev/null

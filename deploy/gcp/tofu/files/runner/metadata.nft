@@ -1,5 +1,6 @@
 # Only the host itself may ask the metadata server. What a container sends arrives on a bridge, so it passes prerouting,
 # and what the host sends does not. The priority puts the rule before the address translation of the container engine.
+# A check with egress is on a bridge of its own, and reaches nothing but the proxy on the host.
 table inet ward_metadata
 delete table inet ward_metadata
 
@@ -8,5 +9,20 @@ table inet ward_metadata {
     type filter hook prerouting priority raw; policy accept;
     ip daddr 169.254.169.254 counter drop
     ip6 daddr fd20:ce::254 counter drop
+    iifname "ward-egress" ip daddr 192.168.254.1 tcp dport 3128 accept
+    iifname "ward-egress" counter drop
+  }
+
+  # A check that takes over the proxy gets neither the metadata server nor the network of the VM. The name server of the VM
+  # can be the metadata server.
+  chain proxy {
+    oifname "ward-egress" accept
+    meta l4proto { tcp, udp } th dport 53 accept
+    ip daddr { 10.0.0.0/8, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, 192.168.0.0/16 } counter drop
+  }
+
+  chain output {
+    type filter hook output priority raw; policy accept;
+    meta skuid "ward-egress" jump proxy
   }
 }

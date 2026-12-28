@@ -1,0 +1,20 @@
+[Unit]
+Description=pass the checks with egress to the listed hosts
+StartLimitIntervalSec=0
+
+[Service]
+ExecStart=/usr/bin/python3 -I -u /usr/local/lib/ward-egress.py 192.168.254.1 3128 $HOSTS
+Restart=always
+RestartSec=1
+User=ward-egress
+CapabilityBoundingSet=
+InaccessiblePaths=-/var/lib/ward-runner -/etc/ward-runner -/run/docker.sock
+MemoryMax=512M
+NoNewPrivileges=yes
+PrivateDevices=yes
+PrivateTmp=yes
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectSystem=strict
+RestrictAddressFamilies=AF_INET AF_UNIX
+TasksMax=1024

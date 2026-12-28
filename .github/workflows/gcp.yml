@@ -11,7 +11,7 @@ jobs:
   # The checks of the repository have no network and no KVM, so this runs only here.
   runner:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:

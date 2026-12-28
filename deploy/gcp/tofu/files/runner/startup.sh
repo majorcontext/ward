@@ -8,7 +8,7 @@ fetch() {
 }
 
 mkdir -p /etc/ward-runner
-for file in module.env setup.sh idle.sh metadata.nft ward-idle.service; do
+for file in module.env setup.sh idle.sh metadata.nft ward-idle.service egress.py ward-egress.service; do
   fetch "ward-${file//./-}" > "/etc/ward-runner/$file" || { echo "cannot read $file"; shutdown -P +10; exit 1; }
 done
 

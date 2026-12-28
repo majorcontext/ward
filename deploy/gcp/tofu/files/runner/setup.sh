@@ -15,9 +15,10 @@ if [ "$(cat "$state/rollout" 2> /dev/null)" != "$ROLLOUT" ]; then
   apt="apt-get -q -y -o DPkg::Lock::Timeout=300"
   $apt update
   $apt upgrade
-  $apt install --no-install-recommends bzip2 ca-certificates curl docker-cli docker.io nftables
+  $apt install --no-install-recommends bzip2 ca-certificates curl docker-cli docker.io nftables python3
 fi
 
+id ward-egress > /dev/null 2>&1 || useradd --system --no-create-home --shell /usr/sbin/nologin ward-egress
 nft -f /etc/ward-runner/metadata.nft
 
 if [ "$(cat "$state/runsc" 2> /dev/null)" != "$RUNSC_SHA512" ]; then
@@ -63,10 +64,27 @@ fi
 
 ward runner install --ward-url "$WARD_URL" --kid "$KID" --motte-url "$MOTTE_URL" --image "$CHECK_IMAGE" \
   --concurrency "$CONCURRENCY" | tee "$state/install.log"
+
+systemctl stop ward-egress.service > /dev/null 2>&1 || true
+docker network rm ward-egress > /dev/null 2>&1 || true
+egress=
+if [ -n "$EGRESS_HOSTS" ]; then
+  # An internal network has no way out, and without enable_icc two checks cannot reach each other.
+  docker network create --internal --subnet 192.168.254.0/24 --gateway 192.168.254.1 \
+    --opt com.docker.network.bridge.name=ward-egress --opt com.docker.network.bridge.enable_icc=false ward-egress > /dev/null
+  cp /etc/ward-runner/egress.py /usr/local/lib/ward-egress.py
+  cp /etc/ward-runner/ward-egress.service /etc/systemd/system/
+  mkdir -p /etc/systemd/system/ward-egress.service.d
+  printf '[Service]\nEnvironment="HOSTS=%s"\n' "$EGRESS_HOSTS" > /etc/systemd/system/ward-egress.service.d/module.conf
+  systemctl daemon-reload
+  systemctl start ward-egress.service
+  egress='Environment=WARD_RUNNER_EGRESS_NETWORK=ward-egress WARD_RUNNER_EGRESS_PROXY=http://192.168.254.1:3128'
+fi
 mkdir -p /etc/systemd/system/ward-runner.service.d
 cat > /etc/systemd/system/ward-runner.service.d/module.conf <<UNIT
 [Service]
 Environment=WARD_RUNNER_MEMORY=$CHECK_MEMORY
+$egress
 UNIT
 
 key=$(sed -n 's/.*WARD_TRUSTED_KEYS entry: {"kid":"[^"]*","key":"\([^"]*\)".*/\1/p' "$state/install.log")

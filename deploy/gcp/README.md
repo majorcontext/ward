@@ -127,6 +127,7 @@ OpenTofu reads the lock file of the root only. Keep the exact version above, whi
 | `repositories` | required | repositories whose checks the runner runs |
 | `backup` | `null` | without it the backups stay in the project, see [The bucket in the project](#the-bucket-in-the-project). Or `endpoint` and `bucket` of the outside bucket; `region` (`auto`), `prefix` (`ward`) and `time` (`03:47`, UTC) |
 | `backup_retention_days` | `14` | days until Google deletes a copy in the bucket in the project, 7 to 365; no effect with `backup` |
+| `egress_checks`, `egress_hosts` | `{}`, `[]` | checks of each repository that may reach the listed hosts, see [Checks with egress](#checks-with-egress) |
 | `runner_public_key` | `null` | key that the runner made; without it no runner is trusted or started |
 | `region`, `zone` | `us-east1`, `us-east1-b` | place of both VMs |
 | `name` | `ward` | prefix of the resource names |
@@ -254,9 +255,9 @@ A check can arrive in the moment of the shutdown. The runner then loses its leas
 
 **Hard limit.** Google itself stops the VM after `runner_max_run_seconds`, also when the system hangs. The time begins again at each start. The default of 4 hours holds three checks of the longest time that ward allows (1 hour each), the fetch of each (10 minutes at most) and the start. A long backlog can reach the limit: the check that runs then starts again from its beginning, after the service has started the VM again.
 
-**Isolation.** Each check runs in gVisor and without a network. A rule of nftables drops every packet that a container sends to the metadata server. It is loaded before the runner service starts, and when it does not load the runner does not start. The VM has no account either, so its metadata holds no credential.
+**Isolation.** Each check runs in gVisor and without a network, except a [named check](#checks-with-egress). A rule of nftables drops every packet that a container sends to the metadata server. It is loaded before the runner service starts, and when it does not load the runner does not start. The VM has no account either, so its metadata holds no credential.
 
-**Checks with `"egress": true` are not supported.** The module names no check in `egress_checks`, so ward refuses each land onto a ref whose check file has such a check: the land ends with `land_invalid` and the message `check "NAME" needs egress, which the runner entry of the repository does not allow`.
+**Network.** A check has no network, and its module cache starts empty. Without the inputs of [Checks with egress](#checks-with-egress), ward refuses each land onto a ref whose check file has a check with `"egress": true`: the land ends with `land_invalid` and the message `check "NAME" needs egress, which the runner entry of the repository does not allow`.
 
 **Disk.** Caches stay on the disk between checks. When the disk is 80 % full at a start, the runner deletes them, before its service starts, and writes a line in the serial console. The next checks are then slower. Raise `runner_disk_size_gb` when this happens often.
 
@@ -450,6 +451,37 @@ gcloud logging read 'jsonPayload.event!="" AND logName="projects/PROJECT_ID/logs
 
 The module sends to `notification_channels` and has no paging service.
 
+### Checks with egress
+
+A check that downloads Go modules needs a way to the module proxy. Name the check and the hosts:
+
+```hcl
+egress_checks = { "native:REPOSITORY" = ["test"] }
+egress_hosts  = ["proxy.golang.org", "sum.golang.org"]
+```
+
+Both are empty by default. The check also needs `"egress": true` in the check file of the repository. A check that is not named has no network, also when it runs on the same VM. The hosts are one list for the whole module: each named check of each repository reaches all of them.
+
+Set these variables in the command of the check, so that Go never clones from another host and never writes `go.mod`:
+
+```json
+{"name": "test", "egress": true, "run": ["env", "GOPROXY=https://proxy.golang.org", "GOSUMDB=sum.golang.org", "GOFLAGS=-mod=readonly", "go", "test", "./..."]}
+```
+
+A named check is on a container network of its own without a way out. A rule of nftables lets it reach one port of the VM and drops the rest: the metadata server, the other ports of the VM, the network of the VPC, name servers and the internet. Another container on that network is out of reach too. On that port, a small proxy (`egress.py`) passes a connection only when all of this holds:
+
+- The request is `CONNECT` with the exact name of a listed host and port 443.
+- The name has public addresses only.
+- TLS begins, the name inside it (SNI) is the same, and the client does not hide another name (Encrypted Client Hello).
+
+The proxy runs as a user of its own, cannot read the directory of the runner, and gets no key. The rules also keep that user away from the metadata server and from private addresses, except for questions to a name server. All named checks share the proxy, so one of them can use it up and slow the others down. Its log has a line for each connection, with the number of bytes that the check sent: `journalctl -u ward-egress`.
+
+**What a check can send out.** The proxy does not open TLS, so it does not see what passes. **With a module proxy in the list, a check can send data to anyone:** the public module proxy asks the server of each module path that it gets, so a path below a domain of the attacker, with the data in it, reaches the attacker. It also keeps public lists of the paths that it saw. The checksum server gets module paths too. Behind the addresses of a large provider there can also be other services, which a client can ask for inside TLS in spite of the name outside. So name only checks of code that you would publish, or whose authors and dependencies you trust with it. For private code, name no check: put its modules in the check image or in the repository.
+
+The check itself holds no key. Data that it can read are the files of its tree, its diff, its cache and its image. **All checks of a repository share one cache**, so a named check can send out what a check without a network left there, and it can change what the other one runs later.
+
+A change of `egress_checks` counts for each check that starts after the server has restarted, and a change of `egress_hosts` from the next start of the runner VM. **A check that runs already keeps its hosts until it ends.** To cut it off at once, stop the runner VM: `gcloud compute instances stop ward-runner --zone us-east1-b --project PROJECT_ID`.
+
 ## Price
 
 List prices in us-east1 in December 2026, for a month of 730 hours, with the runner on for 60 hours ([Compute Engine](https://cloud.google.com/compute/vm-instance-pricing), [disks](https://cloud.google.com/compute/disks-image-pricing), [network](https://cloud.google.com/vpc/network-pricing), [NAT](https://cloud.google.com/nat/pricing), [Cloud Armor](https://cloud.google.com/armor/pricing)):
@@ -488,6 +520,8 @@ Without a real project, these parts ran:
 - The test for an empty disk, with the real programs: a file system with a damaged first block, and data in the last byte only.
 - The check of the closed edge, with the real provider of OpenTofu against a local copy of the API.
 - A lease that a killed runner lost: ward counted the check again, the service asked for the start, and the land finished.
+- The proxy for checks with egress, with a test for each refusal. The Go checks of two public repositories ran through it from an empty module cache.
+- In CI, the same Debian 13: a container of gVisor on the network of these checks reaches a listed host and builds and tests both repositories. It reaches no other host, no metadata server, no name server, no address of the internet, no other port of the VM and no other check. Each of these has a control that passes on another network or without the rule.
 - In CI (`.github/workflows/gcp.yml`), Debian 13 with the real start script: the setup, the key, a second start, the shutdown, and that a container can neither read nor write the metadata server with the rule, and can do both without it.
 
 Only a real apply can prove these: the rights of the accounts, the certificate and the edge, Container-Optimized OS with these units, gVisor with the KVM of a nested machine, the guest attributes, `max_run_duration`, the alerts, the lock of the outside bucket, that rclone gets the account of the VM and that the roles on the bucket in the project are enough, that Google deletes its old copies, that the edge is closed everywhere, and the time from a waiting check to its start.
