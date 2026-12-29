@@ -134,6 +134,7 @@ func Run(ctx context.Context, getenv func(string) string, ln net.Listener, opts 
 				if viaOIDC, err = oidc.New(*cfg.OIDC); err != nil {
 					return err
 				}
+				deps.HumanHeader = cfg.OIDC.Header
 			}
 			deps.Human = identity.Chain(viaOIDC, usertoken.Authenticator{Store: store, Now: deps.Now})
 			if len(cfg.Runners) > 0 {
@@ -212,5 +213,8 @@ func withGit(opts mirror.Options, cfg mirror.Config, clock mirror.Clock) mirror.
 }
 
 func newHTTPServer(ctx context.Context, h http.Handler) *http.Server {
-	return &http.Server{Handler: h, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 2 * time.Minute, MaxHeaderBytes: 128 << 10, BaseContext: func(net.Listener) context.Context { return ctx }}
+	return &http.Server{Handler: h, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 2 * time.Minute, MaxHeaderBytes: 128 << 10,
+		// h bounds the body of every request, so it must also get a request for the server itself.
+		DisableGeneralOptionsHandler: true,
+		BaseContext:                  func(net.Listener) context.Context { return ctx }}
 }

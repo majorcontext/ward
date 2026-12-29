@@ -21,11 +21,7 @@ import (
 	"go.majorcontext.com/ward/wardapi"
 )
 
-const (
-	maxLandBody = 64 << 10
-	// bodyReadLimit bounds the read of a body before the caller is known.
-	bodyReadLimit = 10 * time.Second
-)
+const maxLandBody = 64 << 10
 
 type landRequest = wardapi.LandRequest
 
@@ -70,6 +66,15 @@ func (s *Server) starterClaims(w http.ResponseWriter, r *http.Request, person id
 }
 
 func (s *Server) land(w http.ResponseWriter, r *http.Request) {
+	if r.Header.Get("Authorization") == "" && (s.d.HumanHeader == "" || r.Header.Get(s.d.HumanHeader) == "") {
+		// On HTTP/1, the server reads the rest of the body before it sends an answer without this header. On HTTP/2, the header
+		// would end the connection for the other requests on it.
+		if r.ProtoMajor == 1 {
+			w.Header().Set("Connection", "close")
+		}
+		writeError(w, codeUnauthorized, "unauthorized")
+		return
+	}
 	var req landRequest
 	var bodyErr error
 	loaded := false
@@ -78,7 +83,6 @@ func (s *Server) land(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		loaded = true
-		_ = http.NewResponseController(w).SetReadDeadline(time.Now().Add(bodyReadLimit))
 		body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxLandBody))
 		dec := json.NewDecoder(bytes.NewReader(body))
 		dec.DisallowUnknownFields()

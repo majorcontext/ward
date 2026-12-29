@@ -34,7 +34,11 @@ import (
 	"go.majorcontext.com/ward/runnerproto"
 )
 
-const maxHookBody = 64 << 10
+const (
+	maxHookBody = 64 << 10
+	// bodyReadLimit bounds the read of every request body. The largest one is 64 KiB.
+	bodyReadLimit = 10 * time.Second
+)
 
 var tracer = otel.Tracer("go.majorcontext.com/ward/internal/server")
 
@@ -51,6 +55,8 @@ type Deps struct {
 	Verifier *token.Verifier
 	// Human, when set, also authenticates the land routes and the lists. A caller token is tried first.
 	Human identity.Authenticator
+	// HumanHeader names a header other than Authorization that may carry the credential of Human. It may be empty.
+	HumanHeader string
 	// Keys, KeyVerifier and Audit are set together. Keys serves the administration of device keys to an operator token.
 	// KeyVerifier reads Keys, and authenticates POST /v1/lands and GET /v1/lands/{id} before Human.
 	Keys        devicekey.Store
@@ -180,6 +186,10 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		s.requests.WithLabelValues(route).Inc()
 	}()
+	// The declared length does not say whether a request has a body.
+	if r.Body != nil && r.Body != http.NoBody {
+		_ = http.NewResponseController(w).SetReadDeadline(time.Now().Add(bodyReadLimit))
+	}
 	h, pattern := s.mux.Handler(r)
 	if pattern != "" {
 		route = pattern
@@ -210,7 +220,6 @@ func (s *Server) hook(w http.ResponseWriter, r *http.Request) {
 		writeError(w, codeNotFound, "not found")
 		return
 	}
-	_ = http.NewResponseController(w).SetReadDeadline(time.Now().Add(bodyReadLimit))
 	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxHookBody))
 	if err != nil {
 		writeError(w, codeInvalidBody, "the body is too large or unreadable")
