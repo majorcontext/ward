@@ -19,6 +19,10 @@ type stmts struct {
 	m       map[string]*sql.Stmt
 	pending map[string]struct{}
 
+	// slot admits one operation at a time to the pool. A wait in the pool itself makes database/sql open a connection
+	// in a goroutine that DB.Close does not wait for, so a file of the database can appear after Close.
+	slot chan struct{}
+
 	gate     sync.Mutex
 	idle     *sync.Cond
 	inflight int
@@ -26,12 +30,34 @@ type stmts struct {
 }
 
 func newStmts(db *sql.DB) *stmts {
-	c := &stmts{db: db, m: map[string]*sql.Stmt{}, pending: map[string]struct{}{}}
+	c := &stmts{db: db, m: map[string]*sql.Stmt{}, pending: map[string]struct{}{}, slot: make(chan struct{}, 1)}
 	c.idle = sync.NewCond(&c.gate)
 	return c
 }
 
-func (c *stmts) enter() error {
+func (c *stmts) enter(ctx context.Context) error {
+	if err := c.count(); err != nil {
+		return err
+	}
+	select {
+	case c.slot <- struct{}{}:
+	case <-ctx.Done():
+		c.uncount()
+		return ctx.Err()
+	}
+	if err := ctx.Err(); err != nil {
+		c.leave()
+		return err
+	}
+	return nil
+}
+
+func (c *stmts) leave() {
+	<-c.slot
+	c.uncount()
+}
+
+func (c *stmts) count() error {
 	c.gate.Lock()
 	defer c.gate.Unlock()
 	if c.draining {
@@ -41,7 +67,7 @@ func (c *stmts) enter() error {
 	return nil
 }
 
-func (c *stmts) leave() {
+func (c *stmts) uncount() {
 	c.gate.Lock()
 	defer c.gate.Unlock()
 	c.inflight--
@@ -71,7 +97,8 @@ func (r *gatedRows) Next() bool {
 	if r.Rows.Next() {
 		return true
 	}
-	r.end()
+	// After a cancel, Next can return before another goroutine has closed the rows. Close waits for that.
+	_ = r.Close()
 	return false
 }
 
@@ -156,7 +183,7 @@ func (c *stmts) close() {
 }
 
 func (c *stmts) QueryContext(ctx context.Context, q string, args ...any) (*gatedRows, error) {
-	if err := c.enter(); err != nil {
+	if err := c.enter(ctx); err != nil {
 		return nil, err
 	}
 	var rows *sql.Rows
@@ -174,8 +201,8 @@ func (c *stmts) QueryContext(ctx context.Context, q string, args ...any) (*gated
 }
 
 func (c *stmts) QueryRowContext(ctx context.Context, q string, args ...any) *gatedRow {
-	if err := c.enter(); err != nil {
-		return &gatedRow{err: ErrClosed, c: c}
+	if err := c.enter(ctx); err != nil {
+		return &gatedRow{err: err, c: c}
 	}
 	if st, err := c.get(ctx, q); err == nil {
 		return &gatedRow{row: st.QueryRowContext(ctx, args...), c: c}
@@ -184,7 +211,7 @@ func (c *stmts) QueryRowContext(ctx context.Context, q string, args ...any) *gat
 }
 
 func (c *stmts) ExecContext(ctx context.Context, q string, args ...any) (sql.Result, error) {
-	if err := c.enter(); err != nil {
+	if err := c.enter(ctx); err != nil {
 		return nil, err
 	}
 	defer c.leave()

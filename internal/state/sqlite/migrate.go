@@ -134,7 +134,7 @@ func migrateTo(ctx context.Context, db *sql.DB, path string, now time.Time, migr
 		}
 	}
 	for v := have + 1; v <= len(migrations); v++ {
-		tx, err := db.BeginTx(ctx, nil)
+		tx, err := begin(ctx, db)
 		if err != nil {
 			return err
 		}
@@ -163,7 +163,7 @@ func migrateTo(ctx context.Context, db *sql.DB, path string, now time.Time, migr
 			_ = tx.Rollback()
 			return err
 		}
-		if err := tx.Commit(); err != nil {
+		if err := commit(ctx, tx); err != nil {
 			return err
 		}
 	}

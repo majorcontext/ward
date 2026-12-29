@@ -2,12 +2,14 @@
 package sqlite
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"net/url"
+	"sync"
 	"time"
 
 	"go.majorcontext.com/motte/api"
@@ -17,9 +19,10 @@ import (
 
 // Store is the state of ward on one SQLite file: the mirror, the check requests and results, the lands, the user tokens and the device keys.
 type Store struct {
-	db  *sql.DB
-	q   *stmts
-	now func() time.Time
+	db    *sql.DB
+	q     *stmts
+	now   func() time.Time
+	close func() error
 }
 
 // Option changes how Open builds a Store.
@@ -39,6 +42,11 @@ func Open(ctx context.Context, path string, opts ...Option) (*Store, error) {
 	}
 	db.SetMaxOpenConns(1)
 	s := &Store{db: db, q: newStmts(db), now: time.Now}
+	s.close = sync.OnceValue(func() error {
+		s.q.drain()
+		s.q.close()
+		return s.db.Close()
+	})
 	for _, o := range opts {
 		o(s)
 	}
@@ -49,14 +57,11 @@ func Open(ctx context.Context, path string, opts ...Option) (*Store, error) {
 	return s, nil
 }
 
-func (s *Store) Close() error {
-	s.q.drain()
-	s.q.close()
-	return s.db.Close()
-}
+// Close waits for the operations that run and for the end of the connection, also when another call closes the store.
+func (s *Store) Close() error { return s.close() }
 
 func (s *Store) Ping(ctx context.Context) error {
-	if err := s.q.enter(); err != nil {
+	if err := s.q.enter(ctx); err != nil {
 		return err
 	}
 	defer s.q.leave()
@@ -77,22 +82,41 @@ func fromMicro(v int64) time.Time {
 	return time.UnixMicro(v).UTC()
 }
 
+// begin starts a transaction that only its caller ends. With a context that can end, database/sql rolls back in a goroutine
+// that DB.Close does not wait for.
+func begin(ctx context.Context, db *sql.DB) (*sql.Tx, error) {
+	tx, err := db.BeginTx(context.WithoutCancel(ctx), nil)
+	if err != nil {
+		return nil, cmp.Or(ctx.Err(), err)
+	}
+	return tx, nil
+}
+
+func commit(ctx context.Context, tx *sql.Tx) error {
+	if err := ctx.Err(); err != nil {
+		_ = tx.Rollback()
+		return err
+	}
+	return tx.Commit()
+}
+
 func (s *Store) tx(ctx context.Context, fn func(stmtTx) error) error {
-	if err := s.q.enter(); err != nil {
+	if err := s.q.enter(ctx); err != nil {
 		return err
 	}
 	defer s.q.leave()
-	raw, err := s.db.BeginTx(ctx, nil)
+	raw, err := begin(ctx, s.db)
 	if err != nil {
 		return fmt.Errorf("sqlite: %w", err)
 	}
 	defer s.q.prepare(context.WithoutCancel(ctx))
+	// A panic in fn that a caller recovers must not keep the connection. After a commit this does nothing.
+	defer func() { _ = raw.Rollback() }()
 	tx := stmtTx{Tx: raw, c: s.q}
 	if err := fn(tx); err != nil {
-		_ = tx.Rollback()
 		return fmt.Errorf("sqlite: %w", err)
 	}
-	if err := tx.Commit(); err != nil {
+	if err := commit(ctx, raw); err != nil {
 		return fmt.Errorf("sqlite: %w", err)
 	}
 	return nil

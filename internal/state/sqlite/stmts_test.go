@@ -1,10 +1,12 @@
 package sqlite_test
 
 import (
+	"context"
 	"errors"
 	"path/filepath"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"go.majorcontext.com/ward/internal/state/sqlite"
@@ -92,5 +94,118 @@ func TestCloseWaitsForAnOperationAndLaterCallsGetErrClosed(t *testing.T) {
 	}
 	if _, err := s.Wants(t.Context()); !errors.Is(err, sqlite.ErrClosed) {
 		t.Fatalf("a call after Close = %v, want ErrClosed", err)
+	}
+}
+
+func TestACanceledTransactionLeavesNoRollbackToAnotherGoroutine(t *testing.T) {
+	t.Parallel()
+	path := filepath.Join(t.TempDir(), "state.db")
+	synctest.Test(t, func(t *testing.T) {
+		s, err := sqlite.Open(t.Context(), path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer s.Close()
+		ctx, cancel := context.WithCancel(t.Context())
+		err = s.TxForTest(ctx, func(exec func(string) error) error {
+			cancel()
+			synctest.Wait()
+			if err := exec(`INSERT INTO mirrors (name) VALUES ('m')`); err != nil {
+				t.Errorf("another goroutine ended the transaction: %v", err)
+			}
+			return nil
+		})
+		if !errors.Is(err, context.Canceled) {
+			t.Errorf("a canceled transaction = %v, want context.Canceled", err)
+		}
+		if has, err := s.HasMirror(t.Context(), "m"); has || err != nil {
+			t.Errorf("a canceled transaction stored its row: %t, %v", has, err)
+		}
+	})
+}
+
+func TestAnOperationThatWaitsForAnotherDoesNotWaitInThePool(t *testing.T) {
+	t.Parallel()
+	path := filepath.Join(t.TempDir(), "state.db")
+	synctest.Test(t, func(t *testing.T) {
+		s, err := sqlite.Open(t.Context(), path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer s.Close()
+		entered, release := make(chan struct{}), make(chan struct{})
+		held, canceled, waited := make(chan error, 1), make(chan error, 1), make(chan error, 1)
+		go func() { held <- s.HoldForTest(t.Context(), entered, release) }()
+		<-entered
+		ctx, cancel := context.WithCancel(t.Context())
+		go func() { _, err := s.Service(ctx); canceled <- err }()
+		go func() { _, err := s.HasMirror(t.Context(), "m"); waited <- err }()
+		synctest.Wait()
+		cancel()
+		if err := <-canceled; !errors.Is(err, context.Canceled) {
+			t.Errorf("a canceled wait = %v, want context.Canceled", err)
+		}
+		close(release)
+		if err := errors.Join(<-held, <-waited); err != nil {
+			t.Error(err)
+		}
+		if n := s.PoolForTest().WaitCount; n != 0 {
+			t.Errorf("%d operations waited in the pool, which opens a connection for them that Close does not wait for", n)
+		}
+	})
+}
+
+func TestACanceledReadGivesItsConnectionBackBeforeItEnds(t *testing.T) {
+	t.Parallel()
+	s, err := sqlite.Open(t.Context(), filepath.Join(t.TempDir(), "state.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	for range 200 {
+		if err := s.ReadCanceledForTest(t.Context()); err != nil && !errors.Is(err, context.Canceled) {
+			t.Fatal(err)
+		}
+		if n := s.PoolForTest().InUse; n != 0 {
+			t.Fatal("a canceled read ended while its connection was in use")
+		}
+	}
+}
+
+func TestAPanicInATransactionGivesItsConnectionBack(t *testing.T) {
+	t.Parallel()
+	s, err := sqlite.Open(t.Context(), filepath.Join(t.TempDir(), "state.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	func() {
+		defer func() { _ = recover() }()
+		_ = s.TxForTest(t.Context(), func(func(string) error) error { panic("in a transaction") })
+	}()
+	if n := s.PoolForTest().InUse; n != 0 {
+		t.Fatal("a transaction that panicked kept the connection")
+	}
+}
+
+func TestEachOfTwoClosesWaitsForTheConnection(t *testing.T) {
+	t.Parallel()
+	for range 3 {
+		s, err := sqlite.Open(t.Context(), filepath.Join(t.TempDir(), "state.db"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var closers sync.WaitGroup
+		for range 4 {
+			closers.Go(func() {
+				if err := s.Close(); err != nil {
+					t.Error(err)
+				}
+				if n := s.PoolForTest().OpenConnections; n != 0 {
+					t.Error("Close returned while the connection was open")
+				}
+			})
+		}
+		closers.Wait()
 	}
 }
