@@ -61,7 +61,13 @@ func TestLandCommandReadsAnAcceptedLandAgainAndSendsAPostAgainOnlyWhenNoLandStar
 			t.Fatal(err)
 		}
 	}
-	queued, landed := resp(202, `{"id":"L1","state":"queued"}`), resp(200, `{"id":"L1","state":"landed","tip":"abc123"}`)
+	queued, landed := resp(202, `{"id":"L1","ref":"main","state":"queued"}`), resp(200, `{"id":"L1","state":"landed","tip":"abc123"}`)
+	lists := map[string]step{
+		"behind two lands":   resp(200, `{"items":[{"id":"L2","state":"queued"},{"id":"L1","state":"queued"},{"id":"L0","state":"checking"},{"id":"K","state":"landed"},{"id":"J","state":"landing"}]}`),
+		"behind a full page": resp(200, `{"items":[{"id":"L1","state":"queued"},{"id":"L0","state":"queued"}],"cursor":"c"}`),
+		"behind one land":    resp(200, `{"items":[{"id":"L1","state":"queued"},{"id":"L0","state":"queued"}]}`),
+		"first in line":      resp(200, `{"items":[{"id":"L2","state":"queued"},{"id":"L1","state":"queued"},{"id":"K","state":"failed"}]}`),
+	}
 	const unknown = `{"error":{"code":"home_unknown","message":"no answer"}}`
 	for name, c := range map[string]struct {
 		post     step
@@ -82,12 +88,22 @@ func TestLandCommandReadsAnAcceptedLandAgainAndSendsAPostAgainOnlyWhenNoLandStar
 		"home unavailable":      {resp(503, `{"error":{"code":"home_unavailable"}}`), nil, 1, 1, "home_unavailable"},
 		"page with no land":     {queued, []step{resp(200, "<html>restarting</html>"), landed}, 0, 3, "tip abc123\n"},
 		"no land until the end": {queued, []step{resp(200, "<html>restarting</html>")}, 1, 0, "land L1"},
-		"POST with no land":     {resp(200, "<html>restarting</html>"), []step{landed}, 1, 1, "status 200 with no land"},
+		"POST with no land":     {resp(200, "<html>restarting</html>"), []step{landed}, 1, 1, "the answer holds no land"},
 		"recovers at the end":   {queued, append(slices.Repeat([]step{drop}, 16), landed), 0, 18, "tip abc123\n"},
 		"poll that stalls":      {queued, []step{drop, stall}, 1, 0, "land L1"},
 		"waived and landed":     {queued, []step{resp(200, `{"id":"L1","state":"landed","tip":"abc123","checks":[{"name":"review","state":"waived","until":"2026-12-08T00:00:00Z"}]}`)}, 0, 2, "waived review (until 2026-12-08T00:00:00Z)\n"},
-		"reused and landed":     {queued, []step{resp(200, `{"id":"L1","state":"landed","tip":"abc123","checks":[{"name":"unit","state":"pass","tree":"1a2b3c4d5e6f7","reused":true},{"name":"unit","state":"pass","tree":"1a2b3c4d5e6f7","view":true,"reused":true}]}`)}, 0, 2, "reused unit\nreused unit on its inputs (tree 1a2b3c4d5e6f)\n"},
+		"reused and landed":     {queued, []step{resp(200, `{"id":"L1","state":"landed","tip":"abc123","checks":[{"name":"unit","state":"pass","tree":"1a2b3c4d5e6f7","reused":true},{"name":"unit","state":"pass","tree":"1a2b3c4d5e6f7","view":true,"reused":true}]}`)}, 0, 2, "reused unit\nreused unit on its inputs (tree 1a2b3c4d5e6f)\nlanded b"},
 		"waived while checking": {resp(202, `{"id":"L1","state":"checking","checks":[{"name":"unit","state":"pending"},{"name":"review","state":"waived","until":"2026-12-08T00:00:00Z"}]}`), []step{landed}, 0, 2, "waived review (until 2026-12-08T00:00:00Z)\nchecking unit\n"},
+		"checks that end": {resp(202, `{"id":"L1","state":"checking","checks":[{"name":"unit","state":"pending","tree":"t"},{"name":"lint","state":"pending","tree":"t"}]}`), []step{
+			resp(200, `{"id":"L1","state":"checking","checks":[{"name":"unit","state":"pass","tree":"t"},{"name":"lint","state":"pending","tree":"t"}]}`),
+			resp(200, `{"id":"L1","state":"checking","checks":[{"name":"unit","state":"pass","tree":"t"},{"name":"lint","state":"pending","tree":"t"}]}`),
+			resp(200, `{"id":"L1","state":"checking","checks":[{"name":"unit","state":"flaky","tree":"t2"},{"name":"lint","state":"pending","tree":"t2"}]}`),
+			resp(200, `{"id":"L1","state":"failed","checks":[{"name":"unit","state":"flaky","tree":"t2"},{"name":"lint","state":"fail","tree":"t2"}]}`)}, 1, 5, "land L1\nchecking unit\nchecking lint\npassed unit\npassed unit\nfailed lint\nward land: the land failed\n"},
+		"behind two lands":   {queued, []step{landed}, 0, 2, "land L1\nqueued, waiting for 2 lands before this one\nlanded b"},
+		"behind a full page": {queued, []step{landed}, 0, 2, "land L1\nqueued, waiting for at least 1 lands before this one\nlanded b"},
+		"behind one land":    {queued, []step{landed}, 0, 2, "land L1\nqueued, waiting for 1 land before this one\nlanded b"},
+		"first in line":      {queued, []step{landed}, 0, 2, "land L1\nqueued\nlanded b"},
+		"no list":            {queued, []step{landed}, 0, 2, "land L1\nqueued, and other lands can be before this one\nlanded b"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
@@ -95,6 +111,15 @@ func TestLandCommandReadsAnAcceptedLandAgainAndSendsAPostAgainOnlyWhenNoLandStar
 				old := noRedirect.Transport
 				t.Cleanup(func() { noRedirect.Transport = old })
 				noRedirect.Transport = step(func(r *http.Request) (*http.Response, error) {
+					if r.Method == http.MethodGet && r.URL.Path == "/v1/lands" {
+						if q := r.URL.Query(); q.Get("repo") != "native:r" || q.Get("ref") != "main" {
+							t.Errorf("list of %s", r.URL.RawQuery)
+						}
+						if list := lists[name]; list != nil {
+							return list(r)
+						}
+						return resp(500, "")(r)
+					}
 					n++
 					if r.Method == http.MethodGet && r.URL.Path != "/v1/lands/L1" {
 						t.Errorf("read of %s, want the land that the POST made", r.URL.Path)
@@ -104,6 +129,9 @@ func TestLandCommandReadsAnAcceptedLandAgainAndSendsAPostAgainOnlyWhenNoLandStar
 					}
 					if r.Method == http.MethodPost {
 						return c.post(r)
+					}
+					if want := map[bool]string{true: "10", false: "60"}[r.URL.Query().Get("state") == "checking"]; r.URL.Query().Get("wait") != want {
+						t.Errorf("read with %s, want a wait of %s seconds", r.URL.RawQuery, want)
 					}
 					reads++
 					return c.polls[min(reads-1, len(c.polls)-1)](r)

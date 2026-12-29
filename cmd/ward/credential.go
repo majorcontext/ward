@@ -75,6 +75,15 @@ func (k delegatedKey) authorize(h http.Header) error {
 	return k.signingKey.authorize(h)
 }
 
+// registered reports whether the source signs with a device key or an agent key, which may not list lands.
+func registered(s credentialSource) bool {
+	if _, ok := s.(delegatedKey); ok {
+		return true
+	}
+	k, ok := s.(signingKey)
+	return ok && strings.HasPrefix(k.signer.Kid, "dk_")
+}
+
 // machine is what the computer offers without configuration: the command of its signer and the file of the saved login.
 // Either is empty when there is none.
 type machine struct {

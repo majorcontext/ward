@@ -398,7 +398,7 @@ func TestLandCommandPrintsTheCommitMappingAndFailsOnConflict(t *testing.T) {
 	}
 
 	code, out, errOut = run("-C", h.Work, h.Repo, "feature/bad")
-	if code != 1 || out != "" || !strings.Contains(errOut, "land_conflict") || !strings.Contains(errOut, "\na.txt\n") {
+	if code != 1 || !strings.HasPrefix(out, "land ") || !strings.HasSuffix(out, "\nqueued\n") || strings.Count(out, "\n") != 2 || !strings.Contains(errOut, "land_conflict") || !strings.Contains(errOut, "\na.txt\n") {
 		t.Fatalf("conflicting land: exit %d\nstdout: %s\nstderr: %s", code, out, errOut)
 	}
 	if after, _ := h.ReadClient().Ref(t.Context(), "main"); after.Commit != main.Commit {
@@ -418,7 +418,7 @@ func TestLandCommandPrintsTheCommitMappingAndFailsOnConflict(t *testing.T) {
 		t.Fatalf("register the device key = %d %s", code, body)
 	}
 	env["WARD_KEY_FILE"], env["WARD_SIGNER"] = "", signerCommand(h.WriteFile("device.key", wardtest.PemOf(t, device)))
-	if code, out, errOut := run("-C", t.TempDir(), h.Repo, "feature/nogit"); code != 0 || errOut != "" || !strings.HasPrefix(out, "landed") {
+	if code, out, errOut := run("-C", t.TempDir(), h.Repo, "feature/nogit"); code != 0 || errOut != "" || !strings.Contains(out, "\nlanded feature/nogit") {
 		t.Fatalf("land without a git tree: exit %d\nstdout: %s\nstderr: %s", code, out, errOut)
 	}
 
