@@ -9,6 +9,7 @@ import (
 
 	"go.majorcontext.com/motte/grant"
 
+	"go.majorcontext.com/ward/internal/checkoutput"
 	"go.majorcontext.com/ward/internal/dispatch/pull"
 	"go.majorcontext.com/ward/internal/token"
 	"go.majorcontext.com/ward/runnerproto"
@@ -58,6 +59,9 @@ func (s *Server) lease(w http.ResponseWriter, r *http.Request) {
 	case !found:
 		w.WriteHeader(http.StatusNoContent)
 	default:
+		if s.keepsOutput(l.Request.Repo, l.Request.Check.Name) {
+			l.OutputBytes = checkoutput.MaxBytes
+		}
 		writeJSON(w, http.StatusOK, l)
 	}
 }

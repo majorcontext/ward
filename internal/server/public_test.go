@@ -10,6 +10,7 @@ import (
 
 	"go.majorcontext.com/motte/signing"
 
+	"go.majorcontext.com/ward/internal/check"
 	"go.majorcontext.com/ward/internal/land"
 	"go.majorcontext.com/ward/internal/token"
 	"go.majorcontext.com/ward/wardapi"
@@ -84,6 +85,61 @@ func TestACallerThatReadsSlowlyHoldsNoPlace(t *testing.T) {
 	close(slow.out)
 	for range publicReaders {
 		<-done
+	}
+}
+
+type deadlineWriter struct {
+	http.ResponseWriter
+	set *[]time.Time
+}
+
+func (w deadlineWriter) SetWriteDeadline(t time.Time) error { *w.set = append(*w.set, t); return nil }
+
+func TestLargeAnswersForSlowCallersAreFew(t *testing.T) {
+	t.Parallel()
+	s, tok := publicServer(t)
+	h := s.publicOr(nil, func(w *heldAnswer, _ *http.Request, _ land.Public) { _, _ = w.Write(make([]byte, smallAnswer+1)) })
+	r := httptest.NewRequestWithContext(t.Context(), "GET", "/v1/lands", nil)
+	r.Header.Set("Authorization", "Bearer "+tok)
+	slow, done := slowReader{httptest.NewRecorder(), make(chan struct{}), make(chan struct{})}, make(chan struct{})
+	for range publicWriters {
+		go func() { h(slow, r); done <- struct{}{} }()
+		<-slow.in
+	}
+	w := httptest.NewRecorder()
+	if h(w, r); w.Code != http.StatusTooManyRequests || w.Header().Get("Retry-After") != "1" || w.Header().Get("Cache-Control") != noAge {
+		t.Errorf("one more = %d %v", w.Code, w.Header())
+	}
+	close(slow.out)
+	for range publicWriters {
+		<-done
+	}
+	var set []time.Time
+	h(deadlineWriter{httptest.NewRecorder(), &set}, r)
+	if len(s.writers) != 0 || len(set) != 2 || set[0].IsZero() || time.Until(set[0]) > writeTime || !set[1].IsZero() {
+		t.Errorf("%d places held, deadlines %v", len(s.writers), set)
+	}
+}
+
+func TestAnOutputIsShownOnlyForTheChangeOfTheLand(t *testing.T) {
+	t.Parallel()
+	pub := land.Public{Outputs: []string{"unit"}}
+	l := land.Land{State: land.Landed, Tree: "t", Trial: &land.Trial{FromTree: "b", Views: []land.View{{Tree: "tv", BaseTree: "bv"}}}}
+	for _, c := range []struct {
+		name, tree, base string
+		open, want       bool
+	}{
+		{"unit", "t", "b", false, true}, {"unit", "tv", "bv", false, true}, {"unit", "t", "b", true, false}, {"guard", "t", "b", false, false},
+		{"unit", "t", "other", false, false}, {"unit", "t", "", false, false}, {"unit", "t", "bv", false, false}, {"unit", "other", "b", false, false},
+	} {
+		run := check.Run{Request: check.Request{Check: check.Check{Name: c.name}, Tree: c.tree, BaseTree: c.base, Open: c.open}}
+		if got := showsOutput(pub, l, run); got != c.want {
+			t.Errorf("%+v: %v", c, got)
+		}
+	}
+	l.Trial = nil
+	if showsOutput(pub, l, check.Run{Request: check.Request{Check: check.Check{Name: "unit"}, Tree: "t"}}) {
+		t.Error("a land with no trial shows an output")
 	}
 }
 

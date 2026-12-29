@@ -1,9 +1,13 @@
 package runner_test
 
 import (
+	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -43,6 +47,9 @@ type pullWard struct {
 	grantLife       time.Duration
 	grants          atomic.Int32
 	egress          bool
+	outputBytes     int
+	outputStatus    int
+	outputs         chan string
 }
 
 func generate(t testing.TB) *signing.Private {
@@ -56,7 +63,7 @@ func generate(t testing.TB) *signing.Private {
 
 func newPullWard(t *testing.T, pub signing.Public, argv ...string) (*pullWard, string) {
 	t.Helper()
-	w := &pullWard{polls: make(chan string, 8), renewals: make(chan string, 8), results: make(chan token.Claims, 8), summaries: make(chan string, 8), renewStatus: http.StatusOK, grantLife: time.Minute}
+	w := &pullWard{polls: make(chan string, 8), renewals: make(chan string, 8), results: make(chan token.Claims, 8), summaries: make(chan string, 8), renewStatus: http.StatusOK, outputStatus: http.StatusOK, outputs: make(chan string, 8), grantLife: time.Minute}
 	v := token.NewVerifier(token.Key{Kid: "k", Public: pub, Scopes: []token.Scope{token.ScopeRunner, token.ScopeCheck}})
 	first := true
 	mux := http.NewServeMux()
@@ -74,7 +81,7 @@ func newPullWard(t *testing.T, pub signing.Public, argv ...string) (*pullWard, s
 		}
 		first = false
 		chk := runnerproto.Check{Name: "unit", Run: argv, TimeoutSeconds: 300, Egress: w.egress}
-		_ = json.NewEncoder(rw).Encode(runnerproto.Lease{LeaseID: "l1", TTLSeconds: 3, Request: runnerproto.Request{
+		_ = json.NewEncoder(rw).Encode(runnerproto.Lease{LeaseID: "l1", TTLSeconds: 3, OutputBytes: w.outputBytes, Request: runnerproto.Request{
 			RequestID: "r1", Repo: "native:widgets", Tree: strings.Repeat("a", 40), Commit: strings.Repeat("b", 40), Check: chk, CheckHash: chk.Hash(), Env: "e"}})
 	})
 	mux.HandleFunc("POST "+runnerproto.RenewPath("l1"), func(rw http.ResponseWriter, _ *http.Request) {
@@ -98,6 +105,13 @@ func newPullWard(t *testing.T, pub signing.Public, argv ...string) (*pullWard, s
 		}
 		var res runnerproto.Result
 		_ = json.NewDecoder(r.Body).Decode(&res)
+		if o := res.Output; o != nil {
+			w.outputs <- fmt.Sprintf("%d %d %s", o.OmittedBytes, o.OmittedLines, o.Text)
+			if w.outputStatus != http.StatusOK {
+				rw.WriteHeader(w.outputStatus)
+				return
+			}
+		}
 		w.summaries <- res.Summary
 		w.results <- c
 	})
@@ -224,7 +238,8 @@ func TestPullGivesTheCheckTheDiffOrTheReasonThatItHasNone(t *testing.T) {
 		diff string
 		err  error
 		want string
-	}{"a diff": {"the-diff", nil, "the-diff"}, "a diff over the limit": {"", runnerdiff.ErrTooLarge, "file=[] error: diff too large"}, "no base": {"", runnerdiff.ErrNoBase, "file=[] error: the request has no base"}} {
+	}{"a diff": {"the-diff", nil, "the-diff"}, "a diff over the limit": {"", runnerdiff.ErrTooLarge, "file=[] error: diff too large"}, "no base": {"", runnerdiff.ErrNoBase, "file=[] error: the request has no base"},
+		"another failure": {"", errors.New("dial motte.test"), "file=[] error: diff failed: see the log of the runner\n"}} {
 		t.Run(name, func(t *testing.T) {
 			key := generate(t)
 			w, url := newPullWard(t, key.Public(), "sh", "-c", `cat "$WARD_DIFF_FILE" 2>/dev/null; echo "file=[${WARD_DIFF_FILE-unset}] error: $WARD_DIFF_ERROR"`)
@@ -419,4 +434,73 @@ func TestTheDirectoriesOfACheckGoWhileThePostWaits(t *testing.T) {
 	}
 	<-w.summaries
 	<-w.results
+}
+
+func TestPullPostsTheEndOfTheOutputThatWardAsksFor(t *testing.T) {
+	t.Parallel()
+	const lines, all = "printf 'one\\ntwo\\nthree\\n'", "0 0 one\ntwo\nthree\n"
+	for name, c := range map[string]struct {
+		bytes, status       int
+		script, proxy, want string
+		sandbox             error
+	}{
+		"all":                        {bytes: 1 << 20, want: all},
+		"the end":                    {bytes: 11, want: "4 1 two\nthree\n"},
+		"not asked":                  {},
+		"more than the runner keeps": {bytes: 9 << 20, script: "head -c 3145728 /dev/zero | tr '\\0' x; printf END", want: "2097155 0 " + strings.Repeat("x", 1<<20-3) + "END"},
+		"refused":                    {bytes: 1 << 20, status: http.StatusBadRequest, want: all},
+		"no answer":                  {bytes: 1 << 20, status: http.StatusBadGateway, want: all},
+		"proxy":                      {bytes: 1 << 20, proxy: "http://proxy.test:3128", want: all},
+		"proxy with a password":      {bytes: 1 << 20, proxy: "http://user:pw@proxy.test:3128"},
+		"engine failure":             {bytes: 1 << 20, sandbox: errors.New("no container")},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			key := generate(t)
+			w, url := newPullWard(t, key.Public(), "sh", "-c", cmp.Or(c.script, lines))
+			w.outputBytes, w.outputStatus, w.egress = c.bytes, cmp.Or(c.status, http.StatusOK), c.proxy != ""
+			startPull(t, url, key, tickClock{tick: make(chan time.Time)}, func(o *runner.Options) {
+				o.Egress = &sandbox.Egress{Network: "n", Proxy: c.proxy}
+				if c.sandbox != nil {
+					o.Sandbox = brokenSandbox{o.Sandbox, c.sandbox}
+				}
+				o.HTTP = &http.Client{Transport: shortOutput{t}}
+			})
+			if got := <-w.summaries; len(got) > runnerproto.MaxSummary || c.script != "" && !strings.HasSuffix(got, "xEND") || c.script == "" && c.sandbox == nil && !strings.HasSuffix(got, "one\ntwo\nthree\n") {
+				t.Errorf("summary = %q", got)
+			}
+			got := ""
+			if len(w.outputs) > 0 {
+				got = <-w.outputs
+			}
+			if got != c.want {
+				t.Errorf("output = %.80q (%d bytes), want %.80q", got, len(got), c.want)
+			}
+		})
+	}
+}
+
+// brokenSandbox fails after the engine wrote its own message to the output.
+type brokenSandbox struct {
+	sandbox.Sandbox
+	err error
+}
+
+func (s brokenSandbox) Run(_ context.Context, spec sandbox.Spec) (sandbox.Outcome, error) {
+	_, _ = io.WriteString(spec.Output, "docker: no image registry.test/private")
+	return sandbox.Outcome{}, s.err
+}
+
+// shortOutput fails when a result with an output can hold back the plain result for a long time.
+type shortOutput struct{ t *testing.T }
+
+func (s shortOutput) RoundTrip(r *http.Request) (*http.Response, error) {
+	if end, ok := r.Context().Deadline(); r.URL.Path == runnerproto.ResultsPath {
+		raw, _ := io.ReadAll(r.Body)
+		r.Body = io.NopCloser(bytes.NewReader(raw))
+		if has := bytes.Contains(raw, []byte(`"output":`)); has != (ok && time.Until(end) <= 10*time.Second) {
+			s.t.Errorf("a result with an output: %v, deadline %v %v", has, end, ok)
+		}
+	}
+	return http.DefaultTransport.RoundTrip(r)
 }

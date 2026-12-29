@@ -180,6 +180,8 @@ type PublicCheckRun struct {
 	Status     string `json:"status"`
 	AcceptedAt string `json:"accepted_at"`
 	ClosedAt   string `json:"closed_at"`
+	// OutputAvailable is true when the output route of the run has an answer.
+	OutputAvailable bool `json:"output_available"`
 }
 
 type PublicLandList struct {

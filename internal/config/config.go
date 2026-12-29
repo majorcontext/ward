@@ -50,9 +50,12 @@ type Config struct {
 	Homes map[string]home.Ward
 	// PublicLands holds what the scope lands:read may see, by repository.
 	PublicLands map[string]land.Public
-	TLSCert     string
-	TLSKey      string
-	OTLP        bool
+	// OutputDir and OutputBudget are the directory of the outputs of checks and the most bytes in it.
+	OutputDir    string
+	OutputBudget int64
+	TLSCert      string
+	TLSKey       string
+	OTLP         bool
 }
 
 // Load reads the configuration from getenv. It refuses a value that the specification calls an error.
@@ -71,6 +74,7 @@ func Load(getenv func(string) string) (Config, error) {
 		return c, fmt.Errorf("WARD_DATA_DIR: %w", err)
 	}
 	c.StateFile = filepath.Join(c.Mirror.DataDir, "state.db")
+	c.OutputDir = filepath.Join(c.Mirror.DataDir, "logs")
 	if v := getenv("WARD_STATE_FILE"); v != "" {
 		if c.StateFile, err = filepath.Abs(v); err != nil {
 			return c, fmt.Errorf("WARD_STATE_FILE: %w", err)
@@ -176,6 +180,14 @@ func (c *Config) loadMirrorEnv(getenv func(string) string) error {
 			return errors.New("WARD_CLONE_DISK_BUDGET must be a positive number of bytes")
 		}
 		c.Mirror.DiskBudget = n
+	}
+	c.OutputBudget = 1 << 30
+	if v := getenv("WARD_CHECK_OUTPUT_BUDGET"); v != "" {
+		n, err := strconv.ParseInt(v, 10, 64)
+		if err != nil || n <= 0 {
+			return errors.New("WARD_CHECK_OUTPUT_BUDGET must be a positive number of bytes")
+		}
+		c.OutputBudget = n
 	}
 	if v := getenv("WARD_CLONE_IDLE_TTL"); v != "" {
 		d, err := time.ParseDuration(v)
@@ -313,13 +325,13 @@ func parseRequired(raw []byte) ([]land.Requirement, error) {
 	return out, nil
 }
 
-// parsePublicLands reads the JSON list of what the scope lands:read may see: [{"repo","refs","checks"}].
+// parsePublicLands reads the JSON list of what the scope lands:read may see.
 func parsePublicLands(raw []byte) (map[string]land.Public, error) {
 	var in []land.Public
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&in); err != nil {
-		return nil, fmt.Errorf("must be a JSON list of {repo, refs, checks}: %w", err)
+		return nil, fmt.Errorf("must be a JSON list of {repo, refs, checks, outputs, unlanded_outputs}: %w", err)
 	}
 	if in == nil {
 		return nil, errors.New("must be a JSON list, not null")
@@ -340,6 +352,11 @@ func parsePublicLands(raw []byte) (map[string]land.Public, error) {
 		for _, n := range p.Checks {
 			if !check.ValidName(n) {
 				return nil, fmt.Errorf("check name %q must be 1 to 40 characters of a-z 0-9 -", n)
+			}
+		}
+		for _, n := range p.Outputs {
+			if !slices.Contains(p.Checks, n) {
+				return nil, fmt.Errorf("outputs names the check %q, which is not in checks", n)
 			}
 		}
 		out[p.Repo] = p

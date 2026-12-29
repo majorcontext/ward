@@ -130,6 +130,10 @@ spec:
             - name: WARD_CLONE_DISK_BUDGET
               value: {{ . | quote }}
             {{- end }}
+            {{- with .Values.checkOutputBudget }}
+            - name: WARD_CHECK_OUTPUT_BUDGET
+              value: {{ . | quote }}
+            {{- end }}
             {{- with .Values.cloneIdleTtl }}
             - name: WARD_CLONE_IDLE_TTL
               value: {{ . | quote }}

@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"go.majorcontext.com/ward/internal/check"
 	"go.majorcontext.com/ward/internal/land"
@@ -15,7 +16,11 @@ import (
 )
 
 const (
-	publicReaders  = 4
+	publicReaders = 4
+	// publicWriters bounds the answers over smallAnswer that wait in memory for callers that read slowly.
+	publicWriters  = 16
+	smallAnswer    = 64 << 10
+	writeTime      = 30 * time.Second
 	publicLimit    = 50
 	maxPublicLimit = 100
 	openAge        = "private, max-age=10"
@@ -49,8 +54,7 @@ func (s *Server) publicOr(next http.HandlerFunc, view func(*heldAnswer, *http.Re
 		select {
 		case s.readers <- struct{}{}:
 		default:
-			w.Header().Set("Retry-After", "1")
-			writeError(w, wardapi.CodeTooManyRequests, "too many requests with this scope run at this time")
+			tooMany(w)
 			return
 		}
 		h := &heldAnswer{ResponseWriter: w, code: http.StatusOK, age: openAge}
@@ -58,12 +62,30 @@ func (s *Server) publicOr(next http.HandlerFunc, view func(*heldAnswer, *http.Re
 			defer func() { <-s.readers }()
 			view(h, r, s.d.Public[c.Repo])
 		}()
+		if h.body.Len() > smallAnswer {
+			select {
+			case s.writers <- struct{}{}:
+				defer func() { <-s.writers }()
+			default:
+				tooMany(w)
+				return
+			}
+			rc := http.NewResponseController(w)
+			if err := rc.SetWriteDeadline(time.Now().Add(writeTime)); err == nil {
+				defer func() { _ = rc.SetWriteDeadline(time.Time{}) }()
+			}
+		}
 		if h.code < http.StatusInternalServerError {
 			w.Header().Set("Cache-Control", h.age)
 		}
 		w.WriteHeader(h.code)
 		_, _ = w.Write(h.body.Bytes())
 	}
+}
+
+func tooMany(w http.ResponseWriter) {
+	w.Header().Set("Retry-After", "1")
+	writeError(w, wardapi.CodeTooManyRequests, "too many requests with this scope run at this time")
 }
 
 func (s *Server) publicFailure(w http.ResponseWriter, r *http.Request, err error) {
@@ -169,7 +191,17 @@ func (s *Server) listPublicLands(w *heldAnswer, r *http.Request, pub land.Public
 	writeJSON(w, http.StatusOK, out)
 }
 
-// listPublicChecks lists only the runs that the land names. Another land can check the same tree onto a ref that is not public.
+// namedRuns returns only the runs that the land names. Another land can check the same tree onto a ref that is not public.
+func (s *Server) namedRuns(r *http.Request, l land.Land, pub land.Public) ([]check.Run, error) {
+	var ids []string
+	for _, c := range l.Checks {
+		if c.RequestID != "" && slices.Contains(pub.Checks, c.Name) {
+			ids = append(ids, c.RequestID)
+		}
+	}
+	return s.d.Checks.Runs(r.Context(), check.RunFilter{Repo: l.Repo, IDs: ids}, 0, len(ids))
+}
+
 func (s *Server) listPublicChecks(w *heldAnswer, r *http.Request, pub land.Public) {
 	if len(r.URL.Query()) > 0 {
 		writeError(w, codeInvalidBody, "the route takes no query parameter with this scope")
@@ -179,21 +211,21 @@ func (s *Server) listPublicChecks(w *heldAnswer, r *http.Request, pub land.Publi
 	if !ok {
 		return
 	}
-	var ids []string
-	for _, c := range l.Checks {
-		if c.RequestID != "" && slices.Contains(pub.Checks, c.Name) {
-			ids = append(ids, c.RequestID)
-		}
-	}
-	runs, err := s.d.Checks.Runs(r.Context(), check.RunFilter{Repo: l.Repo, IDs: ids}, 0, len(ids))
+	runs, err := s.namedRuns(r, l, pub)
 	if err != nil {
 		s.publicFailure(w, r, err)
 		return
 	}
 	out := wardapi.PublicCheckRunList{Items: []wardapi.PublicCheckRun{}}
 	for _, run := range runs {
-		v := viewOfRun(run)
-		out.Items = append(out.Items, wardapi.PublicCheckRun{RequestID: v.RequestID, Check: v.Check, State: v.State, Status: v.Status, AcceptedAt: v.AcceptedAt, ClosedAt: v.ClosedAt})
+		v, stored := viewOfRun(run), false
+		if s.d.Outputs != nil && showsOutput(pub, l, run) {
+			if stored, err = s.d.Outputs.Has(r.Context(), v.RequestID); err != nil {
+				s.publicFailure(w, r, err)
+				return
+			}
+		}
+		out.Items = append(out.Items, wardapi.PublicCheckRun{OutputAvailable: stored, RequestID: v.RequestID, Check: v.Check, State: v.State, Status: v.Status, AcceptedAt: v.AcceptedAt, ClosedAt: v.ClosedAt})
 	}
 	writeJSON(w, http.StatusOK, out)
 }

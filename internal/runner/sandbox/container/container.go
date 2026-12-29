@@ -104,7 +104,7 @@ func (s *Sandbox) args(name string, spec sandbox.Spec) []string {
 		network = spec.Egress.Network
 	}
 	// The runner reads the output itself. A log of the engine would hold all of it on the disk of the host.
-	a := []string{"run", "--rm", "--init", "--name", name, "--log-driver", "none",
+	a := []string{"run", "--rm", "--pull", "never", "--init", "--name", name, "--log-driver", "none",
 		"--network", network,
 		"--user", s.cfg.User,
 		"--read-only", "--tmpfs", "/tmp:rw,exec,nosuid,size=1g",
@@ -157,10 +157,27 @@ func (s *Sandbox) remove(ctx context.Context, name string) {
 	_ = exec.CommandContext(ctx, s.cfg.Engine, "rm", "--force", "--volumes", name).Run()
 }
 
+// ensureImage pulls a missing image on its own, because a pull by run writes the name of the image into the output of the check.
+func (s *Sandbox) ensureImage(ctx context.Context) error {
+	if s.engine(ctx, io.Discard, "image", "inspect", s.cfg.Image) == nil {
+		return nil
+	}
+	return s.engine(ctx, io.Discard, "pull", s.cfg.Image)
+}
+
 func (s *Sandbox) Run(ctx context.Context, spec sandbox.Spec) (sandbox.Outcome, error) {
 	name := newName()
 	runCtx, cancel := context.WithTimeout(ctx, spec.Timeout)
 	defer cancel()
+	if err := s.ensureImage(runCtx); err != nil {
+		switch {
+		case ctx.Err() != nil:
+			return sandbox.Outcome{}, ctx.Err()
+		case runCtx.Err() != nil:
+			return sandbox.Outcome{TimedOut: true}, nil
+		}
+		return sandbox.Outcome{}, err
+	}
 	cmd := exec.Command(s.cfg.Engine, s.args(name, spec)...)
 	var last lastBytes
 	out := io.MultiWriter(spec.Output, &last)

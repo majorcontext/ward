@@ -5,34 +5,56 @@ import (
 	"sync"
 )
 
-// lineStart is how far String looks for the start of a line. More would drop a long line that holds the error.
+// lineStart is how far end looks for the start of a line. More would drop a long line that holds the error.
 const lineStart = 256
 
-// tail keeps the last max bytes that were written to it. When it dropped some, String skips the rest of a cut line, because a
-// cut terminal sequence is no longer one.
+// tail keeps the last max bytes that were written to it, and counts the rest.
 type tail struct {
-	mu  sync.Mutex
-	max int
-	cut bool
-	buf []byte
+	mu    sync.Mutex
+	max   int
+	buf   []byte
+	bytes int64
+	lines int64
 }
 
 func (t *tail) Write(p []byte) (int, error) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	t.buf = append(t.buf, p...)
-	if len(t.buf) > t.max {
-		t.cut = true
-		t.buf = append([]byte(nil), t.buf[len(t.buf)-t.max:]...)
+	// A cut at each write would copy the whole tail for each line of the check.
+	if len(t.buf) > 2*t.max {
+		t.drop(len(t.buf) - t.max)
 	}
 	return len(p), nil
 }
 
-func (t *tail) String() string {
+func (t *tail) drop(n int) {
+	t.bytes += int64(n)
+	t.lines += int64(bytes.Count(t.buf[:n], []byte("\n")))
+	t.buf = append([]byte(nil), t.buf[n:]...)
+}
+
+// end returns at most the last n bytes, and the bytes and the line feeds before them. When it leaves some out, it skips the
+// rest of a cut line, because a cut terminal sequence is no longer one.
+func (t *tail) end(n int) (text []byte, omittedBytes, omittedLines int64) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	if i := bytes.IndexAny(t.buf[:min(len(t.buf), lineStart)], "\r\n"); t.cut && i >= 0 && i+1 < len(t.buf) {
-		return string(t.buf[i+1:])
+	from := max(0, len(t.buf)-min(n, t.max))
+	if from > 0 || t.bytes > 0 {
+		rest := t.buf[from:]
+		if i := bytes.IndexAny(rest[:min(len(rest), lineStart)], "\r\n"); i >= 0 {
+			if bytes.HasPrefix(rest[i:], []byte("\r\n")) {
+				i++
+			}
+			if i+1 < len(rest) {
+				from += i + 1
+			}
+		}
 	}
-	return string(t.buf)
+	return bytes.Clone(t.buf[from:]), t.bytes + int64(from), t.lines + int64(bytes.Count(t.buf[:from], []byte("\n")))
+}
+
+func (t *tail) String() string {
+	text, _, _ := t.end(logTail)
+	return string(text)
 }

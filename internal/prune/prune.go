@@ -2,6 +2,7 @@ package prune
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"time"
 
@@ -21,8 +22,10 @@ type Store interface {
 
 type Config struct {
 	Store Store
-	Now   func() time.Time
-	Log   *slog.Logger
+	// Outputs holds the outputs of checks. It may be nil.
+	Outputs Store
+	Now     func() time.Time
+	Log     *slog.Logger
 }
 
 type Workflow struct{ cfg Config }
@@ -42,11 +45,15 @@ func (w *Workflow) Pending(context.Context) ([]workflow.Key, error) { return []w
 func (w *Workflow) Step(ctx context.Context, _ workflow.Key) (workflow.Next, error) {
 	now := w.cfg.Now()
 	n, err := w.cfg.Store.Prune(ctx, now.Add(-Keep))
-	if err != nil {
-		return workflow.Next{}, err
-	}
 	if n > 0 {
 		w.cfg.Log.Info("state pruned", "rows", n)
+	}
+	if w.cfg.Outputs != nil {
+		_, oerr := w.cfg.Outputs.Prune(ctx, now.Add(-Keep))
+		err = errors.Join(err, oerr)
+	}
+	if err != nil {
+		return workflow.Next{}, err
 	}
 	return workflow.Next{At: now.Add(Every)}, nil
 }

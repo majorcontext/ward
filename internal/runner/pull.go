@@ -155,7 +155,7 @@ func (r *Runner) runLease(ctx context.Context, l runnerproto.Lease) {
 	var left leftovers
 	r.disk.add(&left)
 	defer r.disk.drop(&left)
-	r.execute(runCtx, l.Request, (&leaseGrant{r: r, leaseID: l.LeaseID, lease: runCtx}).get, &left)
+	r.execute(runCtx, l, (&leaseGrant{r: r, leaseID: l.LeaseID, lease: runCtx}).get, &left)
 	cancel()
 	<-renewed
 	left.removal.Wait()

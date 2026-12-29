@@ -47,6 +47,8 @@ func TestParsePublicLands(t *testing.T) {
 		`[{"repo":"r","refs":["main"]},{"repo":"r","refs":["dev"]}]`: "each entry needs",
 		`[{"repo":"r","refs":["release/*"]}]`:                        "name of one ref",
 		`[{"repo":"r","refs":["main"],"checks":["Unit"]}]`:           "check name",
+		`[{"repo":"r","refs":["main"],"checks":["unit"],"outputs":["unit"],"unlanded_outputs":true}]`: "",
+		`[{"repo":"r","refs":["main"],"checks":["unit"],"outputs":["guard"]}]`:                        "not in checks",
 	} {
 		_, err := parsePublicLands([]byte(in))
 		if want == "" && err != nil || want != "" && (err == nil || !strings.Contains(err.Error(), want)) {

@@ -15,6 +15,8 @@ const (
 
 	goldenLeaseRequest = `{"isolation":"gvisor"}`
 	goldenLease        = `{"lease_id":"l1","ttl_seconds":60,"request":` + goldenBody + `}`
+	goldenOutputLease  = `{"lease_id":"l1","ttl_seconds":60,"request":` + goldenBody + `,"output_bytes":1048576}`
+	goldenOutput       = `{"request_id":"r1","status":"pass","summary":"","log_url":"","output":{"text":"b2sK","omitted_bytes":7,"omitted_lines":2}}`
 	goldenRenewal      = `{"ttl_seconds":60}`
 	goldenGrant        = `{"grant":"g1","exp":1700000060}`
 )
@@ -41,7 +43,9 @@ func TestGoldenPullWire(t *testing.T) {
 	req, _ := runnerproto.Decode([]byte(goldenBody))
 	for want, v := range map[string]any{
 		goldenLeaseRequest: runnerproto.LeaseRequest{Isolation: runnerproto.IsolationGVisor},
+		goldenOutputLease:  runnerproto.Lease{LeaseID: "l1", TTLSeconds: 60, Request: req, OutputBytes: 1 << 20},
 		goldenLease:        runnerproto.Lease{LeaseID: "l1", TTLSeconds: 60, Request: req},
+		goldenOutput:       runnerproto.Result{RequestID: "r1", Status: runnerproto.Pass, Output: &runnerproto.Output{Text: []byte("ok\n"), OmittedBytes: 7, OmittedLines: 2}},
 		goldenRenewal:      runnerproto.Renewal{TTLSeconds: 60},
 		goldenGrant:        runnerproto.Grant{Grant: "g1", Exp: 1700000060},
 	} {

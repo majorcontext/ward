@@ -1,9 +1,12 @@
 package container_test
 
 import (
+	"bytes"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"testing"
+	"time"
 
 	"go.majorcontext.com/ward/internal/runner/sandbox"
 	"go.majorcontext.com/ward/internal/runner/sandbox/container"
@@ -26,6 +29,31 @@ func engine(t *testing.T) string {
 	}
 	t.Skip("no container engine")
 	return ""
+}
+
+func TestTheTextOfAPullIsNotInTheOutput(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	e := filepath.Join(dir, "engine")
+	script := `#!/bin/sh
+cd "$(dirname "$0")" || exit 1
+case "$1" in
+image) test -e pulled ;;
+pull) echo pulling "$2"; echo from the registry >&2; : > pulled ;;
+run) test -e pulled || { echo no image; exit 125; }; case "$*" in *"--pull never"*) echo output ;; esac ;;
+esac
+`
+	if err := os.WriteFile(e, []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	s, err := container.New(container.Config{Engine: e, Image: "registry.test/private"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	if o, err := s.Run(t.Context(), sandbox.Spec{Dir: dir, Argv: []string{"true"}, Timeout: time.Minute, Output: &out}); err != nil || o != (sandbox.Outcome{}) || out.String() != "output\n" {
+		t.Errorf("run = %+v, %v, %q", o, err, out.String())
+	}
 }
 
 func TestConformance(t *testing.T) {

@@ -25,6 +25,12 @@ const (
 // RenewPath is the route that extends the lease with the given ID.
 func RenewPath(leaseID string) string { return LeasesPath + "/" + url.PathEscape(leaseID) + "/renew" }
 
+// OmittedBytesHeader and OmittedLinesHeader are the numbers of an Output in the answer that shows it.
+const (
+	OmittedBytesHeader = "Ward-Output-Omitted-Bytes"
+	OmittedLinesHeader = "Ward-Output-Omitted-Lines"
+)
+
 func GrantPath(leaseID string) string { return LeasesPath + "/" + url.PathEscape(leaseID) + "/grant" }
 
 // Grant has the shape of the grant URL source of motte, so a motte client can use GrantPath as its grant URL.
@@ -72,6 +78,8 @@ type Lease struct {
 	LeaseID    string  `json:"lease_id"`
 	TTLSeconds int     `json:"ttl_seconds"`
 	Request    Request `json:"request"`
+	// OutputBytes, when it is set, asks for the output of the check: at most this many bytes, from its end.
+	OutputBytes int `json:"output_bytes,omitempty"`
 }
 
 // Renewal is the answer to a renewal.

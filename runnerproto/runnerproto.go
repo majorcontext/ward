@@ -77,6 +77,15 @@ type Result struct {
 	Status    Status `json:"status"`
 	Summary   string `json:"summary"`
 	LogURL    string `json:"log_url"`
+	// Output is set only when the lease asked for it with output_bytes. An earlier ward refuses a result that has it.
+	Output *Output `json:"output,omitempty"`
+}
+
+// Output is the end of what a check wrote. The omitted numbers count the bytes and the line feeds that are missing before Text.
+type Output struct {
+	Text         []byte `json:"text"`
+	OmittedBytes int64  `json:"omitted_bytes"`
+	OmittedLines int64  `json:"omitted_lines"`
 }
 
 // Decode reads a request body. It checks that check_hash is the hash of check.

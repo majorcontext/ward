@@ -72,7 +72,7 @@ func TestAPublicReaderSeesOnlyTheListedPartsOfALand(t *testing.T) {
 	_, list := p.Do("GET", "/v1/lands?repo="+h.Repo, reader, nil, nil)
 	_, runs := p.Do("GET", "/v1/lands/"+l.ID+"/checks", reader, nil, nil)
 	var page struct{ Items []json.RawMessage }
-	if json.Unmarshal(runs, &page) != nil || !strings.Contains(string(runs), `"`+first.RequestID+`"`) || same.Tree != l.Tree || len(page.Items) != 1 || keysOf(t, page.Items[0]) != "accepted_at check closed_at request_id state status" {
+	if json.Unmarshal(runs, &page) != nil || !strings.Contains(string(runs), `"`+first.RequestID+`"`) || same.Tree != l.Tree || len(page.Items) != 1 || keysOf(t, page.Items[0]) != "accepted_at check closed_at output_available request_id state status" {
 		t.Fatalf("runs = %s", runs)
 	}
 	if json.Unmarshal(list, &page) != nil || len(page.Items) != 1 || !strings.Contains(string(list), l.ID) {

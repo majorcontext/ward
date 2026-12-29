@@ -80,7 +80,8 @@ requiredChecks: []
 # 24 hours after the start of ward). It sets WARD_WAIVED_CHECKS. Empty means no waiver.
 waivedChecks: []
 
-# publicLands lists what a token with the scope lands:read may see. Each has repo, refs (names of refs) and checks (names).
+# publicLands lists what a token with the scope lands:read may see. Each has repo, refs (names of refs) and checks (names), and optional
+# outputs (names of checks whose output everybody may read) and unlanded_outputs (also of lands that did not land).
 # It sets WARD_PUBLIC_LANDS. Empty means nothing.
 publicLands: []
 
@@ -90,6 +91,9 @@ githubApiUrl: ""
 # cloneDiskBudget (bytes) and cloneIdleTtl (Go duration) set WARD_CLONE_DISK_BUDGET and WARD_CLONE_IDLE_TTL.
 cloneDiskBudget: ""
 cloneIdleTtl: ""
+
+# checkOutputBudget sets WARD_CHECK_OUTPUT_BUDGET, in bytes, as a string. Empty means 1 GiB.
+checkOutputBudget: ""
 
 # persistence is the volume of WARD_DATA_DIR, which holds the SQLite state and the clone cache. ward has one
 # writer, so the Deployment has one replica and the strategy Recreate.

@@ -90,6 +90,9 @@ type Public struct {
 	Repo   string   `json:"repo"`
 	Refs   []string `json:"refs"`
 	Checks []string `json:"checks"`
+	// Outputs are the checks of Checks whose output everybody may read. UnlandedOutputs adds the lands that did not land.
+	Outputs         []string `json:"outputs"`
+	UnlandedOutputs bool     `json:"unlanded_outputs"`
 }
 
 // StartedBy reports whether the key kid of another server made the land.
@@ -136,6 +139,12 @@ func (l Land) Trees() []string {
 		}
 	}
 	return out
+}
+
+// Judged reports whether the checks of the land judge tree as a change of baseTree.
+func (l Land) Judged(tree, baseTree string) bool {
+	return l.Trial != nil && (tree == l.Tree && baseTree == l.Trial.FromTree ||
+		slices.ContainsFunc(l.Trial.Views, func(v View) bool { return v.Tree == tree && v.BaseTree == baseTree }))
 }
 
 // Key names the queue of a land.

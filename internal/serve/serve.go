@@ -12,6 +12,7 @@ import (
 	registry "go.majorcontext.com/motte/identity/devicekey"
 
 	"go.majorcontext.com/ward/internal/check"
+	"go.majorcontext.com/ward/internal/checkoutput/dir"
 	"go.majorcontext.com/ward/internal/config"
 	"go.majorcontext.com/ward/internal/dispatch/pull"
 	"go.majorcontext.com/ward/internal/gitremote/gitbin"
@@ -32,7 +33,11 @@ import (
 	"go.majorcontext.com/ward/internal/workflow/local"
 )
 
-const shutdownGrace = 10 * time.Second
+const (
+	shutdownGrace = 10 * time.Second
+	// outputReserve is the free space of the disk that the outputs of checks leave for the state file and the clones.
+	outputReserve = 2 << 30
+)
 
 // Run serves until ctx ends. A nil listener means that Run listens on WARD_LISTEN. A non-nil adjust edits the loaded
 // configuration: a test points a mirror at a plain HTTP remote with it. A non-nil observe sees each start and stop of a
@@ -68,6 +73,7 @@ func Run(ctx context.Context, getenv func(string) string, ln net.Listener, opts 
 		store          *statesqlite.Store
 		engine         *mirror.Engine
 		pruner         *prune.Service
+		outputs        *dir.Store
 		checks         *check.Manager
 		lands          *land.Service
 		srv            *http.Server
@@ -89,6 +95,10 @@ func Run(ctx context.Context, getenv func(string) string, ln net.Listener, opts 
 			store, err = statesqlite.Open(ctx, cfg.StateFile)
 			return err
 		}, stop: func() { _ = store.Close() }},
+		{name: "outputs", start: func(context.Context) (err error) {
+			outputs, err = dir.New(dir.Options{Dir: cfg.OutputDir, Budget: cfg.OutputBudget, Reserve: outputReserve})
+			return err
+		}, stop: func() {}},
 		{name: "keys", start: func(ctx context.Context) error {
 			keys = &registry.Verifier{Keys: store}
 			go func() {
@@ -112,7 +122,7 @@ func Run(ctx context.Context, getenv func(string) string, ln net.Listener, opts 
 	}
 	steps = append(steps,
 		component{name: "prune", start: func(ctx context.Context) error {
-			pruner = prune.NewService(prune.Config{Store: store, Log: opts.Logger}, drive)
+			pruner = prune.NewService(prune.Config{Store: store, Outputs: outputs, Log: opts.Logger}, drive)
 			return pruner.Start(ctx)
 		}, stop: func() { pruner.Wait() }},
 		component{name: "checks", start: func(ctx context.Context) error {
@@ -124,7 +134,7 @@ func Run(ctx context.Context, getenv func(string) string, ln net.Listener, opts 
 			return lands.Start(ctx)
 		}, stop: func() { lands.Wait() }},
 		component{name: "http", start: func(ctx context.Context) error {
-			deps := server.Deps{Store: store, Verifier: token.NewVerifier(cfg.TrustedKeys...).AcceptWD1(cfg.TrustedKeysWD1...), Logger: opts.Logger, Land: lands, Checks: checks, UserTokens: store, Keys: store, KeyVerifier: keys, Servers: serverkey.Authenticator{Keys: store, Audience: cfg.Audience, Now: time.Now}, Audit: store, Public: cfg.PublicLands, Now: time.Now}
+			deps := server.Deps{Store: store, Verifier: token.NewVerifier(cfg.TrustedKeys...).AcceptWD1(cfg.TrustedKeysWD1...), Logger: opts.Logger, Land: lands, Checks: checks, UserTokens: store, Keys: store, KeyVerifier: keys, Servers: serverkey.Authenticator{Keys: store, Audience: cfg.Audience, Now: time.Now}, Audit: store, Public: cfg.PublicLands, Outputs: outputs, Now: time.Now}
 			if len(cfg.Homes) > 0 {
 				deps.Homes = home.New(home.Config{Wards: cfg.Homes, MotteURL: cfg.Land.URL, Signer: mottegrant.Signer{Kid: cfg.Land.Kid, Key: cfg.Land.Key}, Store: store, Log: opts.Logger})
 			}

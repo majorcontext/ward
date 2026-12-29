@@ -184,37 +184,38 @@ func (m *Manager) ensure(ctx context.Context, repo, tree, commit, base, baseTree
 	return "", nil
 }
 
-// Post records a result that the runner kid posted for a repository. A second result for a request changes nothing. For a
+// Post records a result that the runner kid posted for a repository. A second result for a request changes nothing
+// and returns false. For a
 // pull repository, kid must be one of the kids of the repository and must have leased the request.
-func (m *Manager) Post(ctx context.Context, repo, kid string, p Posted) error {
+func (m *Manager) Post(ctx context.Context, repo, kid string, p Posted) (Request, bool, error) {
 	if (p.Status != StatusPass && p.Status != StatusFail) || len(p.Summary) > runnerproto.MaxSummary || len(p.LogURL) > runnerproto.MaxLogURL {
-		return ErrInvalid
+		return Request{}, false, ErrInvalid
 	}
 	req, ok, err := m.store.Request(ctx, p.RequestID)
 	switch {
 	case err != nil:
-		return err
+		return Request{}, false, err
 	case !ok:
-		return ErrUnknownRequest
+		return Request{}, false, ErrUnknownRequest
 	case req.Repo != repo:
-		return ErrOtherRepo
+		return Request{}, false, ErrOtherRepo
 	}
 	if !slices.Contains(m.runners[repo].Kids, kid) {
-		return ErrNotRegistered
+		return Request{}, false, ErrNotRegistered
 	}
 	if leased, err := m.store.Leased(ctx, req.ID, kid); err != nil {
-		return err
+		return Request{}, false, err
 	} else if !leased {
-		return ErrNotRegistered
+		return Request{}, false, ErrNotRegistered
 	}
 	added, err := m.store.AddResult(ctx, Result{RequestID: req.ID, Repo: req.Repo, Tree: req.Key().Tree, Hash: req.Hash, Env: req.Env, KeyBase: req.KeyBase, Status: p.Status, Summary: p.Summary, LogURL: p.LogURL})
 	if err != nil {
-		return err
+		return Request{}, false, err
 	}
 	if added {
 		m.broadcast(req.Repo)
 	}
-	return nil
+	return req, added, nil
 }
 
 func checkKey(repo string) workflow.Key { return workflow.Key("check:" + repo) }
