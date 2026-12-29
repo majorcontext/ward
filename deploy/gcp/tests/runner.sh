@@ -24,6 +24,7 @@ KID=ward-runner
 WARD_IMAGE=$WARD_IMAGE
 CHECK_IMAGE=$python
 CHECK_MEMORY=1g
+CHECK_DISK=5
 CONCURRENCY=1
 IMAGE_CACHE=false
 EGRESS_HOSTS='proxy.golang.org sum.golang.org'

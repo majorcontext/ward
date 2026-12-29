@@ -7,6 +7,12 @@ fetch() {
     "http://metadata.google.internal/computeMetadata/v1/instance/attributes/$1"
 }
 
+# A full disk refuses each write, so what the checks of the last boot left goes first.
+systemctl stop ward-runner.service > /dev/null 2>&1
+rm -rf /var/lib/ward-runner/work /var/lib/ward-runner/cache
+systemctl reset-failed docker.service > /dev/null 2>&1
+timeout 120 systemctl start docker.service > /dev/null 2>&1
+
 mkdir -p /etc/ward-runner
 for file in module.env setup.sh idle.sh metadata.nft ward-idle.service egress.py ward-egress.service; do
   fetch "ward-${file//./-}" > "/etc/ward-runner/$file" || { echo "cannot read $file"; shutdown -P +10; exit 1; }

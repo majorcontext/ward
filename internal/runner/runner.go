@@ -29,7 +29,7 @@ const (
 	fetchLimit  = 10 * time.Minute
 )
 
-// Options are the parts of a Runner. Every field except Clock, Log, HTTP and WorkDir is required.
+// Options are the parts of a Runner. Every field except Clock, Log, HTTP, Short and WorkDir is required.
 type Options struct {
 	WardURL string
 	// Token returns a check token for repo.
@@ -48,6 +48,11 @@ type Options struct {
 	CacheDir string
 	// CacheFromImage starts each cache as a copy of the one in the image, which no check can write.
 	CacheFromImage bool
+	// CheckDisk is the most bytes that one check may use in WorkDir and CacheDir together. Zero means DefaultCheckDisk.
+	CheckDisk int64
+	// Short says what the file system of dir lacks for a check to run, or nothing. Nil means that the runner asks the system
+	// for the free space and the free inodes.
+	Short func(dir string) string
 	// RunnerToken returns a runner token. Pull reports the isolation of Sandbox with it.
 	RunnerToken func(exp time.Time) (string, error)
 	Clock       check.Clock
@@ -59,6 +64,7 @@ type Options struct {
 type Runner struct {
 	o    Options
 	slot chan struct{}
+	disk holders
 	ctx  context.Context
 	wg   sync.WaitGroup
 }
@@ -77,6 +83,9 @@ func New(ctx context.Context, o Options) *Runner {
 	if o.Concurrency < 1 {
 		o.Concurrency = 1
 	}
+	if o.Short == nil {
+		o.Short = short
+	}
 	return &Runner{o: o, slot: make(chan struct{}, o.Concurrency), ctx: ctx}
 }
 
@@ -87,38 +96,51 @@ func (r *Runner) Wait() { r.wg.Wait() }
 func (r *Runner) execute(ctx context.Context, req runnerproto.Request, grant GrantFunc, left *leftovers) {
 	res := runnerproto.Result{RequestID: req.RequestID}
 	start := r.o.Clock.Now()
-	status, headline, output, err := r.work(ctx, req, grant, left)
+	runCtx, stop := context.WithCancelCause(ctx)
+	defer stop(nil)
+	status, headline, output, err := r.work(runCtx, stop, req, grant, left)
+	var full diskError
 	switch {
 	case err != nil && ctx.Err() != nil:
 		return
+	case err != nil && errors.As(context.Cause(runCtx), &full):
+		res.Status, res.Summary = runnerproto.Fail, clip(full.Error()+"\n"+output)
 	case err != nil:
 		res.Status, res.Summary = runnerproto.Fail, clip("runner error: "+err.Error())
 	default:
 		took := r.o.Clock.Now().Sub(start).Round(time.Millisecond)
 		res.Status, res.Summary = status, clip(fmt.Sprintf("%s after %s\n%s", headline, took, output))
 	}
+	left.removal.Go(func() { left.remove(r.o.Log) })
 	r.post(req, res)
 }
 
-func (r *Runner) work(ctx context.Context, req runnerproto.Request, grant GrantFunc, left *leftovers) (status runnerproto.Status, headline, output string, err error) {
+func (r *Runner) work(ctx context.Context, stop context.CancelCauseFunc, req runnerproto.Request, grant GrantFunc, left *leftovers) (status runnerproto.Status, headline, output string, err error) {
 	dir, err := left.makeDir(r.o.WorkDir)
 	if err != nil {
 		return "", "", "", err
-	}
-	fetchCtx, cancel := context.WithTimeout(ctx, fetchLimit)
-	defer cancel()
-	if err := r.o.Fetch(fetchCtx, req, grant, dir); err != nil {
-		return "", "", "", fmt.Errorf("fetch tree: %w", err)
 	}
 	cache := ""
 	if r.o.CacheDir != "" {
 		if cache, err = left.makeDir(r.o.CacheDir); err != nil {
 			return "", "", "", err
 		}
-		if r.o.CacheFromImage {
-			if err := r.o.Sandbox.FillCache(fetchCtx, cache); err != nil {
-				return "", "", "", fmt.Errorf("copy the cache of the image: %w", err)
-			}
+	}
+	watched := make(chan struct{})
+	watchCtx, unwatch := context.WithCancel(ctx)
+	go func() {
+		defer close(watched)
+		r.watchDisk(watchCtx, stop, left)
+	}()
+	defer func() { unwatch(); <-watched }()
+	fetchCtx, cancel := context.WithTimeout(ctx, fetchLimit)
+	defer cancel()
+	if err := r.o.Fetch(fetchCtx, req, grant, dir); err != nil {
+		return "", "", "", fmt.Errorf("fetch tree: %w", err)
+	}
+	if cache != "" && r.o.CacheFromImage {
+		if err := r.o.Sandbox.FillCache(fetchCtx, cache); err != nil {
+			return "", "", "", fmt.Errorf("copy the cache of the image: %w", err)
 		}
 	}
 	spec := sandbox.Spec{Dir: dir, Cache: cache, Argv: req.Check.Run, Timeout: time.Duration(req.Check.TimeoutSeconds) * time.Second, Output: &tail{max: logTail}}
@@ -143,7 +165,7 @@ func (r *Runner) work(ctx context.Context, req runnerproto.Request, grant GrantF
 	o, err := r.o.Sandbox.Run(ctx, spec)
 	switch {
 	case err != nil:
-		return "", "", "", err
+		return "", "", out.String(), err
 	case o.TimedOut:
 		return runnerproto.Fail, fmt.Sprintf("timed out (%ds)", req.Check.TimeoutSeconds), out.String(), nil
 	case o.ExitCode != 0:

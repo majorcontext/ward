@@ -8,6 +8,7 @@ locals {
     WARD_IMAGE     = var.ward_image
     CHECK_IMAGE    = var.check_image
     CHECK_MEMORY   = var.runner_check_memory
+    CHECK_DISK     = var.runner_check_disk_gb
     CONCURRENCY    = var.runner_concurrency
     IMAGE_CACHE    = var.runner_cache_from_image
     EGRESS_HOSTS   = "'${join(" ", var.egress_hosts)}'"
@@ -72,6 +73,13 @@ resource "google_compute_instance" "runner" {
       serial-port-enable      = "FALSE"
     },
   )
+
+  lifecycle {
+    precondition {
+      condition     = var.runner_check_disk_gb * var.runner_concurrency + 10 <= var.runner_disk_size_gb
+      error_message = "runner_check_disk_gb times runner_concurrency and 10 GB for the system must fit in runner_disk_size_gb."
+    }
+  }
 
   depends_on = [google_compute_router_nat.ward]
 }

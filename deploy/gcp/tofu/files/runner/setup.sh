@@ -54,9 +54,6 @@ docker run --rm --runtime runsc --network none --volume /usr/local/bin/ward:/war
 id ward-runner > /dev/null 2>&1 || useradd --system --home-dir "$state" --shell /usr/sbin/nologin ward-runner
 usermod --append --groups docker,kvm ward-runner
 
-systemctl stop ward-runner.service > /dev/null 2>&1 || true
-rm -rf "$state/work" "$state/cache"
-
 ward runner install --ward-url "$WARD_URL" --kid "$KID" --motte-url "$MOTTE_URL" --image "$CHECK_IMAGE" \
   --concurrency "$CONCURRENCY" | tee "$state/install.log"
 
@@ -78,7 +75,7 @@ fi
 mkdir -p /etc/systemd/system/ward-runner.service.d
 cat > /etc/systemd/system/ward-runner.service.d/module.conf <<UNIT
 [Service]
-Environment=WARD_RUNNER_MEMORY=$CHECK_MEMORY WARD_RUNNER_CACHE_FROM_IMAGE=$IMAGE_CACHE
+Environment=WARD_RUNNER_MEMORY=$CHECK_MEMORY WARD_RUNNER_CHECK_DISK_GB=$CHECK_DISK WARD_RUNNER_CACHE_FROM_IMAGE=$IMAGE_CACHE
 $egress
 UNIT
 

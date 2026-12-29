@@ -144,6 +144,7 @@ OpenTofu reads the lock file of the root only. Keep the exact version above, whi
 | `runner_machine_type` | `n2-standard-4` | must support nested virtualization |
 | `runner_disk_size_gb` | `70` | system, images, checkouts and caches |
 | `runner_concurrency`, `runner_check_memory` | `1`, `12g` | checks at one time, and the memory of each |
+| `runner_check_disk_gb` | `20` | most GiB for the checkout and the cache of one check. This times `runner_concurrency`, about 10 GiB for the system, and the images must fit in `runner_disk_size_gb`. The plan fails when the disk has no room for the checks and the system |
 | `runner_cache_from_image` | `false` | start the cache of each check as a copy of `/cache` in `check_image`, see [Cache](../../docs/standalone-runner.md#cache) |
 | `runner_max_run_seconds` | `14400` | Google stops the runner after this time |
 | `runner_rollout` | `1` | change it to update the system of the runner at its next start |
@@ -260,7 +261,7 @@ A check can arrive in the moment of the shutdown. The runner then loses its leas
 
 **Network.** A check has no network, and without `runner_cache_from_image` its module cache starts empty. Without the inputs of [Checks with egress](#checks-with-egress), ward refuses each land onto a ref whose check file has a check with `"egress": true`: the land ends with `land_invalid` and the message `check "NAME" needs egress, which the runner entry of the repository does not allow`.
 
-**Disk.** Each check starts with an empty cache, or with `runner_cache_from_image = true` with a copy of `/cache` in the check image, and its checkout and its cache go away when it ends. Each start of the runner deletes what a lost VM left of them. To make checks faster, set that input and put the modules and a build cache into the check image, as [Cache](../../docs/standalone-runner.md#cache) shows.
+**Disk.** Each check starts with an empty cache, or with `runner_cache_from_image = true` with a copy of `/cache` in the check image, and its checkout and its cache go away when it ends. Each start of the VM deletes what a lost VM left of them before it writes anything, so what checks left on the disk does not stop the setup. A check that uses more than `runner_check_disk_gb` is stopped and fails. A release without this input had no limit, so a check that needs more than 20 GiB needs a larger value. To make checks faster, set that input and put the modules and a build cache into the check image, as [Cache](../../docs/standalone-runner.md#cache) shows.
 
 **A setup that fails**, for example because a registry does not answer, stops the VM after 10 minutes, and the server starts it again while a check waits. The alert "a check waits" tells you.
 

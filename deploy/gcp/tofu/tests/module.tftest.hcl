@@ -107,7 +107,7 @@ run "gives_no_check_a_network" {
   command = plan
 
   assert {
-    condition     = contains(split("\n", google_compute_instance.runner.metadata["ward-module-env"]), "EGRESS_HOSTS=''") && !strcontains(local.server_environment.WARD_RUNNERS, "egress")
+    condition     = contains(split("\n", google_compute_instance.runner.metadata["ward-module-env"]), "EGRESS_HOSTS=''") && contains(split("\n", google_compute_instance.runner.metadata["ward-module-env"]), "CHECK_DISK=20") && !strcontains(local.server_environment.WARD_RUNNERS, "egress")
     error_message = "Without the two inputs no check may reach a host."
   }
 }
@@ -467,6 +467,16 @@ run "refuses_bad_values" {
   }
 
   expect_failures = [var.ward_image, var.runner_public_key, var.runner_max_run_seconds, var.environment, var.secret_names, var.recovery_source_ranges, var.backup, var.backup_retention_days]
+}
+
+run "refuses_checks_that_the_disk_cannot_hold" {
+  command = plan
+
+  variables {
+    runner_concurrency = 4
+  }
+
+  expect_failures = [google_compute_instance.runner]
 }
 
 run "refuses_a_short_retention" {

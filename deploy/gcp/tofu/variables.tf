@@ -231,6 +231,17 @@ variable "runner_check_memory" {
   }
 }
 
+variable "runner_check_disk_gb" {
+  type        = number
+  default     = 20
+  description = "Most GiB that the checkout and the cache of one check may use. runner_concurrency times this, the system and the images must fit in runner_disk_size_gb."
+
+  validation {
+    condition     = var.runner_check_disk_gb >= 1 && floor(var.runner_check_disk_gb) == var.runner_check_disk_gb
+    error_message = "runner_check_disk_gb must be a positive whole number."
+  }
+}
+
 variable "runner_cache_from_image" {
   type        = bool
   default     = false

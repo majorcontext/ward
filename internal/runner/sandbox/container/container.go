@@ -103,7 +103,8 @@ func (s *Sandbox) args(name string, spec sandbox.Spec) []string {
 	if spec.Egress != nil {
 		network = spec.Egress.Network
 	}
-	a := []string{"run", "--rm", "--init", "--name", name,
+	// The runner reads the output itself. A log of the engine would hold all of it on the disk of the host.
+	a := []string{"run", "--rm", "--init", "--name", name, "--log-driver", "none",
 		"--network", network,
 		"--user", s.cfg.User,
 		"--read-only", "--tmpfs", "/tmp:rw,exec,nosuid,size=1g",

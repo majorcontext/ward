@@ -107,7 +107,15 @@ fi
 # A directory that a switched-off VM left behind must not count as work.
 mkdir -p "$work/check-left"
 curl -sSf -H 'Metadata-Flavor: Google' "$url/attributes/startup-script" > /opt/startup.sh
+if [ "$boot" = 2 ]; then
+  # The second file takes the blocks that the file system keeps for root.
+  fallocate -l "$(df --output=avail -B 1 / | tail -n 1)" "$work/check-left/most"
+  cat /dev/zero > "$work/check-left/rest" 2> /dev/null
+  dd if=/dev/zero of=/opt/probe bs=1M count=1 conv=fsync 2> /dev/null && full=no || full=yes
+fi
 check pass "startup script" bash -c 'bash /opt/startup.sh > /dev/console 2>&1'
+# The result file could not grow while the disk was full.
+test "$boot" = 1 || check pass "the disk was full before the startup script" test "$full" = yes
 check fail "a directory is left in the work directory" test -e "$work/check-left"
 check pass "ward runner is active" systemctl is-active ward-runner.service
 check pass "ward-idle is active" systemctl is-active ward-idle.service

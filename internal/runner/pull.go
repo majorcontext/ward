@@ -77,6 +77,19 @@ func (r *Runner) Pull(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		}
+		// A lease that waits at ward costs nothing. A check that starts now fails for want of room.
+		for why, logged := r.short(), ""; why != ""; why = r.short() {
+			if why != logged {
+				r.o.Log.Warn("no lease taken", "reason", why)
+				logged = why
+			}
+			if !r.wait(ctx, DiskEvery) {
+				return
+			}
+			if r.short() == "" {
+				r.o.Log.Info("the disk has room again")
+			}
+		}
 		lease, err := r.poll(ctx)
 		if err != nil || lease == nil {
 			<-r.slot
@@ -140,8 +153,11 @@ func (r *Runner) runLease(ctx context.Context, l runnerproto.Lease) {
 		}
 	}()
 	var left leftovers
+	r.disk.add(&left)
+	defer r.disk.drop(&left)
 	r.execute(runCtx, l.Request, (&leaseGrant{r: r, leaseID: l.LeaseID, lease: runCtx}).get, &left)
 	cancel()
 	<-renewed
+	left.removal.Wait()
 	left.remove(r.o.Log)
 }

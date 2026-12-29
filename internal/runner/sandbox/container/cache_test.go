@@ -5,12 +5,14 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	"go.majorcontext.com/ward/internal/runner/sandbox"
 	"go.majorcontext.com/ward/internal/runner/sandbox/container"
 )
 
@@ -27,6 +29,21 @@ func fakeEngine(t *testing.T, cp string) string {
 		t.Fatal(err)
 	}
 	return engine
+}
+
+func TestTheEngineKeepsNoLogOfACheck(t *testing.T) {
+	t.Parallel()
+	engine := fakeEngine(t, "")
+	s, err := container.New(container.Config{Engine: engine, Image: "image"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Run(t.Context(), sandbox.Spec{Dir: t.TempDir(), Argv: []string{"true"}, Timeout: time.Minute, Output: io.Discard}); err != nil {
+		t.Fatal(err)
+	}
+	if calls, err := os.ReadFile(engine + ".log"); err != nil || !strings.Contains(string(calls), " --log-driver none ") {
+		t.Fatalf("engine calls: %s, %v", calls, err)
+	}
 }
 
 func TestFillCacheEndsWithItsContext(t *testing.T) {

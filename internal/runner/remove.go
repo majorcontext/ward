@@ -6,6 +6,8 @@ import (
 	"io"
 	"log/slog"
 	"os"
+	"sync"
+	"sync/atomic"
 )
 
 const (
@@ -14,9 +16,14 @@ const (
 	removeBatch = 1024
 )
 
-// leftovers holds the directories of one check. The runner removes them after it posted the result, because the check
-// decides how long that takes.
-type leftovers []string
+// leftovers holds the directories of one check. The runner removes them while it posts the result: the check
+// decides how long a removal takes, and ward decides how long a post takes.
+type leftovers struct {
+	dirs []string
+	// used is what the last count found, or more when a count that runs found more.
+	used    atomic.Int64
+	removal sync.WaitGroup
+}
 
 // makeDir makes an empty directory in parent that a check may write.
 func (l *leftovers) makeDir(parent string) (string, error) {
@@ -24,16 +31,18 @@ func (l *leftovers) makeDir(parent string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	*l = append(*l, dir)
+	l.dirs = append(l.dirs, dir)
 	return dir, os.Chmod(dir, 0o777)
 }
 
-func (l leftovers) remove(log *slog.Logger) {
-	for _, dir := range l {
+func (l *leftovers) remove(log *slog.Logger) {
+	for _, dir := range l.dirs {
 		if err := removeTree(dir); err != nil {
 			log.Error("directory of a check not removed", "dir", dir, "error", err.Error())
 		}
 	}
+	l.dirs = nil
+	l.used.Store(0)
 }
 
 // remover deletes what a check left in top, once no process of the check runs. A check can leave directories that it made

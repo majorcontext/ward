@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -22,11 +23,16 @@ import (
 	"go.majorcontext.com/ward/runnerproto"
 )
 
-// tickClock fires every timer when the test sends on tick.
-type tickClock struct{ tick chan time.Time }
+// tickClock fires every timer when the test sends on tick, except the one of the disk, which fires when it sends on disk.
+type tickClock struct{ tick, disk chan time.Time }
 
-func (tickClock) Now() time.Time                         { return time.Now() }
-func (c tickClock) After(time.Duration) <-chan time.Time { return c.tick }
+func (tickClock) Now() time.Time { return time.Now() }
+func (c tickClock) After(d time.Duration) <-chan time.Time {
+	if d == runner.DiskEvery {
+		return c.disk
+	}
+	return c.tick
+}
 
 // pullWard is a ward that leases one request, answers each later poll when its request ends, and records what it gets.
 type pullWard struct {
@@ -129,7 +135,7 @@ func TestPullRunsALeasedCheckAndPostsTheResult(t *testing.T) {
 	key := generate(t)
 	pub := key.Public()
 	w, url := newPullWard(t, pub, "sh", "-c", "exit 0")
-	startPull(t, url, key, tickClock{make(chan time.Time)})
+	startPull(t, url, key, tickClock{tick: make(chan time.Time)})
 	if iso := <-w.polls; iso != "gvisor" {
 		t.Errorf("the poll reported isolation %q", iso)
 	}
@@ -144,7 +150,7 @@ func TestPullGivesTheFetchADeadline(t *testing.T) {
 	pub := key.Public()
 	w, url := newPullWard(t, pub, "sh", "-c", "exit 0")
 	bounded := make(chan bool, 1)
-	startPull(t, url, key, tickClock{make(chan time.Time)}, func(o *runner.Options) {
+	startPull(t, url, key, tickClock{tick: make(chan time.Time)}, func(o *runner.Options) {
 		o.Fetch = func(ctx context.Context, _ runnerproto.Request, _ runner.GrantFunc, _ string) error {
 			_, ok := ctx.Deadline()
 			bounded <- ok
@@ -163,7 +169,7 @@ func TestPullStopsACheckWhenTheLeaseIsLost(t *testing.T) {
 	pub := key.Public()
 	w, url := newPullWard(t, pub, "sh", "-c", "sleep 300")
 	w.renewStatus = http.StatusGone
-	clk := tickClock{make(chan time.Time)}
+	clk := tickClock{tick: make(chan time.Time)}
 	startPull(t, url, key, clk)
 	<-w.polls
 	clk.tick <- time.Now()
@@ -187,7 +193,7 @@ func TestPullFetchesAGrantForTheLeaseAndDropsItWhenTheLeaseIsLost(t *testing.T) 
 			w, url := newPullWard(t, key.Public(), "sh", "-c", "sleep 300")
 			w.renewStatus, w.grantLife = http.StatusGone, c.life
 			held := make(chan runner.GrantFunc, 1)
-			clk := tickClock{make(chan time.Time)}
+			clk := tickClock{tick: make(chan time.Time)}
 			startPull(t, url, key, clk, func(o *runner.Options) {
 				o.Fetch = func(ctx context.Context, _ runnerproto.Request, grant runner.GrantFunc, _ string) error {
 					for _, want := range c.want {
@@ -222,7 +228,7 @@ func TestPullGivesTheCheckTheDiffOrTheReasonThatItHasNone(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			key := generate(t)
 			w, url := newPullWard(t, key.Public(), "sh", "-c", `cat "$WARD_DIFF_FILE" 2>/dev/null; echo "file=[${WARD_DIFF_FILE-unset}] error: $WARD_DIFF_ERROR"`)
-			startPull(t, url, key, tickClock{make(chan time.Time)}, func(o *runner.Options) {
+			startPull(t, url, key, tickClock{tick: make(chan time.Time)}, func(o *runner.Options) {
 				o.Diff = func(context.Context, runnerproto.Request, runner.GrantFunc, runnerdiff.Limits) ([]byte, error) {
 					return []byte(c.diff), c.err
 				}
@@ -238,7 +244,7 @@ func TestPullPostsPlainText(t *testing.T) {
 	t.Parallel()
 	key := generate(t)
 	w, url := newPullWard(t, key.Public(), "sh", "-c", `printf '\033[31mred\033[0m \033]0;title\007\000end\n'`)
-	startPull(t, url, key, tickClock{make(chan time.Time)})
+	startPull(t, url, key, tickClock{tick: make(chan time.Time)})
 	if got := <-w.summaries; !strings.HasSuffix(got, "\nred end\n") {
 		t.Fatalf("summary = %q, want plain text", got)
 	}
@@ -256,7 +262,7 @@ func TestPullGivesTheProxyOnlyToACheckThatNeedsEgress(t *testing.T) {
 			key := generate(t)
 			w, url := newPullWard(t, key.Public(), "/bin/sh", "-c", `case "${HTTPS_PROXY-unset}" in http://egress-proxy:1) echo proxy=egress;; "") echo proxy=empty;; *) echo proxy=other;; esac`)
 			w.egress = c.check
-			startPull(t, url, key, tickClock{make(chan time.Time)}, func(o *runner.Options) { o.Egress = c.runner })
+			startPull(t, url, key, tickClock{tick: make(chan time.Time)}, func(o *runner.Options) { o.Egress = c.runner })
 			if got := <-w.summaries; !strings.Contains(got, c.want) {
 				t.Fatalf("summary = %q, want %q", got, c.want)
 			}
@@ -279,7 +285,7 @@ for d in "$WARD_CACHE_DIR" "$PWD"; do
 done`
 	for range 2 {
 		w, url := newPullWard(t, key.Public(), "sh", "-c", "OUTSIDE="+outside+" LONG="+strings.Repeat(strings.Repeat("d", 250)+"/", 9)+"d\n"+leave)
-		startPull(t, url, key, tickClock{make(chan time.Time)}, func(o *runner.Options) { o.WorkDir, o.CacheDir = work, cache })
+		startPull(t, url, key, tickClock{tick: make(chan time.Time)}, func(o *runner.Options) { o.WorkDir, o.CacheDir = work, cache })
 		<-w.polls
 		if sum := <-w.summaries; !strings.HasPrefix(sum, "exit code 0") {
 			t.Fatalf("the check saw another cache: %s", sum)
@@ -304,7 +310,7 @@ func TestPullStartsEachCacheAsTheOneInTheImage(t *testing.T) {
 	}
 	for range 2 {
 		w, url := newPullWard(t, key.Public(), "sh", "-c", `cd "$WARD_CACHE_DIR" && cat f && echo branch > f && echo branch > g`)
-		startPull(t, url, key, tickClock{make(chan time.Time)}, func(o *runner.Options) {
+		startPull(t, url, key, tickClock{tick: make(chan time.Time)}, func(o *runner.Options) {
 			o.CacheDir, o.CacheFromImage, o.Sandbox = cache, true, fake.Sandbox{Level: runnerproto.IsolationGVisor, ImageCache: image}
 		})
 		if sum := <-w.summaries; !strings.HasPrefix(sum, "exit code 0") || !strings.HasSuffix(sum, "\nimage") {
@@ -314,4 +320,103 @@ func TestPullStartsEachCacheAsTheOneInTheImage(t *testing.T) {
 	if left, err := os.ReadDir(image); err != nil || len(left) != 1 {
 		t.Errorf("the image holds %v, %v", left, err)
 	}
+}
+
+func TestACheckThatUsesTooMuchDiskIsStopped(t *testing.T) {
+	t.Parallel()
+	blocks := func(name string) string { return "dd if=/dev/zero of=" + name + " bs=1048576 count=3 2>/dev/null; " }
+	for name, c := range map[string]struct {
+		script string
+		want   string
+	}{
+		"work and cache together": {blocks("a") + "echo wrote; " + blocks("$WARD_CACHE_DIR/b") + "exec sleep 600", "the check used more than 4 MiB in its work and cache directories\nwrote"},
+		"levels":                  {"i=0; p=d; while [ $i -lt 300 ]; do p=$p/d; i=$((i+1)); done; mkdir -p $p; echo deep; exec sleep 600", "the work or cache directory of the check has more than 256 levels"},
+		"a closed directory":      {"mkdir d; " + blocks("d/a") + "echo wrote; chmod 0300 d .; " + blocks("d/b") + "exec sleep 600", "the check used more than 4 MiB in its work and cache directories\nwrote"},
+		"below the limit":         {blocks("a") + "echo wrote; exit 3", "exit code 3"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			key, clk := generate(t), tickClock{tick: make(chan time.Time), disk: make(chan time.Time)}
+			w, url := newPullWard(t, key.Public(), "sh", "-c", c.script)
+			startPull(t, url, key, clk, func(o *runner.Options) { o.CacheDir, o.CheckDisk = t.TempDir(), 4<<20 })
+			for {
+				select {
+				case clk.disk <- time.Now():
+				case got := <-w.summaries:
+					if !strings.HasPrefix(got, c.want) {
+						t.Fatalf("summary = %q, want %q", got, c.want)
+					}
+					return
+				}
+			}
+		})
+	}
+}
+
+func TestANearlyFullDiskStopsTheLargestCheckAndTakesNoLease(t *testing.T) {
+	t.Parallel()
+	key, clk := generate(t), tickClock{tick: make(chan time.Time), disk: make(chan time.Time)}
+	w, url := newPullWard(t, key.Public(), "sh", "-c", "exec sleep 600")
+	var state atomic.Int32
+	asked := make(chan struct{}, 64)
+	startPull(t, url, key, clk, func(o *runner.Options) {
+		o.Short = func(string) string {
+			select {
+			case asked <- struct{}{}:
+			default:
+			}
+			if state.Load() != 1 {
+				return "no room"
+			}
+			return ""
+		}
+	})
+	<-asked
+	clk.disk <- time.Now()
+	<-asked
+	select {
+	case <-w.polls:
+		t.Fatal("the runner asked for a lease with no room")
+	default:
+	}
+	state.Store(1)
+	clk.disk <- time.Now()
+	<-w.polls
+	state.Store(2)
+	for {
+		select {
+		case clk.disk <- time.Now():
+		case got := <-w.summaries:
+			if !strings.HasPrefix(got, "no room") {
+				t.Fatalf("summary = %q", got)
+			}
+			return
+		}
+	}
+}
+
+func TestTheDirectoriesOfACheckGoWhileThePostWaits(t *testing.T) {
+	t.Parallel()
+	key, work := generate(t), t.TempDir()
+	w, url := newPullWard(t, key.Public(), "sh", "-c", "exit 0")
+	w.summaries = make(chan string)
+	fetched := make(chan struct{})
+	startPull(t, url, key, tickClock{tick: make(chan time.Time)}, func(o *runner.Options) {
+		o.WorkDir = work
+		o.Fetch = func(context.Context, runnerproto.Request, runner.GrantFunc, string) error { close(fetched); return nil }
+	})
+	<-fetched
+	for {
+		if left, err := os.ReadDir(work); err != nil {
+			t.Fatal(err)
+		} else if len(left) == 0 {
+			break
+		}
+		if t.Context().Err() != nil {
+			return
+		}
+		runtime.Gosched()
+	}
+	<-w.summaries
+	<-w.results
 }

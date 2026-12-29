@@ -101,6 +101,13 @@ func Load(getenv func(string) string) (Config, error) {
 	if c.Options.CacheFromImage, err = cacheFromImage(getenv); err != nil {
 		return c, err
 	}
+	if v := getenv("WARD_RUNNER_CHECK_DISK_GB"); v != "" {
+		n, err := strconv.ParseInt(v, 10, 32)
+		if err != nil || n < 1 {
+			return c, errors.New("WARD_RUNNER_CHECK_DISK_GB must be a positive whole number")
+		}
+		c.Options.CheckDisk = n << 30
+	}
 	return c, nil
 }
 
