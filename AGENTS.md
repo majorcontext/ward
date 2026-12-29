@@ -21,7 +21,7 @@ The CI job `leak` runs `leaklint` of `go.majorcontext.com/tools` against the sec
 - No wall-clock waits in tests: `time.Sleep` and `time.After` only inside a `synctest.Test` bubble; otherwise use channels. A wait that no bubble can hold, such as a cross-process wait, carries a `//lint:allow wallclock REASON` comment on its line. The analyzer `wallclock` of `go.majorcontext.com/tools` enforces this.
 - Every top-level `TestXxx` calls `t.Parallel()`, or `testdata/serial-tests.txt` lists it as `package TestName reason`. The analyzer `paralleltests` enforces this.
 - Run Go tests with `-race`.
-- A test is at most 10 s and a package at most 10 s, unless `testdata/test-time-budget.txt` says more. Make a slow test fast; raise a budget only with a stated reason in the same change. `testtime` of `go.majorcontext.com/tools` enforces the budget in CI only, in its reference environment, where each package runs alone (`go test -p 1`) and a package time is its own cost. The land check `test` runs every test with `-race` and checks correctness, not time.
+- A test is at most 10 s and a package at most 10 s, unless `testdata/test-time-budget.txt` says more. Make a slow test fast; raise a budget only with a stated reason in the same change. `testtime` of `go.majorcontext.com/tools` enforces the budget in CI only, in its reference environment, where each package runs alone (`go test -p 1`) and a package time is its own cost. The land check `test` runs every test with `-race` and checks correctness, not time. It first compiles every package and test in parallel with `go list -export`, because `-p 1` also compiles and reads the build cache one package at a time, and it runs the tests with `-vet=off`, because `static` runs the full `go vet`.
 
 ## Provider seams
 
@@ -57,7 +57,8 @@ Write no comment by default. A comment states why: a constraint, a hazard, or a 
 go build ./...
 go vet ./...
 go tool lint ./...
-go test -race -count=1 -p 1 -json ./... | go tool testtime
+go list -race -test -deps -export ./... >/dev/null
+go test -race -vet=off -count=1 -p 1 -json ./... | go tool testtime
 test -z "$(gofmt -l .)"
 GOOS=js GOARCH=wasm go build ./internal/workflow ./internal/workflow/local ./internal/workflow/manual ./internal/land ./internal/mirror ./internal/syncer/fakesyncer ./internal/check ./internal/prune
 test -z "$(go list -deps ./internal/workflow ./internal/workflow/local ./internal/workflow/manual ./internal/land ./internal/mirror ./internal/syncer/fakesyncer ./internal/check ./internal/prune | grep -x os/exec)"
