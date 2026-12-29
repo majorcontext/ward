@@ -22,6 +22,8 @@ const (
 	defaultTimeout = 1800
 	maxTimeout     = 3600
 	maxFileBytes   = 64 << 10
+	maxChecks      = 64
+	maxTotal       = 12 * 3600
 	// maxFileDepth leaves room above the 4 levels of a valid file.
 	maxFileDepth = 16
 	// maxInputBytes is the longest path that Linux opens by name.
@@ -77,10 +79,30 @@ func ResultKey(c Check, tree, baseTree, diffID string) (keyTree, keyBase string)
 // isNull reports whether raw is the JSON literal null.
 func isNull(raw json.RawMessage) bool { return string(bytes.TrimSpace(raw)) == "null" }
 
-// ParseFile decodes and checks the content of a check file. The file is HuJSON: it standardizes to JSON, and then the
+// ParseFile is Parse and the limits for the number of the checks and their total time.
+func ParseFile(data []byte) (File, error) {
+	f, err := Parse(data)
+	if err != nil {
+		return File{}, err
+	}
+	total := 0
+	for _, c := range f.Checks {
+		total += c.TimeoutSeconds
+	}
+	switch {
+	case len(f.Checks) > maxChecks:
+		return File{}, fmt.Errorf("%s has %d checks, and the limit is %d", FilePath, len(f.Checks), maxChecks)
+	case total > maxTotal:
+		return File{}, fmt.Errorf("%s: timeout_seconds of all checks add up to %d, and the limit is %d", FilePath, total, maxTotal)
+	}
+	return f, nil
+}
+
+// Parse decodes and checks the content of a check file, except the limits that only ParseFile applies: a ref whose file is
+// over one of them must still judge the change that repairs it. The file is HuJSON: it standardizes to JSON, and then the
 // strict decode runs. It rejects an unknown field and every null, so that a file of the wrong shape never passes as an
 // empty or a valid list.
-func ParseFile(data []byte) (File, error) {
+func Parse(data []byte) (File, error) {
 	if len(data) > maxFileBytes {
 		return File{}, fmt.Errorf("%s is larger than %d bytes", FilePath, maxFileBytes)
 	}

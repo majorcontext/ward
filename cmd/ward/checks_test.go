@@ -1060,3 +1060,30 @@ func TestLandDoesNotAskForAWaivedCheckAndIgnoresAnEndedWaiver(t *testing.T) {
 		t.Fatalf("review %+v, ended waiver logged %v", review, ended.Load())
 	}
 }
+
+func TestLandRepairsACheckFileThatIsOverALimitUnderItsOwnChecks(t *testing.T) {
+	h, run := newLandHarness(t), newRunner(t)
+	p := h.startWard(wardtest.Opts{NoMirror: true, Runner: run})
+	var checks []string
+	want := map[string]bool{}
+	for i := range 13 {
+		name := fmt.Sprintf("unit-%d", i)
+		checks, want[name] = append(checks, `{"name":"`+name+`","run":["x"],"timeout_seconds":3600}`), true
+	}
+	base := h.seedChecked(`{"checks":[` + strings.Join(checks, ",") + `]}`)
+	h.branchFrom(base, "feature/x", "c.txt", "c\n")
+	h.branchFrom(base, "feature/repair", ".ward/checks.json", unitChecks)
+	if l := h.awaitLand(p, h.postLand(p, "main", "feature/x", nil).ID, "failed"); l.Error.Code != "land_invalid" || !strings.Contains(l.Error.Message, "add up to 46800, and the limit is 43200") {
+		t.Fatalf("a land that leaves the file over the limit = %+v", l.Error)
+	}
+	repair := h.postLand(p, "main", "feature/repair", nil)
+	for range 13 {
+		req := run.next()
+		if !want[req.Check.Name] {
+			t.Fatalf("the runner got %q, want each check of the replaced file once", req.Check.Name)
+		}
+		delete(want, req.Check.Name)
+		p.answer(req, "pass", "ok")
+	}
+	h.awaitLand(p, repair.ID, "landed")
+}

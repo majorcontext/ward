@@ -48,7 +48,7 @@ func (s *Service) runTrain(ctx context.Context, k Key, ls []Land) error {
 	if err != nil {
 		return s.conclude(ctx, &ls[0], s.refusal(ctx, err))
 	}
-	file, err := requiredChecks(ctx, reader, k.Repo, tip.Commit)
+	file, err := requiredChecks(ctx, reader, k.Repo, tip.Commit, check.Parse)
 	checks := file.Checks
 	var fileErr fileError
 	missing := ""
@@ -284,7 +284,7 @@ func (s *Service) policies(ctx context.Context, reader *client.Client, k Key, ti
 // leaves reads the check file that a member would leave on the ref, at the trial commit of the member. A file that does not
 // parse, breaks a rule, lacks a required check or leaves a directory uncovered fails the member.
 func (s *Service) leaves(ctx context.Context, reader *client.Client, k Key, item api.TrialItem) ([]check.Required, outcome) {
-	file, err := requiredChecks(ctx, reader, k.Repo, item.Tip)
+	file, err := requiredChecks(ctx, reader, k.Repo, item.Tip, check.ParseFile)
 	checks := file.Checks
 	var fileErr fileError
 	switch {

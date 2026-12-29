@@ -14,8 +14,8 @@ type fileError struct{ msg string }
 
 func (e fileError) Error() string { return e.msg }
 
-// requiredChecks reads the check file at the tip commit. A tip without the file has no required checks.
-func requiredChecks(ctx context.Context, c *client.Client, repo, tip string) (check.File, error) {
+// requiredChecks reads the check file at the commit tip with parse. A tip without the file has no required checks.
+func requiredChecks(ctx context.Context, c *client.Client, repo, tip string, parse func([]byte) (check.File, error)) (check.File, error) {
 	data, err := c.File(ctx, repo, tip, check.FilePath)
 	if errors.Is(err, client.ErrPathNotFound) {
 		return check.File{}, nil
@@ -23,7 +23,7 @@ func requiredChecks(ctx context.Context, c *client.Client, repo, tip string) (ch
 	if err != nil {
 		return check.File{}, err
 	}
-	file, err := check.ParseFile(data)
+	file, err := parse(data)
 	if err != nil {
 		return check.File{}, fileError{err.Error()}
 	}

@@ -1,6 +1,7 @@
 package check_test
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 
@@ -61,6 +62,10 @@ func TestParseFile(t *testing.T) {
 		{"nested lists", strings.Repeat("[", 17), "more than 16 levels", 0},
 		{"nested objects after a comment", "/* \" */ // \"\n" + strings.Repeat(`{"a":`, 17), "more than 16 levels", 0},
 		{"brackets in text and comments", `{"checks":[{"name":"a","run":["\"` + strings.Repeat("[{", 20) + `"]}]} // ` + strings.Repeat("[", 20) + "\n/* " + strings.Repeat("{", 20) + " */", "", 1800},
+		{"at the number limit", `{"checks":[` + many(64, 675) + `]}`, "", 675},
+		{"over the number limit", `{"checks":[` + many(65, 1) + `]}`, "has 65 checks, and the limit is 64", 0},
+		{"at the total time limit", `{"checks":[` + many(12, 3600) + `]}`, "", 3600},
+		{"over the total time limit", `{"checks":[` + many(12, 3600) + `,{"name":"b","run":["x"],"timeout_seconds":1}]}`, "add up to 43201, and the limit is 43200", 0},
 		{"timeout zero", `{"checks":[{"name":"a","run":["x"],"timeout_seconds":0}]}`, "timeout_seconds", 0},
 		{"timeout too long", `{"checks":[{"name":"a","run":["x"],"timeout_seconds":3601}]}`, "timeout_seconds", 0},
 	}
@@ -81,6 +86,14 @@ func TestParseFile(t *testing.T) {
 			}
 		})
 	}
+}
+
+func many(n, timeout int) string {
+	var cs []string
+	for i := range n {
+		cs = append(cs, fmt.Sprintf(`{"name":"a-%d","run":["x"],"timeout_seconds":%d}`, i, timeout))
+	}
+	return strings.Join(cs, ",")
 }
 
 func TestHashIsTheSHA256OfTheCompactObject(t *testing.T) {
