@@ -18,6 +18,7 @@ import (
 
 	"go.majorcontext.com/motte/api"
 	"go.majorcontext.com/motte/client"
+	"go.majorcontext.com/motte/signing"
 
 	"go.majorcontext.com/ward/internal/identity/identitytest"
 	"go.majorcontext.com/ward/internal/token"
@@ -761,6 +762,65 @@ func TestLandRefusesALandOverTheLimitOfItsKey(t *testing.T) {
 	p.answer(req, "pass", "ok")
 	h.awaitLand(p, first.ID, "landed")
 	h.postLand(p, "main", "feature/c", nil)
+}
+
+func TestAnOperatorEndsALandAndTheLandsOfARevokedKey(t *testing.T) {
+	h, run := newLandHarness(t), newRunner(t)
+	p := h.startWard(wardtest.Opts{NoMirror: true, Runner: run})
+	base := h.seedChecked(unitChecks)
+	for _, b := range []string{"a", "b", "c", "d"} {
+		h.branchFrom(base, "feature/"+b, b+".txt", b+"\n")
+	}
+	op, device := h.Token(token.ScopeOperator, ""), wardtest.MustGenerate(t)
+	kid := signing.KeyID("dk_", device.Public())
+	body, _ := json.Marshal(map[string]any{"principal": "dev@example.test", "public_key": device.Public().String(), "class": "file", "scopes": []string{"land"}, "repos": []string{h.Repo}})
+	if code, out := p.Do("POST", "/v1/keys", op, body, nil); code != http.StatusCreated {
+		t.Fatalf("register a key = %d %s", code, out)
+	}
+	tok, err := token.Signer{Kid: kid, Key: device}.Mint(token.Claims{Scope: token.ScopeLand, Repo: h.Repo, Exp: time.Now().Add(time.Minute).Unix()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := h.postLand(p, "main", "feature/a", nil)
+	h.awaitLand(p, a.ID, "checking")
+	b, d := h.postLand(p, "main", "feature/b", nil), h.postLand(p, "main", "feature/d", nil)
+	var c landState
+	if code, out := p.Do("POST", "/v1/lands", tok, h.landBody("feature/c", nil), nil); code != http.StatusAccepted || json.Unmarshal(out, &c) != nil {
+		t.Fatalf("land with the device key = %d %s", code, out)
+	}
+	if code, out := p.Do("DELETE", "/v1/lands/"+b.ID, h.landToken(h.Repo), nil, nil); code != http.StatusForbidden {
+		t.Fatalf("cancel with a land token = %d %s", code, out)
+	}
+	cancel := func(id string) (int, string) {
+		env := map[string]string{"WARD_URL": p.URL, "WARD_TOKEN": op}
+		var out bytes.Buffer
+		code := runLand(t.Context(), []string{"--cancel", id}, func(k string) string { return env[k] }, time.Now, &out, &out)
+		return code, out.String()
+	}
+	for range 2 {
+		if code, out := cancel(b.ID); code != 0 || out != "canceled "+b.ID+"\n" {
+			t.Fatalf("ward land --cancel = %d %q", code, out)
+		}
+		if l := h.awaitLand(p, b.ID, "failed"); l.Error.Code != "land_canceled" {
+			t.Fatalf("the canceled land = %+v", l.Error)
+		}
+	}
+	if code, out := p.Do("DELETE", "/v1/keys/"+kid, op, nil, nil); code != http.StatusNoContent {
+		t.Fatalf("revoke = %d %s", code, out)
+	}
+	if l := h.awaitLand(p, c.ID, "failed"); l.Error.Code != "key_revoked" {
+		t.Fatalf("the land of the revoked key = %+v", l.Error)
+	}
+	for _, l := range []landState{a, d} {
+		p.answer(run.next(), "pass", "ok")
+		h.awaitLand(p, l.ID, "landed")
+	}
+	if code, out := cancel(a.ID); code != 1 || !strings.Contains(out, "it is landed") {
+		t.Fatalf("cancel of a landed land = %d %q", code, out)
+	}
+	if code, _ := cancel("no-such-land"); code != 1 {
+		t.Fatalf("cancel of an unknown land = %d", code)
+	}
 }
 
 func TestLandsRunWhileTheMirrorCannotReachMotteAtStart(t *testing.T) {

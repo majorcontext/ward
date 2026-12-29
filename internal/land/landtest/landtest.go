@@ -6,12 +6,15 @@ import (
 	"errors"
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
+	"time"
 
 	"go.majorcontext.com/motte/meta"
 
 	"go.majorcontext.com/ward/internal/audit"
 	"go.majorcontext.com/ward/internal/land"
+	"go.majorcontext.com/ward/wardapi"
 )
 
 func ids(ls []land.Land) []string {
@@ -22,10 +25,12 @@ func ids(ls []land.Land) []string {
 	return out
 }
 
-// Store is a store of lands and the trail of the lands that ended.
+// Store is a store of lands, the keys that made them and the trail of the lands that ended.
 type Store interface {
 	land.Store
 	audit.Store
+	CreateKey(ctx context.Context, k meta.Key, actor meta.Actor) error
+	RevokeKey(ctx context.Context, kid string, at time.Time, actor meta.Actor) error
 }
 
 // Run runs the suite on a new Store from newStore for each case.
@@ -167,6 +172,71 @@ func Run(t *testing.T, newStore func(t *testing.T) Store) {
 		want := map[string]meta.Actor{"landed dev@example.test": by, "land_conflict dev@example.test": by, "landed ": {}}
 		if err != nil || len(rows) != 3 || !reflect.DeepEqual(got, want) {
 			t.Fatalf("audit = %+v, %v, want %+v: one row for each land that ended", rows, err, want)
+		}
+	})
+	t.Run("a canceled land and a land of a revoked key are stopped until they end and never begin the final call", func(t *testing.T) {
+		s := newStore(t)
+		by, at := meta.Actor{Principal: "operator"}, time.UnixMicro(1e15).UTC()
+		agent := "ak_" + strings.Repeat("0", 32)
+		landing, canceled, device, ofAgent, fine, other := mk("landing", "r", "main"), mk("canceled", "r", "main"), mk("device", "r", "main"), mk("agent", "r", "main"), mk("fine", "r", "main"), mk("other", "r", "next")
+		landing.State, landing.Actor.Device = land.Landing, "dk_1"
+		device.Actor.Device, ofAgent.Actor.Device, ofAgent.Actor.Agent, fine.Actor.Device = "dk_1", "dk_2", agent, "dk_2"
+		for _, l := range []land.Land{landing, canceled, device, ofAgent, fine, other} {
+			if err := s.InsertLand(ctx, l, 9); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := errors.Join(s.CreateKey(ctx, meta.Key{Kid: "dk_1", Class: meta.KeyFile, CreatedAt: at}, by), s.CreateKey(ctx, meta.Key{Kid: "dk_2", Class: meta.KeyFile, CreatedAt: at}, by),
+			s.RevokeKey(ctx, "dk_1", at, by), s.RevokeKey(ctx, agent, at, by)); err != nil {
+			t.Fatal(err)
+		}
+		for range 2 {
+			if l, ok, err := s.CancelLand(ctx, "canceled", by); err != nil || !ok || l.ID != "canceled" || l.State != land.Queued {
+				t.Fatalf("cancel = %+v, %v, %v", l, ok, err)
+			}
+		}
+		if _, ok, err := s.CancelLand(ctx, "absent", by); ok || err != nil {
+			t.Fatalf("cancel of an unknown land = %v, %v", ok, err)
+		}
+		stopped := func() map[string]wardapi.Code {
+			ls, err := s.StoppedLands(ctx, land.Key{Repo: "r", Ref: "main"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := map[string]wardapi.Code{}
+			for _, l := range ls {
+				got[l.Land.ID] = l.Code
+			}
+			return got
+		}
+		if got, want := stopped(), (map[string]wardapi.Code{"canceled": land.CodeCanceled, "device": land.CodeKeyRevoked, "agent": land.CodeKeyRevoked}); !reflect.DeepEqual(got, want) {
+			t.Fatalf("stopped = %v, want %v", got, want)
+		}
+		begin := func(l land.Land) error { l.State = land.Landing; return s.SaveLands(ctx, l) }
+		for _, l := range []land.Land{canceled, device, ofAgent} {
+			if err := begin(l); !errors.Is(err, land.ErrStopped) {
+				t.Errorf("the final call of %s = %v, want ErrStopped", l.ID, err)
+			}
+			if got, _, err := s.Land(ctx, l.ID); err != nil || got.State != land.Queued {
+				t.Errorf("%s = %+v, %v after a refused save", l.ID, got, err)
+			}
+		}
+		if err := errors.Join(begin(landing), begin(fine), begin(other)); err != nil {
+			t.Fatalf("save of a land that already began the call, and of lands that nothing stops = %v", err)
+		}
+		canceled.State, canceled.Error = land.Failed, &land.Error{Code: land.CodeCanceled}
+		if err := s.SaveLands(ctx, canceled); err != nil {
+			t.Fatal(err)
+		}
+		if got := stopped(); len(got) != 2 || got["canceled"] != "" {
+			t.Fatalf("stopped = %v after the end of a land", got)
+		}
+		if l, ok, err := s.CancelLand(ctx, "canceled", by); err != nil || !ok || l.State != land.Failed {
+			t.Fatalf("cancel of an ended land = %+v, %v, %v", l, ok, err)
+		}
+		rows, _, err := s.Audit(ctx, meta.AuditFilter{Principal: "operator", Repo: "r"}, "", 0)
+		if err != nil || len(rows) != 1 || rows[0].Route != land.CancelAuditRoute || rows[0].Ref != "main" || rows[0].Result != "canceled" || rows[0].ID == "" || rows[0].At.IsZero() {
+			t.Fatalf("audit = %+v, %v, want one row for the first cancel", rows, err)
 		}
 	})
 	t.Run("save lands refuses lands of two queue keys and changes none", func(t *testing.T) {

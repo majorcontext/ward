@@ -117,6 +117,7 @@ func (s *Server) revokeKey(w http.ResponseWriter, r *http.Request) {
 	switch err := s.d.Keys.RevokeKey(r.Context(), kid, s.d.Now(), actorOf(c)); {
 	case err == nil:
 		s.reloadKeys(r)
+		s.d.Land.KeyRevoked()
 		w.WriteHeader(http.StatusNoContent)
 	case errors.Is(err, meta.ErrNotFound):
 		writeError(w, codeNotFound, "not found")

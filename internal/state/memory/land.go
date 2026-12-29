@@ -6,7 +6,10 @@ import (
 	"slices"
 	"time"
 
+	"go.majorcontext.com/motte/meta"
+
 	"go.majorcontext.com/ward/internal/land"
+	"go.majorcontext.com/ward/wardapi"
 )
 
 func (s *Store) InsertLand(_ context.Context, l land.Land, maxOpen int) error {
@@ -65,6 +68,9 @@ func (s *Store) SaveLands(_ context.Context, ls ...land.Land) error {
 				return land.ErrKeyChanged
 			}
 		}
+		if l.State == land.Landing && slices.ContainsFunc(s.lands, func(have *land.Land) bool { return have.ID == l.ID && s.stopped(have) != "" }) {
+			return land.ErrStopped
+		}
 		c, err := tryClone(l)
 		if err != nil {
 			return err
@@ -84,6 +90,45 @@ func (s *Store) SaveLands(_ context.Context, ls ...land.Land) error {
 		}
 	}
 	return nil
+}
+
+// stopped returns the code of the end of a stopped land, or the empty code.
+func (s *Store) stopped(l *land.Land) wardapi.Code {
+	switch {
+	case l.State != land.Queued && l.State != land.Checking:
+	case s.canceled[l.ID]:
+		return land.CodeCanceled
+	case slices.ContainsFunc(s.keys, func(k meta.Key) bool {
+		return !k.RevokedAt.IsZero() && (k.Kid == l.Actor.Device || k.Kid == l.Actor.Agent)
+	}):
+		return land.CodeKeyRevoked
+	}
+	return ""
+}
+
+func (s *Store) CancelLand(_ context.Context, id string, by meta.Actor) (land.Land, bool, error) {
+	defer s.lock()()
+	i := slices.IndexFunc(s.lands, func(l *land.Land) bool { return l.ID == id })
+	if i < 0 {
+		return land.Land{}, false, nil
+	}
+	l := s.lands[i]
+	if !l.State.Ended() && !s.canceled[id] {
+		s.canceled[id] = true
+		s.audit = append(s.audit, land.CancelAudit(*l, s.now(), by))
+	}
+	return clone(*l), true, nil
+}
+
+func (s *Store) StoppedLands(_ context.Context, key land.Key) ([]land.Stopped, error) {
+	defer s.lock()()
+	var out []land.Stopped
+	for _, l := range s.lands {
+		if code := s.stopped(l); code != "" && l.Repo == key.Repo && l.Ref == key.Ref {
+			out = append(out, land.Stopped{Land: clone(*l), Code: code})
+		}
+	}
+	return out, nil
 }
 
 func (s *Store) LastEndedLand(_ context.Context, key land.Key, branch string) (land.Land, time.Time, bool, error) {

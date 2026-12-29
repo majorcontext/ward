@@ -116,6 +116,7 @@ func New(d Deps) *Server {
 	s.mux.HandleFunc("POST /v1/lands", s.land)
 	s.mux.HandleFunc("GET /v1/lands", s.listLands)
 	s.mux.HandleFunc("GET /v1/lands/{id}", s.getLand)
+	s.mux.HandleFunc("DELETE /v1/lands/{id}", s.cancelLand)
 	s.mux.HandleFunc("GET /v1/lands/{id}/checks", s.listLandChecks)
 	s.mux.HandleFunc("GET /v1/checks", s.listChecks)
 	s.mux.HandleFunc("POST /v1/results", s.postResult)

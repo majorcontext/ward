@@ -34,6 +34,8 @@ const (
 	CodeStale       = wardapi.CodeLandStale
 	CodeHome        = wardapi.CodeHomeElsewhere
 	CodeInternal    = wardapi.CodeInternal
+	CodeCanceled    = wardapi.CodeLandCanceled
+	CodeKeyRevoked  = wardapi.CodeKeyRevoked
 )
 
 // CheckState is one required check and its state.
@@ -132,6 +134,23 @@ var ErrBatchKeys = errors.New("land: a batch of lands names more than one queue 
 
 var ErrKeyChanged = errors.New("land: a save changes the queue key of a land")
 
+// ErrStopped means that a land that would begin its final call is stopped.
+var ErrStopped = errors.New("land: the land is stopped")
+
+// Stopped is a land that must end before its final call begins, and the code of its end.
+type Stopped struct {
+	Land Land
+	Code wardapi.Code
+}
+
+const CancelAuditRoute = "land-cancel"
+
+func CancelAudit(l Land, at time.Time, by meta.Actor) meta.AuditEntry {
+	e := meta.LandAudit(l.Repo, l.Ref, by)
+	e.At, e.Route, e.Result = at, CancelAuditRoute, "canceled"
+	return e
+}
+
 func CheckBatch(ls []Land) error {
 	for _, l := range ls {
 		if l.Repo != ls[0].Repo || l.Ref != ls[0].Ref {
@@ -152,8 +171,16 @@ type Store interface {
 	NextLands(ctx context.Context, key Key, n int) ([]Land, error)
 	// SaveLands writes the lands of one queue key in one transaction: all of them change, or none. It changes none and returns
 	// ErrBatchKeys when the lands name more than one key, and ErrKeyChanged when a land names another key than the stored land.
+	// It changes none and returns ErrStopped when a stopped land would change to the state landing. After CancelLand, or
+	// RevokeKey of the key registry in the same state, returned, no save makes that change: the store serializes them.
 	// The first save that ends a land stores its AuditEntry in the same transaction. A later save of it stores none.
 	SaveLands(ctx context.Context, ls ...Land) error
+	// CancelLand stops a land that has not ended, for good, and returns the land as it is. The first cancel of a land stores
+	// its CancelAudit in the same transaction. SaveLands never undoes a cancel.
+	CancelLand(ctx context.Context, id string, by meta.Actor) (Land, bool, error)
+	// StoppedLands returns the queued and checking lands of the key that are canceled, or whose actor names a revoked key as
+	// its device or its agent, oldest first.
+	StoppedLands(ctx context.Context, key Key) ([]Stopped, error)
 	// UnfinishedKeys returns the key of every land that has not ended.
 	UnfinishedKeys(ctx context.Context) ([]Key, error)
 	LastEndedLand(ctx context.Context, key Key, branch string) (Land, time.Time, bool, error)

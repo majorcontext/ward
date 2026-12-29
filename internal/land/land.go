@@ -30,6 +30,7 @@ import (
 	"go.majorcontext.com/ward/internal/check"
 	"go.majorcontext.com/ward/internal/mottegrant"
 	"go.majorcontext.com/ward/internal/workflow"
+	"go.majorcontext.com/ward/wardapi"
 )
 
 const (
@@ -50,7 +51,7 @@ func span(ctx context.Context, name string, attrs ...attribute.KeyValue) (contex
 	ctx, sp := tracer.Start(ctx, name, trace.WithAttributes(attrs...))
 	return ctx, func(err error, attrs ...attribute.KeyValue) {
 		sp.SetAttributes(attrs...)
-		if err != nil && !errors.Is(err, errWait) {
+		if err != nil && !errors.Is(err, errWait) && !errors.Is(err, ErrStopped) {
 			sp.AddEvent("exception", trace.WithAttributes(attribute.String("exception.type", fmt.Sprintf("%T", err))))
 			sp.SetStatus(codes.Error, "error")
 		}
@@ -239,17 +240,24 @@ func (s *Service) pending(ctx context.Context) ([]workflow.Key, error) {
 }
 
 func (s *Service) onResult(repo string) {
+	s.kickAll("a check result", func(k Key) bool { return k.Repo == repo })
+}
+
+// KeyRevoked wakes every queue, so that the lands of the revoked key end now and not when their queue runs next.
+func (s *Service) KeyRevoked() { s.kickAll("a revoked key", func(Key) bool { return true }) }
+
+func (s *Service) kickAll(why string, match func(Key) bool) {
 	keys, err := s.store.UnfinishedKeys(s.startCtx())
 	if err != nil {
-		s.log.Error("find the land queues of a check result", "repo", repo, "error", err.Error())
+		s.log.Error("find the land queues", "for", why, "error", err.Error())
 		return
 	}
 	for _, k := range keys {
-		if k.Repo != repo {
+		if !match(k) {
 			continue
 		}
 		if err := s.kick(k); err != nil {
-			s.log.Error("signal a land queue", "repo", repo, "ref", k.Ref, "error", err.Error())
+			s.log.Error("signal a land queue", "repo", k.Repo, "ref", k.Ref, "error", err.Error())
 		}
 	}
 }
@@ -382,6 +390,17 @@ func (s *Service) Repeat(ctx context.Context, req Request) (Land, bool, error) {
 	return l, true, nil
 }
 
+// Cancel stops a land that has not ended and wakes its queue, which ends it. A land in the state landing can still land,
+// because motte may have done its final call.
+func (s *Service) Cancel(ctx context.Context, id string, by meta.Actor) (Land, bool, error) {
+	l, ok, err := s.store.CancelLand(ctx, id, by)
+	if err != nil || !ok {
+		return l, ok, err
+	}
+	l, err = s.Resignal(l)
+	return l, true, err
+}
+
 func (s *Service) List(ctx context.Context, f ListFilter, before int64, n int) ([]Listed, error) {
 	return s.store.ListLands(ctx, f, before, n)
 }
@@ -459,6 +478,15 @@ func (s *Service) run(ctx context.Context, wk workflow.Key) (workflow.Next, erro
 	if err != nil || len(ls) == 0 {
 		return workflow.Next{}, err
 	}
+	switch ended, err := s.endStopped(ctx, k, ls); {
+	case err != nil:
+		if ctx.Err() == nil {
+			s.log.Error("end the stopped lands", "repo", k.Repo, "ref", k.Ref, "error", err.Error())
+		}
+		return workflow.Next{}, err
+	case ended:
+		return workflow.Next{At: s.clock.Now()}, nil
+	}
 	if c := ls[0].Call; ls[0].State == Landing && c != nil && c.NotBefore.After(s.clock.Now()) {
 		return workflow.Next{At: c.NotBefore}, nil
 	}
@@ -472,6 +500,8 @@ func (s *Service) run(ctx context.Context, wk workflow.Key) (workflow.Next, erro
 	switch err = s.step(ctx, k, ls); {
 	case errors.Is(err, errWait):
 		return workflow.Next{At: s.clock.Now().Add(waitGuard)}, nil
+	case errors.Is(err, ErrStopped):
+		return workflow.Next{At: s.clock.Now()}, nil
 	case err != nil:
 		if ctx.Err() == nil {
 			s.log.Error("record the land", "land", ls[0].ID, "error", err.Error())
@@ -479,6 +509,32 @@ func (s *Service) run(ctx context.Context, wk workflow.Key) (workflow.Next, erro
 		return workflow.Next{}, err
 	}
 	return workflow.Next{At: s.clock.Now()}, nil
+}
+
+var stopText = map[wardapi.Code]string{
+	CodeCanceled:   "an operator canceled the land",
+	CodeKeyRevoked: "the key that made the land is revoked",
+}
+
+// endStopped fails the stopped lands of k. ls holds its oldest lands. A checking land after a stopped one was tried on the
+// result of it, so it goes back to the queue in the same transaction.
+func (s *Service) endStopped(ctx context.Context, k Key, ls []Land) (bool, error) {
+	stopped, err := s.store.StoppedLands(ctx, k)
+	if err != nil || len(stopped) == 0 {
+		return false, err
+	}
+	cs, ids := make([]change, len(stopped)), map[string]bool{}
+	for i := range stopped {
+		l := &stopped[i].Land
+		l.Error = &Error{Code: stopped[i].Code, Message: stopText[stopped[i].Code]}
+		cs[i], ids[l.ID] = change{l, Failed}, true
+		s.queued.Delete(l.ID)
+	}
+	if first := slices.IndexFunc(ls, func(l Land) bool { return ids[l.ID] }); first >= 0 {
+		rest := slices.DeleteFunc(checking(ls[first:]), func(l *Land) bool { return ids[l.ID] })
+		cs = append(cs, queued(rest)...)
+	}
+	return true, s.saveAll(ctx, cs...)
 }
 
 // step runs the oldest lands of k, as far as one pass takes them: the stored call of a land in the state landing, else one

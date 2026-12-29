@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os/exec"
 	"strconv"
 	"strings"
@@ -77,13 +78,17 @@ func runLand(ctx context.Context, args []string, getenv func(string) string, now
 	dir := fs.String("C", ".", "git working tree that holds the branch")
 	remote := fs.String("remote", "origin", "git remote that tracks the repository")
 	baseFlag := fs.String("base", "", "commit that the branch was built on, sent as is")
-	const usage = "WARD_URL=... ward land [--ref REF] [--delete-branch=false] [-C DIR] [--remote NAME] [--base COMMIT] REPO BRANCH"
+	cancel := fs.String("cancel", "", "cancel the land with this ID, with an operator token, and land nothing")
+	const usage = "WARD_URL=... ward land [--ref REF] [--delete-branch=false] [-C DIR] [--remote NAME] [--base COMMIT] REPO BRANCH | --cancel ID"
 	if code, done := parseFlags(fs, args, usage, stdout, stderr); done {
 		return code
 	}
-	if fs.NArg() != 2 || getenv("WARD_URL") == "" {
+	if fs.NArg() != 2 && *cancel == "" || *cancel != "" && (fs.NArg() != 0 || fs.NFlag() != 1) || getenv("WARD_URL") == "" {
 		fmt.Fprintln(stderr, "usage: "+usage)
 		return 2
+	}
+	if *cancel != "" {
+		return cancelLand(ctx, *cancel, getenv, now, stdout, stderr)
 	}
 	repo, branch := fs.Arg(0), fs.Arg(1)
 	from, err := newCaller(getenv, token.ScopeLand, repo, now)
@@ -138,6 +143,29 @@ func runLand(ctx context.Context, args []string, getenv func(string) string, now
 			return code
 		}
 	}
+}
+
+func cancelLand(ctx context.Context, id string, getenv func(string) string, now func() time.Time, stdout, stderr io.Writer) int {
+	from, err := newCaller(getenv, token.ScopeOperator, "", now)
+	if err != nil {
+		fmt.Fprintln(stderr, "ward land:", err)
+		return 2
+	}
+	c := &landClient{base: strings.TrimRight(getenv("WARD_URL"), "/"), caller: from}
+	l, fail := c.send(ctx, http.MethodDelete, "/v1/lands/"+url.PathEscape(id), nil, landReadLimit)
+	switch {
+	case fail != nil:
+		fmt.Fprintln(stderr, "ward land:", fail.msg)
+		return fail.exit
+	case l.State == wardapi.LandLanding:
+		fmt.Fprintf(stderr, "ward land: the final call of land %s has begun, so it can still land\n", id)
+		return 1
+	case l.State.Ended() && (l.Error == nil || l.Error.Code != wardapi.CodeLandCanceled):
+		fmt.Fprintf(stderr, "ward land: the cancel did not end land %s: it is %s\n", id, l.State)
+		return 1
+	}
+	fmt.Fprintln(stdout, "canceled", id)
+	return 0
 }
 
 // poll reads a land that the server has accepted. The land goes on without the client, so a transport error or a 5xx answer

@@ -309,6 +309,7 @@ func (s *Store) Prune(_ context.Context, before time.Time) (int64, error) {
 		gone := l.State.Ended() && micro(s.endedAt[l.ID]) < micro(before)
 		if gone {
 			delete(s.endedAt, l.ID)
+			delete(s.canceled, l.ID)
 			delete(s.seq, "land:"+l.ID)
 			n++
 		}

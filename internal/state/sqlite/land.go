@@ -8,6 +8,8 @@ import (
 	"math"
 	"time"
 
+	"go.majorcontext.com/motte/meta"
+
 	"go.majorcontext.com/ward/internal/land"
 )
 
@@ -33,6 +35,13 @@ func decodeLand(row scanner) (land.Land, error) {
 	err := json.Unmarshal([]byte(raw), &l)
 	return l, err
 }
+
+// stoppedCode is the code of the end of a row of lands that is stopped, or the empty text.
+const stoppedCode = `CASE
+	WHEN ended = 1 OR body ->> '$.state' NOT IN ('queued', 'checking') THEN ''
+	WHEN canceled = 1 THEN 'land_canceled'
+	WHEN EXISTS (SELECT 1 FROM keys WHERE revoked_at > 0 AND kid IN (body ->> '$.actor.Device', body ->> '$.actor.Agent')) THEN 'key_revoked'
+	ELSE '' END`
 
 const selectLand = `SELECT body FROM lands WHERE id = ?`
 
@@ -104,6 +113,14 @@ func (s *Store) SaveLands(ctx context.Context, ls ...land.Land) error {
 			if err != nil {
 				return err
 			}
+			if l.State == land.Landing {
+				var code string
+				if err := tx.QueryRowContext(ctx, `SELECT `+stoppedCode+` FROM lands WHERE id = ?`, l.ID).Scan(&code); err != nil {
+					return err
+				} else if code != "" {
+					return land.ErrStopped
+				}
+			}
 			raw, err := json.Marshal(l)
 			if err != nil {
 				return err
@@ -120,6 +137,49 @@ func (s *Store) SaveLands(ctx context.Context, ls ...land.Land) error {
 		}
 		return nil
 	})
+}
+
+func (s *Store) CancelLand(ctx context.Context, id string, by meta.Actor) (land.Land, bool, error) {
+	var l land.Land
+	err := s.tx(ctx, func(tx stmtTx) error {
+		var err error
+		if l, err = decodeLand(tx.QueryRowContext(ctx, selectLand, id)); err != nil {
+			return err
+		}
+		res, err := tx.ExecContext(ctx, `UPDATE lands SET canceled = 1 WHERE id = ? AND ended = 0 AND canceled = 0`, id)
+		if err != nil {
+			return err
+		}
+		if n, err := res.RowsAffected(); err != nil || n == 0 {
+			return err
+		}
+		return insertAudit(ctx, tx, land.CancelAudit(l, s.now(), by))
+	})
+	if errors.Is(err, sql.ErrNoRows) {
+		return land.Land{}, false, nil
+	}
+	return l, err == nil, err
+}
+
+func (s *Store) StoppedLands(ctx context.Context, key land.Key) ([]land.Stopped, error) {
+	rows, err := s.q.QueryContext(ctx, `SELECT body, code FROM (SELECT seq, body, `+stoppedCode+` AS code FROM lands WHERE repo = ? AND ref = ? AND ended = 0) WHERE code <> '' ORDER BY seq`, key.Repo, key.Ref)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	var out []land.Stopped
+	for rows.Next() {
+		var raw string
+		var st land.Stopped
+		if err := rows.Scan(&raw, &st.Code); err != nil {
+			return nil, err
+		}
+		if err := json.Unmarshal([]byte(raw), &st.Land); err != nil {
+			return nil, err
+		}
+		out = append(out, st)
+	}
+	return out, rows.Err()
 }
 
 func (s *Store) LastEndedLand(ctx context.Context, key land.Key, branch string) (land.Land, time.Time, bool, error) {

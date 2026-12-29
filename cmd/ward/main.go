@@ -17,7 +17,7 @@ import (
 // version is set at build time with -ldflags "-X main.version=...".
 var version = "dev"
 
-const rootUsage = "usage: ward [version | runner [install FLAGS] | land [--ref REF] [--delete-branch=false] REPO BRANCH | token create|list|revoke | key add|list|repos|revoke | login [--print] | audit [FLAGS] | keygen --public FILE | check [--dir PATH] [--only NAME]]"
+const rootUsage = "usage: ward [version | runner [install FLAGS] | land [--ref REF] [--delete-branch=false] REPO BRANCH | land --cancel ID | token create|list|revoke | key add|list|repos|revoke | login [--print] | audit [FLAGS] | keygen --public FILE | check [--dir PATH] [--only NAME]]"
 
 func main() {
 	if mirror.MaybeAskpass(os.Args[1:], os.Stdout) {

@@ -231,6 +231,32 @@ func (s *Server) getLand(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+func (s *Server) cancelLand(w http.ResponseWriter, r *http.Request) {
+	c, ok := s.operatorClaims(w, r)
+	if !ok {
+		return
+	}
+	id := r.PathValue("id")
+	l, ok, err := s.d.Land.Cancel(r.Context(), id, actorOf(c))
+	var p home.Land
+	if err == nil && !ok {
+		p, err = s.passedLand(r, id)
+	}
+	switch {
+	case err != nil:
+		s.d.Logger.Error("cancel land", "error", err.Error())
+		writeError(w, codeInternal, "internal error")
+	case p.ID != "":
+		writeErrorDetails(w, wardapi.CodeHomeElsewhere, "the land runs at the home of its repository: cancel it there", map[string]any{"home": p.Home})
+	case !ok:
+		writeError(w, codeNotFound, "not found")
+	case l.State.Ended():
+		writeJSON(w, http.StatusOK, viewOf(l))
+	default:
+		writeJSON(w, http.StatusAccepted, viewOf(l))
+	}
+}
+
 // passedLand returns the zero value when this ward passed no land with the id on.
 func (s *Server) passedLand(r *http.Request, id string) (home.Land, error) {
 	if s.d.Homes == nil {

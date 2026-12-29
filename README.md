@@ -34,7 +34,7 @@ The local loop:
 1. Clone the repository and create a branch.
 2. Run `ward check` at the root. It runs every check of `.ward/checks.json` in the working tree and prints a pass or fail summary with the time of each check. `ward check --only NAME` runs one. A check with `inputs` runs in a directory that holds only those files. The run is local. It never contacts a ward server and posts no result, so a pass here does not count for a land.
 3. Push the branch.
-4. Run `ward land REPO BRANCH` (see `docs/architecture.md`, Land). The runner of the repository proves each check on the exact tree, and the land moves `main` only when every check passed.
+4. Run `ward land REPO BRANCH` (see `docs/architecture.md`, Land). An operator cancels a land that has not begun its final call with `ward land --cancel ID`. The runner of the repository proves each check on the exact tree, and the land moves `main` only when every check passed.
 
 A person needs no identity provider, no tunnel and no box. `WARD_URL` and `MOTTE_URL` are the addresses of the deployments, and `REPO` is the repository path. An operator who holds an operator token (`WARD_TOKEN`, or `WARD_KEY_FILE` and `WARD_KID` of a trusted key) issues a token for you:
 

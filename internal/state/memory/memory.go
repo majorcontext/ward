@@ -62,6 +62,7 @@ type Store struct {
 	now      func() time.Time
 	closedAt map[string]time.Time
 	endedAt  map[string]time.Time
+	canceled map[string]bool
 	seq      map[string]int64
 	lastSeq  int64
 }
@@ -92,6 +93,7 @@ func New(opts ...Option) *Store {
 		now:         time.Now,
 		closedAt:    map[string]time.Time{},
 		endedAt:     map[string]time.Time{},
+		canceled:    map[string]bool{},
 		seq:         map[string]int64{},
 		passed:      map[string]passed{},
 	}
