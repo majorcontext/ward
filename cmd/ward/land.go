@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"go.majorcontext.com/ward/internal/plaintext"
 	"go.majorcontext.com/ward/internal/token"
 	"go.majorcontext.com/ward/wardapi"
 )
@@ -69,6 +70,7 @@ func mergeBase(ctx context.Context, dir, remote, branch, ref string) (string, er
 
 // runLand is `ward land [--ref REF] [--delete-branch=false] [-C DIR] [--remote NAME] [--base COMMIT] REPO BRANCH`. It returns the exit code: 0 landed, 1 refused or failed, 2 usage.
 func runLand(ctx context.Context, args []string, getenv func(string) string, now func() time.Time, stdout, stderr io.Writer) int {
+	stdout, stderr = plaintext.Writer(stdout), plaintext.Writer(stderr)
 	fs := flag.NewFlagSet("land", flag.ContinueOnError)
 	ref := fs.String("ref", "main", "ref to land on")
 	del := fs.Bool("delete-branch", true, "delete the branch after it landed; --delete-branch=false keeps it")

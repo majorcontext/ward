@@ -414,7 +414,7 @@ func TestLandCommandWaitsForChecksAndReportsAFailedCheck(t *testing.T) {
 	out, errOut, done = start("feature/bad")
 	req = run.next()
 	<-out.seen
-	p.answer(req, "fail", "boom")
+	p.answer(req, "fail", "\x1b[31mbo\x1b[0mom\a")
 	code := <-done
 	for _, want := range []string{"check_failed", "check: unit\n", "summary: boom\n", "log_url: https://logs.example/" + req.RequestID + "\n"} {
 		if !strings.Contains(errOut.String(), want) {

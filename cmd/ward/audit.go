@@ -17,12 +17,14 @@ import (
 	"go.majorcontext.com/motte/api"
 	"go.majorcontext.com/motte/meta"
 
+	"go.majorcontext.com/ward/internal/plaintext"
 	"go.majorcontext.com/ward/internal/token"
 )
 
 const auditUsage = "WARD_URL=... ward audit [--principal P] [--kid KID] [--repo R] [--since RFC3339|DURATION]"
 
 func runAudit(ctx context.Context, args []string, getenv func(string) string, now func() time.Time, stdout, stderr io.Writer) int {
+	stdout, stderr = plaintext.Writer(stdout), plaintext.Writer(stderr)
 	fs := flag.NewFlagSet("audit", flag.ContinueOnError)
 	principal := fs.String("principal", "", "only rows of this person")
 	kid := fs.String("kid", "", "only rows of this device or agent key")

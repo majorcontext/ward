@@ -10,12 +10,12 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
-	"strings"
 	"sync"
 	"time"
 	"unicode/utf8"
 
 	"go.majorcontext.com/ward/internal/check"
+	"go.majorcontext.com/ward/internal/plaintext"
 	"go.majorcontext.com/ward/internal/runner/sandbox"
 	"go.majorcontext.com/ward/runnerdiff"
 	"go.majorcontext.com/ward/runnerproto"
@@ -198,7 +198,7 @@ func (r *Runner) post(req runnerproto.Request, res runnerproto.Result) {
 }
 
 func clip(s string) string {
-	s = strings.ToValidUTF8(s, "\uFFFD")
+	s = plaintext.Clean(s)
 	if len(s) <= runnerproto.MaxSummary {
 		return s
 	}

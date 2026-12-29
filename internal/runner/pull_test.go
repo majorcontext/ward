@@ -234,6 +234,16 @@ func TestPullGivesTheCheckTheDiffOrTheReasonThatItHasNone(t *testing.T) {
 	}
 }
 
+func TestPullPostsPlainText(t *testing.T) {
+	t.Parallel()
+	key := generate(t)
+	w, url := newPullWard(t, key.Public(), "sh", "-c", `printf '\033[31mred\033[0m \033]0;title\007\000end\n'`)
+	startPull(t, url, key, tickClock{make(chan time.Time)})
+	if got := <-w.summaries; !strings.HasSuffix(got, "\nred end\n") {
+		t.Fatalf("summary = %q, want plain text", got)
+	}
+}
+
 func TestPullGivesTheProxyOnlyToACheckThatNeedsEgress(t *testing.T) {
 	t.Parallel()
 	proxy := &sandbox.Egress{Network: "egress", Proxy: "http://egress-proxy:1"}
