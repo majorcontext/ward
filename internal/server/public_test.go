@@ -137,7 +137,19 @@ func TestAnOutputIsShownOnlyForTheChangeOfTheLand(t *testing.T) {
 			t.Errorf("%+v: %v", c, got)
 		}
 	}
-	l.Trial = nil
+	pub.UnlandedOutputs = true
+	l.Checks = []land.CheckState{{Name: "unit", State: check.Pass, RequestID: "pass"}, {Name: "unit", State: check.Flaky, RequestID: "flaky"},
+		{Name: "unit", State: check.Fail, RequestID: "fail"}, {Name: "unit", State: check.Pending, RequestID: "pending"}, {Name: "guard", State: check.Pass, RequestID: "guard"}}
+	for _, c := range []struct {
+		id, name   string
+		open, want bool
+	}{{"pass", "unit", false, true}, {"flaky", "unit", false, true}, {"pass", "unit", true, false}, {"fail", "unit", false, false}, {"pending", "unit", false, false}, {"guard", "guard", false, false}, {"other", "unit", false, false}} {
+		run := check.Run{Request: check.Request{ID: c.id, Check: check.Check{Name: c.name}, Tree: "other", BaseTree: "other", Open: c.open}}
+		if got := showsOutput(pub, l, run); got != c.want {
+			t.Errorf("a run of another change %+v: %v", c, got)
+		}
+	}
+	pub.UnlandedOutputs, l.Trial = false, nil
 	if showsOutput(pub, l, check.Run{Request: check.Request{Check: check.Check{Name: "unit"}, Tree: "t"}}) {
 		t.Error("a land with no trial shows an output")
 	}

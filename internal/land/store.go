@@ -90,7 +90,8 @@ type Public struct {
 	Repo   string   `json:"repo"`
 	Refs   []string `json:"refs"`
 	Checks []string `json:"checks"`
-	// Outputs are the checks of Checks whose output everybody may read. UnlandedOutputs adds the lands that did not land.
+	// Outputs are the checks of Checks whose output everybody may read. UnlandedOutputs adds the lands that
+	// did not land and the passes that a land reused, so it is only for a repository whose changes are all public.
 	Outputs         []string `json:"outputs"`
 	UnlandedOutputs bool     `json:"unlanded_outputs"`
 }
@@ -145,6 +146,13 @@ func (l Land) Trees() []string {
 func (l Land) Judged(tree, baseTree string) bool {
 	return l.Trial != nil && (tree == l.Tree && baseTree == l.Trial.FromTree ||
 		slices.ContainsFunc(l.Trial.Views, func(v View) bool { return v.Tree == tree && v.BaseTree == baseTree }))
+}
+
+// PassedBy reports whether a check of the land passed with the result of the request.
+func (l Land) PassedBy(requestID string) bool {
+	return slices.ContainsFunc(l.Checks, func(c CheckState) bool {
+		return c.RequestID == requestID && (c.State == check.Pass || c.State == check.Flaky)
+	})
 }
 
 // Key names the queue of a land.

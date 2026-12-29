@@ -11,6 +11,7 @@ import (
 	"go.majorcontext.com/ward/internal/token"
 	"go.majorcontext.com/ward/internal/wardtest"
 	"go.majorcontext.com/ward/runnerproto"
+	"go.majorcontext.com/ward/wardapi"
 )
 
 func TestAPublicReaderReadsTheOutputOfAChosenCheck(t *testing.T) {
@@ -107,5 +108,57 @@ func TestAPublicReaderReadsTheOutputOfAChosenCheck(t *testing.T) {
 	}
 	if raw, _ := io.ReadAll(output(failed, "feature/bad unit").Body); string(raw) != "red feature/bad?\n" {
 		t.Errorf("output of a failed land with its opt-in = %q", raw)
+	}
+}
+
+func TestALandShowsTheOutputOfThePassThatItReused(t *testing.T) {
+	h := newLandHarness(t)
+	entry := `[{"repo":"` + h.Repo + `","refs":["main"],"checks":["lib-test"],"outputs":["lib-test"]}]`
+	o := wardtest.Opts{NoMirror: true, PullKids: []string{"c"}, Env: map[string]string{"WARD_PUBLIC_LANDS": entry}}
+	p := h.startWard(o)
+	h.projects(`{"checks":[{"name":"lib-test","inputs":["lib"],"run":["true"],"timeout_seconds":60}],"unchecked":["app","site"]}`)
+	land := func(branch, file string, runs bool) landState {
+		files := h.branchFiles(h.mainTip(), branch, map[string]string{file: branch})
+		l := h.postLand(p, "main", branch, nil)
+		if runs {
+			_, lease := p.poll("c", runnerproto.IsolationGVisor)
+			p.result(h.checkToken(h.Repo), map[string]any{"request_id": lease.Request.RequestID, "status": "pass", "output": runnerproto.Output{Text: []byte("ran for " + branch)}})
+		}
+		l = h.awaitLand(p, l.ID, "landed")
+		h.Hist.Files[h.mainTip()] = files
+		return l
+	}
+	first, second := land("feature/lib", "lib/l.txt", true), land("feature/app", "app/a.txt", false)
+	run := first.Checks[0].RequestID
+	if c := second.Checks[0]; !c.Reused || c.RequestID != run {
+		t.Fatalf("the second land has the check %+v, want the pass of run %s", c, run)
+	}
+	read := func(l landState) (output string, listed wardapi.PublicCheckRun) {
+		reader := h.Token(token.ScopeLandsRead, h.Repo)
+		var list wardapi.PublicCheckRunList
+		if _, raw := p.Do("GET", "/v1/lands/"+l.ID+"/checks", reader, nil, nil); json.Unmarshal(raw, &list) != nil || len(list.Items) != 1 {
+			t.Fatalf("runs = %s", raw)
+		}
+		code, raw := p.Do("GET", "/v1/lands/"+l.ID+"/checks/"+run+"/output", reader, nil, nil)
+		if (code == http.StatusOK) != list.Items[0].OutputAvailable {
+			t.Errorf("output = %d, run = %+v", code, list.Items[0])
+		}
+		if code != http.StatusOK {
+			return "", list.Items[0]
+		}
+		return string(raw), list.Items[0]
+	}
+	if out, _ := read(first); out != "ran for feature/lib" {
+		t.Errorf("output of the land that ran the check = %q", out)
+	}
+	if out, _ := read(second); out != "" {
+		t.Errorf("output of a reused pass with no opt-in = %q", out)
+	}
+	p.Stop()
+	o.Env["WARD_PUBLIC_LANDS"] = strings.Replace(entry, `}]`, `,"unlanded_outputs":true}]`, 1)
+	p = h.startWard(o)
+	_, ran := read(first)
+	if out, reused := read(second); out != "ran for feature/lib" || reused.ClosedAt == "" || reused != ran {
+		t.Errorf("output of a reused pass = %q, run %+v, want the run %+v", out, reused, ran)
 	}
 }

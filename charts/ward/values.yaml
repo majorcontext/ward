@@ -81,7 +81,8 @@ requiredChecks: []
 waivedChecks: []
 
 # publicLands lists what a token with the scope lands:read may see. Each has repo, refs (names of refs) and checks (names), and optional
-# outputs (names of checks whose output everybody may read) and unlanded_outputs (also of lands that did not land).
+# outputs (names of checks whose output everybody may read) and unlanded_outputs (also of lands that did not land,
+# and of passes that a land reused; only for a repository whose changes are all public on every ref).
 # It sets WARD_PUBLIC_LANDS. Empty means nothing.
 publicLands: []
 

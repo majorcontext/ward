@@ -32,12 +32,15 @@ func (s *Server) storeOutput(ctx context.Context, req check.Request, out *runner
 	}
 }
 
-// showsOutput reports whether pub lets everybody read the output of a run of l. The check of a run reads the change from its
-// base to its tree, so a run of another pair can hold text that no listed land has. A land that did not land has text that is
-// not on the ref.
+// showsOutput reports whether pub lets everybody read the output of a run that l names. The check of a run reads the change
+// from its base to its tree, so a run of another pair can hold text that no listed land has. A land that did not land has text
+// that is not on the ref. UnlandedOutputs says that every change of the repository is public, so it removes both reasons.
 func showsOutput(pub land.Public, l land.Land, run check.Run) bool {
-	return !run.Request.Open && slices.Contains(pub.Outputs, run.Request.Check.Name) && l.Judged(run.Request.Tree, run.Request.BaseTree) &&
-		(l.State == land.Landed || pub.UnlandedOutputs)
+	req := run.Request
+	if req.Open || !slices.Contains(pub.Outputs, req.Check.Name) {
+		return false
+	}
+	return pub.UnlandedOutputs && l.PassedBy(req.ID) || l.Judged(req.Tree, req.BaseTree) && (l.State == land.Landed || pub.UnlandedOutputs)
 }
 
 func (s *Server) getPublicOutput(w *heldAnswer, r *http.Request, pub land.Public) {
