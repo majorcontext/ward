@@ -1,0 +1,3 @@
+#!/bin/sh
+echo "$*" >> "$0.log"
+case $1 in cp) . "$0.cp" ;; esac

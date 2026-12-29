@@ -144,23 +144,27 @@ func (s *Sandbox) args(name string, spec sandbox.Spec) []string {
 	return append(a, spec.Argv[1:]...)
 }
 
-func (s *Sandbox) Run(ctx context.Context, spec sandbox.Spec) (sandbox.Outcome, error) {
+func newName() string {
 	var id [8]byte
-	if _, err := rand.Read(id[:]); err != nil {
-		return sandbox.Outcome{}, err
-	}
-	name := "ward-check-" + hex.EncodeToString(id[:])
+	_, _ = rand.Read(id[:])
+	return "ward-check-" + hex.EncodeToString(id[:])
+}
+
+func (s *Sandbox) remove(ctx context.Context, name string) {
+	ctx, stop := context.WithTimeout(context.WithoutCancel(ctx), cleanupTime)
+	defer stop()
+	_ = exec.CommandContext(ctx, s.cfg.Engine, "rm", "--force", "--volumes", name).Run()
+}
+
+func (s *Sandbox) Run(ctx context.Context, spec sandbox.Spec) (sandbox.Outcome, error) {
+	name := newName()
 	runCtx, cancel := context.WithTimeout(ctx, spec.Timeout)
 	defer cancel()
 	cmd := exec.Command(s.cfg.Engine, s.args(name, spec)...)
 	var last lastBytes
 	out := io.MultiWriter(spec.Output, &last)
 	cmd.Stdout, cmd.Stderr = out, out
-	remove := func() {
-		c, stop := context.WithTimeout(context.WithoutCancel(ctx), cleanupTime)
-		defer stop()
-		_ = exec.CommandContext(c, s.cfg.Engine, "rm", "--force", name).Run()
-	}
+	remove := func() { s.remove(ctx, name) }
 	err := procgroup.Run(runCtx, cmd, remove)
 	defer remove()
 	var exit *exec.ExitError

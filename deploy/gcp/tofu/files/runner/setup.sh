@@ -78,7 +78,7 @@ fi
 mkdir -p /etc/systemd/system/ward-runner.service.d
 cat > /etc/systemd/system/ward-runner.service.d/module.conf <<UNIT
 [Service]
-Environment=WARD_RUNNER_MEMORY=$CHECK_MEMORY
+Environment=WARD_RUNNER_MEMORY=$CHECK_MEMORY WARD_RUNNER_CACHE_FROM_IMAGE=$IMAGE_CACHE
 $egress
 UNIT
 

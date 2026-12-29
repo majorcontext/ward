@@ -231,6 +231,12 @@ variable "runner_check_memory" {
   }
 }
 
+variable "runner_cache_from_image" {
+  type        = bool
+  default     = false
+  description = "Start the cache of each check as a copy of /cache in check_image. The image must hold that directory."
+}
+
 variable "runner_max_run_seconds" {
   type        = number
   default     = 14400

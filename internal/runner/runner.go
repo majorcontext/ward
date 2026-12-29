@@ -43,9 +43,11 @@ type Options struct {
 	// Concurrency is the most leases that the runner holds at one time.
 	Concurrency int
 	WorkDir     string
-	// CacheDir is the directory of the caches. Each check gets one of its own, empty at the start and removed at the end: code
+	// CacheDir is the directory of the caches. Each check gets one of its own, new at the start and removed at the end: code
 	// of a branch writes it, so another check must not read it. Empty means no cache.
 	CacheDir string
+	// CacheFromImage starts each cache as a copy of the one in the image, which no check can write.
+	CacheFromImage bool
 	// RunnerToken returns a runner token. Pull reports the isolation of Sandbox with it.
 	RunnerToken func(exp time.Time) (string, error)
 	Clock       check.Clock
@@ -112,6 +114,11 @@ func (r *Runner) work(ctx context.Context, req runnerproto.Request, grant GrantF
 	if r.o.CacheDir != "" {
 		if cache, err = left.makeDir(r.o.CacheDir); err != nil {
 			return "", "", "", err
+		}
+		if r.o.CacheFromImage {
+			if err := r.o.Sandbox.FillCache(fetchCtx, cache); err != nil {
+				return "", "", "", fmt.Errorf("copy the cache of the image: %w", err)
+			}
 		}
 	}
 	spec := sandbox.Spec{Dir: dir, Cache: cache, Argv: req.Check.Run, Timeout: time.Duration(req.Check.TimeoutSeconds) * time.Second, Output: &tail{max: logTail}}

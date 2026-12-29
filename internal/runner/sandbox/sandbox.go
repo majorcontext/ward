@@ -67,7 +67,16 @@ type Sandbox interface {
 	// the runner reports it to ward at each poll.
 	Isolation() runnerproto.Isolation
 	Run(ctx context.Context, spec Spec) (Outcome, error)
+	// FillCache copies what the image holds at CacheMount into the empty host directory dir, so that a run whose Cache is dir
+	// may read and change all of it. The image does not change. It refuses a cache of more than MaxCacheFiles files and
+	// directories or MaxCacheBytes of file bytes.
+	FillCache(ctx context.Context, dir string) error
 }
+
+const (
+	MaxCacheFiles = 1_000_000
+	MaxCacheBytes = 8 << 30
+)
 
 // CacheMount is the path at which a container sandbox shows Spec.Cache.
 const CacheMount = "/cache"

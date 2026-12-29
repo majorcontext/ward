@@ -144,6 +144,7 @@ OpenTofu reads the lock file of the root only. Keep the exact version above, whi
 | `runner_machine_type` | `n2-standard-4` | must support nested virtualization |
 | `runner_disk_size_gb` | `70` | system, images, checkouts and caches |
 | `runner_concurrency`, `runner_check_memory` | `1`, `12g` | checks at one time, and the memory of each |
+| `runner_cache_from_image` | `false` | start the cache of each check as a copy of `/cache` in `check_image`, see [Cache](../../docs/standalone-runner.md#cache) |
 | `runner_max_run_seconds` | `14400` | Google stops the runner after this time |
 | `runner_rollout` | `1` | change it to update the system of the runner at its next start |
 | `runsc` | 20261214.0 | release of gVisor and its SHA-512 |
@@ -257,9 +258,9 @@ A check can arrive in the moment of the shutdown. The runner then loses its leas
 
 **Isolation.** Each check runs in gVisor and without a network, except a [named check](#checks-with-egress). A rule of nftables drops every packet that a container sends to the metadata server. It is loaded before the runner service starts, and when it does not load the runner does not start. The VM has no account either, so its metadata holds no credential.
 
-**Network.** A check has no network, and its module cache starts empty. Without the inputs of [Checks with egress](#checks-with-egress), ward refuses each land onto a ref whose check file has a check with `"egress": true`: the land ends with `land_invalid` and the message `check "NAME" needs egress, which the runner entry of the repository does not allow`.
+**Network.** A check has no network, and without `runner_cache_from_image` its module cache starts empty. Without the inputs of [Checks with egress](#checks-with-egress), ward refuses each land onto a ref whose check file has a check with `"egress": true`: the land ends with `land_invalid` and the message `check "NAME" needs egress, which the runner entry of the repository does not allow`.
 
-**Disk.** Each check starts with an empty cache, and its checkout and its cache go away when it ends. Each start of the runner deletes what a lost VM left of them. To make checks faster, put the modules and a build cache into the check image, as [Cache](../../docs/standalone-runner.md#cache) shows.
+**Disk.** Each check starts with an empty cache, or with `runner_cache_from_image = true` with a copy of `/cache` in the check image, and its checkout and its cache go away when it ends. Each start of the runner deletes what a lost VM left of them. To make checks faster, set that input and put the modules and a build cache into the check image, as [Cache](../../docs/standalone-runner.md#cache) shows.
 
 **A setup that fails**, for example because a registry does not answer, stops the VM after 10 minutes, and the server starts it again while a check waits. The alert "a check waits" tells you.
 

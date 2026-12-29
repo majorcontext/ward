@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"go.majorcontext.com/motte/signing"
 	"go.majorcontext.com/ward/internal/keytest"
 	"go.majorcontext.com/ward/internal/runner/sandbox"
 	"go.majorcontext.com/ward/runnerproto"
@@ -78,6 +79,32 @@ func TestEgressConfigNeedsANetworkAndAProxyTogether(t *testing.T) {
 		got, err := egressConfig(func(k string) string { return env[k] })
 		if (err != nil) != c.fails || !reflect.DeepEqual(got, c.want) {
 			t.Errorf("%q %q %q: %+v, %v; want %+v, fails %v", c.network, c.proxy, c.ca, got, err, c.want, c.fails)
+		}
+	}
+}
+
+func TestLoadReadsTheCacheSettings(t *testing.T) {
+	t.Parallel()
+	key, err := signing.Generate()
+	if err != nil {
+		t.Fatal(err)
+	}
+	pem, err := key.PEM()
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "key")
+	if err := os.WriteFile(path, pem, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		value, dir  string
+		want, fails bool
+	}{{"", "", false, false}, {"false", "", false, false}, {"true", "/c", true, false}, {"true", "", false, true}, {"yes", "/c", false, true}} {
+		env := map[string]string{"WARD_RUNNER_WARD_URL": "http://w", "WARD_RUNNER_KID": "k", "WARD_RUNNER_KEY_FILE": path, "WARD_RUNNER_MOTTE_URL": "http://m",
+			"WARD_RUNNER_IMAGE": "img", "WARD_RUNNER_ENGINE": "sh", "WARD_RUNNER_SANDBOX": "container", "WARD_RUNNER_CACHE_FROM_IMAGE": c.value, "WARD_RUNNER_CACHE_DIR": c.dir}
+		if got, err := Load(func(k string) string { return env[k] }); (err != nil) != c.fails || got.Options.CacheDir != c.dir && !c.fails || got.Options.CacheFromImage != c.want {
+			t.Errorf("%q with %q: %v, %v", c.value, c.dir, got.Options.CacheFromImage, err)
 		}
 	}
 }

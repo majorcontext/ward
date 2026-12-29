@@ -45,3 +45,7 @@ func (s *Sandbox) Isolation() runnerproto.Isolation { return runnerproto.Isolati
 func (s *Sandbox) Run(ctx context.Context, spec sandbox.Spec) (sandbox.Outcome, error) {
 	return s.inner.Run(ctx, spec)
 }
+
+func (s *Sandbox) FillCache(ctx context.Context, dir string) error {
+	return s.inner.FillCache(ctx, dir)
+}

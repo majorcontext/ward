@@ -9,6 +9,7 @@ locals {
     CHECK_IMAGE    = var.check_image
     CHECK_MEMORY   = var.runner_check_memory
     CONCURRENCY    = var.runner_concurrency
+    IMAGE_CACHE    = var.runner_cache_from_image
     EGRESS_HOSTS   = "'${join(" ", var.egress_hosts)}'"
     ROLLOUT        = "'${replace(var.runner_rollout, "'", "")}'"
     RUNSC_URL      = "https://storage.googleapis.com/gvisor/releases/release/${var.runsc.version}/x86_64/gvisor.tar.bz2"

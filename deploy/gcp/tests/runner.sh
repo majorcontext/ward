@@ -25,6 +25,7 @@ WARD_IMAGE=$WARD_IMAGE
 CHECK_IMAGE=$python
 CHECK_MEMORY=1g
 CONCURRENCY=1
+IMAGE_CACHE=false
 EGRESS_HOSTS='proxy.golang.org sum.golang.org'
 ROLLOUT=1
 RUNSC_URL=https://storage.googleapis.com/gvisor/releases/release/$version/x86_64/gvisor.tar.bz2

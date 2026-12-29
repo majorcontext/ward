@@ -4,7 +4,10 @@ package sandboxtest
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
+	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -15,7 +18,8 @@ import (
 	"go.majorcontext.com/ward/runnerproto"
 )
 
-// Impl describes the implementation under test. Commands use only sh, cat, sleep and test.
+// Impl describes the implementation under test. Commands use only sh, cat, sleep and test. The image of New holds the tree
+// of ImageCache at sandbox.CacheMount.
 type Impl struct {
 	New func(t *testing.T) sandbox.Sandbox
 	// Isolated is true when the implementation hides the host file system outside Dir from the check.
@@ -46,6 +50,38 @@ func (b *syncBuffer) String() string {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	return b.buf.String()
+}
+
+// ImageCache returns a directory with a cache as an image holds it: another user wrote it, and parts of it are read-only.
+func ImageCache(t *testing.T) string {
+	t.Helper()
+	top := t.TempDir()
+	dir := filepath.Join(top, "a", "b")
+	t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
+	err := errors.Join(os.MkdirAll(dir, 0o700), os.WriteFile(filepath.Join(dir, "f"), []byte("from the image\n"), 0o400),
+		os.WriteFile(filepath.Join(top, "a", "tool"), []byte("#!/bin/sh\n"), 0o500), os.Chmod(dir, 0o500))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return top
+}
+
+// Image makes an image from base that holds ImageCache, and removes it after the test.
+func Image(t *testing.T, engine, base string) string {
+	t.Helper()
+	name := "ward-cache-test-" + strings.ToLower(rand.Text())
+	do := func(args ...string) {
+		t.Helper()
+		if out, err := exec.Command(engine, args...).CombinedOutput(); err != nil {
+			t.Fatalf("%s %v: %v\n%s", engine, args, err, out)
+		}
+	}
+	do("create", "--name", name, base, "true")
+	t.Cleanup(func() { do("rm", "--force", name) })
+	do("cp", ImageCache(t)+"/.", name+":"+sandbox.CacheMount)
+	do("commit", name, name)
+	t.Cleanup(func() { do("rmi", "--force", name) })
+	return name
 }
 
 func tree(t *testing.T) string {
@@ -114,6 +150,19 @@ func Run(t *testing.T, impl Impl) {
 		}
 		if got, err := os.ReadFile(filepath.Join(dir, "artifact")); err != nil || strings.TrimSpace(string(got)) != "built" {
 			t.Errorf("artifact: %q, %v", got, err)
+		}
+	})
+	t.Run("each cache is a copy of the one in the image", func(t *testing.T) {
+		s := impl.New(t)
+		for range 2 {
+			dir := t.TempDir()
+			if err := errors.Join(os.Chmod(dir, 0o777), s.FillCache(t.Context(), dir)); err != nil {
+				t.Fatal(err)
+			}
+			o, out := runCached(t, s, tree(t), dir, long, "sh", "-c", `cd "$WARD_CACHE_DIR/a/b" && "$WARD_CACHE_DIR/a/tool" && test ! -x f && cat f && echo changed > f && echo new > g`)
+			if o.ExitCode != 0 || strings.TrimSpace(out) != "from the image" {
+				t.Errorf("got %+v and output %q", o, out)
+			}
 		}
 	})
 	t.Run("cache persists for one directory only", func(t *testing.T) {

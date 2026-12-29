@@ -98,6 +98,9 @@ func Load(getenv func(string) string) (Config, error) {
 			return c, fmt.Errorf("WARD_RUNNER_CACHE_DIR: %w", err)
 		}
 	}
+	if c.Options.CacheFromImage, err = cacheFromImage(getenv); err != nil {
+		return c, err
+	}
 	return c, nil
 }
 
@@ -115,6 +118,19 @@ func resolveSandbox(setting string, runsc error) (runnerproto.Isolation, error) 
 		return runnerproto.IsolationContainer, nil
 	}
 	return "", fmt.Errorf("WARD_RUNNER_SANDBOX must be auto, gvisor or container, not %q", setting)
+}
+
+func cacheFromImage(getenv func(string) string) (bool, error) {
+	switch getenv("WARD_RUNNER_CACHE_FROM_IMAGE") {
+	case "", "false":
+		return false, nil
+	case "true":
+		if getenv("WARD_RUNNER_CACHE_DIR") == "" {
+			return false, errors.New("WARD_RUNNER_CACHE_FROM_IMAGE needs WARD_RUNNER_CACHE_DIR")
+		}
+		return true, nil
+	}
+	return false, errors.New("WARD_RUNNER_CACHE_FROM_IMAGE must be true or false")
 }
 
 func cmpOr(s, def string) string {

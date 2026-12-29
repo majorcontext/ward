@@ -45,24 +45,21 @@ The command checks the host, writes `/etc/systemd/system/ward-runner.service` an
 
 ## Cache
 
-With `WARD_RUNNER_CACHE_DIR` each check gets a cache of its own on local disk. It is empty when the check starts, and the runner removes it after it posted the result. The check sees it at `/cache`, read-write, and `GOCACHE`, `GOMODCACHE` and `XDG_CACHE_HOME` point into it. No check reads what another check wrote. A runner that is killed cannot remove the directories of its checks: while it is stopped, delete `check-*` in the cache directory and in the work directory. A runner of an earlier release kept other directories in the cache directory. They have no use now, so delete them too.
+With `WARD_RUNNER_CACHE_DIR` each check gets a cache of its own on local disk. It is empty when the check starts, or a copy of the one in the image (see below), and the runner removes it after it posted the result. The check sees it at `/cache`, read-write, and `GOCACHE`, `GOMODCACHE` and `XDG_CACHE_HOME` point into it. No check reads what another check wrote. A runner that is killed cannot remove the directories of its checks: while it is stopped, delete `check-*` in the cache directory and in the work directory, and the containers `ward-check-*` of the engine. A runner of an earlier release kept other directories in the cache directory. They have no use now, so delete them too.
 
-To make checks faster, put what they need into the image of the checks. A check cannot change the image, and the operator chooses it. For Go, download the modules and build once when you make the image, in `/work`, the directory of a check, because Go keys its build cache by directory. Let every user read the files:
+To make checks faster, put a warm cache into the image of the checks, in `/cache`, and set `WARD_RUNNER_CACHE_FROM_IMAGE=true`. Each check then starts with a copy of it, which it may change. Only the build of the image writes the original: a check cannot change the image, and the operator chooses it. For Go, run the slow parts of the checks once when you make the image. Do it in `/work`, the directory of a check, because Go keys its build cache by directory:
 
 ```dockerfile
-COPY go.mod go.sum /work/
-RUN cd /work && GOMODCACHE=/opt/go-mod go mod download
+FROM registry.example.org/check-tools@sha256:... AS warm
+ENV GOCACHE=/cache/go-build GOMODCACHE=/cache/go-mod
 COPY . /work
-RUN cd /work && GOMODCACHE=/opt/go-mod GOCACHE=/opt/go-build go build ./... && chmod -R a+rX /opt/go-mod /opt/go-build
+RUN cd /work && go vet ./... && go test -race -run '^$' ./...
+
+FROM registry.example.org/check-tools@sha256:...
+COPY --from=warm /cache /cache
 ```
 
-The check reads the modules in place, and copies the build cache, so that Go can add to it:
-
-```json
-{"name": "test", "run": ["sh", "-c", "cp -r /opt/go-build \"$GOCACHE\" && GOMODCACHE=/opt/go-mod GOPROXY=off go test ./..."]}
-```
-
-Go uses only the parts of the build cache that fit the tree, so an older image gives a slower check and never a wrong one. A module that the image does not have fails the check with `GOPROXY=off`: make a new image, or let the check [reach a module proxy](architecture.md#standalone-runner). Build the image from a commit that has landed.
+Build the image from a commit that has landed, never from a branch: what a build writes to `/cache`, each check reads. One image serves one level of trust. Every check of the runner can read its `/cache`, so put only public modules there, and build output of code that the authors of every repository of the runner may read. Give a repository that others may not read a runner and an image of its own. Go uses only the parts of a cache that fit the tree, so an older image gives a slower check and not another result. Without a network a check has only the modules of the image, so make a new image when a module changes, or let the check [reach a module proxy](architecture.md#standalone-runner). `/cache` holds only files and directories, no links, and at most 8 GiB, and the image does not declare it as a volume. Each check pays for the copy, about 10 seconds for 1 GB of small files, so keep out what the checks do not need.
 
 ## A Linux machine by hand
 

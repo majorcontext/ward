@@ -14,11 +14,22 @@ import (
 )
 
 // Sandbox runs the argv with no isolation. Level is the isolation that it reports, so a test can play a runner of any level.
-type Sandbox struct{ Level runnerproto.Isolation }
+// ImageCache is a host directory that stands for the cache of the image.
+type Sandbox struct {
+	Level      runnerproto.Isolation
+	ImageCache string
+}
 
 var _ sandbox.Sandbox = Sandbox{}
 
 func (s Sandbox) Isolation() runnerproto.Isolation { return s.Level }
+
+func (s Sandbox) FillCache(_ context.Context, dir string) error {
+	if s.ImageCache == "" {
+		return errors.New("the image has no cache")
+	}
+	return os.CopyFS(dir, os.DirFS(s.ImageCache))
+}
 
 func (Sandbox) Run(ctx context.Context, spec sandbox.Spec) (sandbox.Outcome, error) {
 	runCtx, cancel := context.WithTimeout(ctx, spec.Timeout)

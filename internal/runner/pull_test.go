@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -282,5 +283,25 @@ done`
 	}
 	if st, err := os.Stat(outside); err != nil || st.Mode().Perm() != 0o500 {
 		t.Errorf("the target of a link changed: %v, %v", st, err)
+	}
+}
+
+func TestPullStartsEachCacheAsTheOneInTheImage(t *testing.T) {
+	t.Parallel()
+	key, cache, image := generate(t), t.TempDir(), t.TempDir()
+	if err := os.WriteFile(filepath.Join(image, "f"), []byte("image"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		w, url := newPullWard(t, key.Public(), "sh", "-c", `cd "$WARD_CACHE_DIR" && cat f && echo branch > f && echo branch > g`)
+		startPull(t, url, key, tickClock{make(chan time.Time)}, func(o *runner.Options) {
+			o.CacheDir, o.CacheFromImage, o.Sandbox = cache, true, fake.Sandbox{Level: runnerproto.IsolationGVisor, ImageCache: image}
+		})
+		if sum := <-w.summaries; !strings.HasPrefix(sum, "exit code 0") || !strings.HasSuffix(sum, "\nimage") {
+			t.Fatalf("the check did not start with the cache of the image: %s", sum)
+		}
+	}
+	if left, err := os.ReadDir(image); err != nil || len(left) != 1 {
+		t.Errorf("the image holds %v, %v", left, err)
 	}
 }
