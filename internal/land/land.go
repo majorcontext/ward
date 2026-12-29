@@ -13,6 +13,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
@@ -36,6 +38,7 @@ const (
 	// DefaultReadBudget is the time limit of one read of motte. A replica that opens its packs on first use needs more than
 	// the 2 s default of the client. The limit stays below the 35 s that the client gives a land call.
 	DefaultReadBudget = 10 * time.Second
+	DefaultMaxOpen    = 200
 	// trainMax is the most lands that one trial land and one round of checks judge.
 	trainMax = 8
 )
@@ -68,6 +71,8 @@ type Config struct {
 	Required    []Requirement
 	Waivers     []Waiver
 	DiffEntries int
+	// MaxOpen is the most lands of one owner that have not ended. Zero means DefaultMaxOpen.
+	MaxOpen int
 }
 
 // Requirement says that the check file that judges a land of Repo onto a ref that Ref names must have a check of each name
@@ -149,6 +154,8 @@ type Request struct {
 	DeleteBranch bool
 	// Actor made the request. A repeat of an ID keeps the actor of the first request.
 	Actor meta.Actor
+	// Owner is the key, or the person without one, that the limit of open lands counts for.
+	Owner string
 }
 
 // Service accepts lands and runs the queue of each (repo, ref).
@@ -250,6 +257,27 @@ func (s *Service) onResult(repo string) {
 // ErrIDInUse means that the ID of a request belongs to a land of another repository, ref or branch.
 var ErrIDInUse = errors.New("land: the id belongs to another land")
 
+// ErrTooManyOpen means that the owner of a request has as many open lands as the limit allows.
+var ErrTooManyOpen = errors.New("land: too many open lands")
+
+// ValidRef applies the rule of motte for the name of a stored ref, and refuses each control character.
+func ValidRef(name string) bool {
+	if len(name) > 255 || name == "@" || !utf8.ValidString(name) || strings.HasSuffix(name, ".") || strings.Contains(name, "..") ||
+		strings.Contains(name, "@{") || strings.ContainsAny(name, " ~^:?*[\\") || strings.ContainsFunc(name, unicode.IsControl) {
+		return false
+	}
+	for part := range strings.SplitSeq(name, "/") {
+		if part == "" || strings.HasPrefix(part, ".") || strings.HasSuffix(part, ".lock") {
+			return false
+		}
+	}
+	return true
+}
+
+// ValidBranch reports whether a land may take its change from the stored ref name, and delete it. motte stores a branch by
+// its plain name. A name under refs/ is a tag or a ref that motte or ward keeps for itself.
+func ValidBranch(name string) bool { return ValidRef(name) && !strings.HasPrefix(name, "refs/") }
+
 // RefAllowed reports whether a pattern of the configuration names ref.
 func (s *Service) RefAllowed(ref string) bool {
 	refs := s.cfg.Refs
@@ -283,10 +311,10 @@ func (s *Service) Enqueue(ctx context.Context, req Request) (Land, error) {
 	if err := s.refuse(ctx, req); err != nil {
 		return Land{}, err
 	}
-	l := Land{ID: id, Repo: req.Repo, Ref: req.Ref, Branch: req.Branch, Base: req.Base, DeleteBranch: req.DeleteBranch, State: Queued, Checks: []CheckState{}, Actor: req.Actor}
+	l := Land{ID: id, Repo: req.Repo, Ref: req.Ref, Branch: req.Branch, Base: req.Base, DeleteBranch: req.DeleteBranch, State: Queued, Checks: []CheckState{}, Actor: req.Actor, Owner: req.Owner}
 	ctx, end := span(ctx, "ward.land.enqueue", attribute.String("land_id", l.ID))
 	s.queued.Store(l.ID, s.clock.Now())
-	err := s.store.InsertLand(ctx, l)
+	err := s.store.InsertLand(ctx, l, cmp.Or(s.cfg.MaxOpen, DefaultMaxOpen))
 	end(err)
 	if err != nil {
 		s.queued.Delete(l.ID)

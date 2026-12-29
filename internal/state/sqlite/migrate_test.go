@@ -3,6 +3,7 @@ package sqlite
 import (
 	"database/sql"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -167,7 +168,7 @@ func TestPollingStateMigratesForwardAndAnEarlierReleaseRefusesIt(t *testing.T) {
 		t.Errorf("wants = %+v, %v; want the time of the migration", ws, err)
 	}
 	_ = s.Close()
-	if err := earlier(""); err == nil || err.Error() != "the file has schema version 12 and this release knows 11" {
+	if err := earlier(""); err == nil || err.Error() != fmt.Sprintf("the file has schema version %d and this release knows 11", len(migrations)) {
 		t.Errorf("the earlier release opens the file = %v, want a refusal", err)
 	}
 	if err := errors.Join(os.Rename(path+".v11", path), earlier("")); err != nil {

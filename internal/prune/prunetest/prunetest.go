@@ -30,7 +30,7 @@ func Run(t *testing.T, newStore func(t *testing.T, now func() time.Time) Store) 
 		if _, _, err := s.OpenRequest(ctx, check.Request{ID: id, Repo: "r", Tree: id, Hash: "h", Env: "e", Open: true}); err != nil {
 			t.Fatal(err)
 		}
-		if err := s.InsertLand(ctx, land.Land{ID: id, Repo: "r", Ref: "main", State: land.Queued}); err != nil {
+		if err := s.InsertLand(ctx, land.Land{ID: id, Repo: "r", Ref: "main", State: land.Queued}, 1); err != nil {
 			t.Fatal(err)
 		}
 	}

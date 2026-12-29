@@ -36,7 +36,7 @@ func decodeLand(row scanner) (land.Land, error) {
 
 const selectLand = `SELECT body FROM lands WHERE id = ?`
 
-func (s *Store) InsertLand(ctx context.Context, l land.Land) error {
+func (s *Store) InsertLand(ctx context.Context, l land.Land, maxOpen int) error {
 	raw, err := json.Marshal(l)
 	if err != nil {
 		return err
@@ -46,6 +46,14 @@ func (s *Store) InsertLand(ctx context.Context, l land.Land) error {
 			return err
 		} else if ok {
 			return land.ErrIDInUse
+		}
+		if l.Owner != "" {
+			var open int
+			if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM lands WHERE ended = 0 AND body ->> '$.owner' = ?`, l.Owner).Scan(&open); err != nil {
+				return err
+			} else if open >= maxOpen {
+				return land.ErrTooManyOpen
+			}
 		}
 		_, err := tx.ExecContext(ctx, `INSERT INTO lands (id, repo, ref, ended, body) VALUES (?, ?, ?, 0, ?)`, l.ID, l.Repo, l.Ref, string(raw))
 		return err

@@ -30,7 +30,7 @@ func Run(t *testing.T, newStore func(t *testing.T, now func() time.Time) Store) 
 			t.Helper()
 			n++
 			l := land.Land{ID: fmt.Sprint("land", n), Repo: repo, Ref: "main", State: land.Queued, Actor: a}
-			err := s.InsertLand(ctx, l)
+			err := s.InsertLand(ctx, l, 1)
 			now, l.State = base.Add(time.Duration(minute)*time.Minute), land.Landed
 			if err := errors.Join(err, s.SaveLands(ctx, l)); err != nil {
 				t.Fatal(err)

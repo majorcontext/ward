@@ -283,10 +283,10 @@ func (s *Service) save(ctx context.Context, l *Land, st State) error {
 	return s.saveAll(ctx, change{l, st})
 }
 
-// deletable reports whether the branch of a landed land may go: it is no ref that a land may target and no protected ref of
+// deletable reports whether the branch of a landed land may go: it is a branch, no ref that a land may target and no protected ref of
 // motte. A merge grant writes a protected ref, so ward reads the patterns first, and it keeps the branch when it cannot read.
 func (s *Service) deletable(ctx context.Context, l *Land) bool {
-	if l.Branch == l.Ref || s.RefAllowed(l.Branch) {
+	if l.Branch == l.Ref || s.RefAllowed(l.Branch) || !ValidBranch(l.Branch) {
 		return false
 	}
 	patterns, err := mottegrant.ReadFirst(ctx, client.DefaultBudget, l.Repo, func(ctx context.Context, scope grant.Scope, repo string) ([]string, error) {

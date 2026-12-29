@@ -715,6 +715,54 @@ func TestLandRefusesARefThatNoPatternNamesAndAnswersARepeatOfAnID(t *testing.T) 
 	h.awaitLand(p, edge.ID, "landed")
 }
 
+func TestLandRefusesANameThatIsNoBranch(t *testing.T) {
+	h := newLandHarness(t)
+	p := h.startWard(wardtest.Opts{NoMirror: true})
+	h.branchFrom(h.seedMain(), "refs/tags/v1", "c.txt", "c\n")
+	for _, c := range []struct{ field, name string }{
+		{"branch", "refs/tags/v1"}, {"branch", "refs/heads/feature/x"}, {"branch", ".."}, {"branch", "a/../b"}, {"branch", "a/./b"},
+		{"branch", "/a"}, {"branch", "a//b"}, {"branch", "a b"}, {"branch", "a\nb"}, {"branch", "a\u0085b"}, {"branch", "a*"}, {"branch", "x.lock/a"}, {"branch", strings.Repeat("x", 256)},
+		{"ref", "main/.."}, {"ref", strings.Repeat("x", 256)},
+	} {
+		body := map[string]any{c.field: c.name, "delete_branch": true}
+		if code, out := p.Do("POST", "/v1/lands", h.landToken(h.Repo), h.landBody("feature/x", body), nil); code != http.StatusBadRequest || !strings.Contains(string(out), "invalid_body") {
+			t.Errorf("%s %.40q: %d %s", c.field, c.name, code, out)
+		}
+	}
+	if _, err := h.ReadClient().Ref(t.Context(), "refs/tags/v1"); err != nil {
+		t.Errorf("the tag: %v", err)
+	}
+	h.postLand(p, "", strings.Repeat("x", 255), nil)
+}
+
+func TestLandRefusesALandOverTheLimitOfItsKey(t *testing.T) {
+	h, run := newLandHarness(t), newRunner(t)
+	p := h.startWard(wardtest.Opts{NoMirror: true, Runner: run, Env: map[string]string{"WARD_LAND_MAX_OPEN": "2"}})
+	base := h.seedChecked(unitChecks)
+	for _, b := range []string{"a", "b", "c"} {
+		h.branchFrom(base, "feature/"+b, b+".txt", b+"\n")
+	}
+	first := h.postLand(p, "main", "feature/a", map[string]any{"id": "first-land"})
+	req := run.next()
+	h.postLand(p, "main", "feature/b", nil)
+	if code, out := p.Do("POST", "/v1/lands", h.landToken(h.Repo), h.landBody("feature/c", nil), nil); code != http.StatusTooManyRequests || !strings.Contains(string(out), "too_many_lands") {
+		t.Fatalf("a land over the limit = %d %s", code, out)
+	}
+	if code, out := p.Do("POST", "/v1/lands", h.landToken(h.Repo), h.landBody("feature/a", map[string]any{"ref": "main", "id": "first-land"}), nil); code != http.StatusAccepted {
+		t.Fatalf("a repeat of an open land = %d %s", code, out)
+	}
+	raw, _ := json.Marshal(map[string]any{"principal": "c", "scope": "land", "repos": []string{h.Repo}})
+	_, out := p.Do("POST", "/v1/tokens", h.Token(token.ScopeOperator, ""), raw, nil)
+	var person struct{ Token string }
+	_ = json.Unmarshal(out, &person)
+	if code, out := p.Do("POST", "/v1/lands", person.Token, h.landBody("feature/c", nil), nil); code != http.StatusAccepted {
+		t.Fatalf("a land of a person with the text of the key = %d %s", code, out)
+	}
+	p.answer(req, "pass", "ok")
+	h.awaitLand(p, first.ID, "landed")
+	h.postLand(p, "main", "feature/c", nil)
+}
+
 func TestLandsRunWhileTheMirrorCannotReachMotteAtStart(t *testing.T) {
 	t.Parallel()
 	h := &harness{wardtest.New(t)}

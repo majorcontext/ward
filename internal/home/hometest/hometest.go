@@ -39,10 +39,10 @@ func Run(t *testing.T, newStore func(t *testing.T, now func() time.Time) Store) 
 	if got, ok, err := s.PassedLand(ctx, first.ID); err != nil || !ok || got != first {
 		t.Errorf("land = %+v, %v, %v, want %+v", got, ok, err, first)
 	}
-	if err := s.InsertLand(ctx, land.Land{ID: first.ID, Repo: "native:r", Ref: "main"}); !errors.Is(err, land.ErrIDInUse) {
+	if err := s.InsertLand(ctx, land.Land{ID: first.ID, Repo: "native:r", Ref: "main"}, 1); !errors.Is(err, land.ErrIDInUse) {
 		t.Errorf("a land of this ward with the ID of a passed one: err = %v, want ErrIDInUse", err)
 	}
-	if err := s.InsertLand(ctx, land.Land{ID: "land-0002", Repo: "native:r", Ref: "main"}); err != nil {
+	if err := s.InsertLand(ctx, land.Land{ID: "land-0002", Repo: "native:r", Ref: "main"}, 1); err != nil {
 		t.Fatal(err)
 	}
 	other.ID = "land-0002"

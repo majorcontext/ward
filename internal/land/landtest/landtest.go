@@ -39,7 +39,7 @@ func Run(t *testing.T, newStore func(t *testing.T) Store) {
 		in := mk("l1", "r", "main")
 		in.Error = &land.Error{Code: land.CodeStale, Message: "m"}
 		in.Call = &land.Call{Base: "x", Head: "y", BranchGen: 3}
-		if err := s.InsertLand(ctx, in); err != nil {
+		if err := s.InsertLand(ctx, in, 1); err != nil {
 			t.Fatal(err)
 		}
 		got, ok, err := s.Land(ctx, "l1")
@@ -56,14 +56,14 @@ func Run(t *testing.T, newStore func(t *testing.T) Store) {
 		if _, ok, err := s.Land(ctx, "nope"); err != nil || ok {
 			t.Fatalf("unknown land: %v, %v", ok, err)
 		}
-		if err := s.InsertLand(ctx, in); err == nil {
+		if err := s.InsertLand(ctx, in, 1); err == nil {
 			t.Fatal("a second insert of one ID succeeded")
 		}
 	})
 	t.Run("the queue of a key keeps insertion order and drops ended lands", func(t *testing.T) {
 		s := newStore(t)
 		for _, l := range []land.Land{mk("a", "r", "main"), mk("b", "r", "main"), mk("c", "r", "dev"), mk("d", "r", "main")} {
-			if err := s.InsertLand(ctx, l); err != nil {
+			if err := s.InsertLand(ctx, l, 1); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -100,7 +100,7 @@ func Run(t *testing.T, newStore func(t *testing.T) Store) {
 	t.Run("save lands writes every land that it is given", func(t *testing.T) {
 		s := newStore(t)
 		for _, l := range []land.Land{mk("a", "r", "main"), mk("b", "r", "main")} {
-			if err := s.InsertLand(ctx, l); err != nil {
+			if err := s.InsertLand(ctx, l, 1); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -119,7 +119,7 @@ func Run(t *testing.T, newStore func(t *testing.T) Store) {
 	t.Run("save lands changes none of the lands when one cannot be stored", func(t *testing.T) {
 		s := newStore(t)
 		for _, id := range []string{"a", "b"} {
-			if err := s.InsertLand(ctx, mk(id, "r", "main")); err != nil {
+			if err := s.InsertLand(ctx, mk(id, "r", "main"), 1); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -140,7 +140,7 @@ func Run(t *testing.T, newStore func(t *testing.T) Store) {
 		a, b, old, never := mk("a", "r", "main"), mk("b", "r", "main"), mk("old", "r", "main"), mk("never", "r", "main")
 		a.Actor, b.Actor, never.State = by, by, land.Landed
 		for _, l := range []land.Land{a, b, old} {
-			if err := s.InsertLand(ctx, l); err != nil {
+			if err := s.InsertLand(ctx, l, 1); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -171,8 +171,8 @@ func Run(t *testing.T, newStore func(t *testing.T) Store) {
 	})
 	t.Run("save lands refuses lands of two queue keys and changes none", func(t *testing.T) {
 		s := newStore(t)
-		_ = s.InsertLand(ctx, mk("a", "r", "main"))
-		_ = s.InsertLand(ctx, mk("b", "r", "dev"))
+		_ = s.InsertLand(ctx, mk("a", "r", "main"), 1)
+		_ = s.InsertLand(ctx, mk("b", "r", "dev"), 1)
 		a, _, _ := s.Land(ctx, "a")
 		b, _, _ := s.Land(ctx, "b")
 		a.State, b.State = land.Failed, land.Failed
@@ -185,8 +185,8 @@ func Run(t *testing.T, newStore func(t *testing.T) Store) {
 	})
 	t.Run("save lands refuses a land that changes its queue key and changes none", func(t *testing.T) {
 		s := newStore(t)
-		_ = s.InsertLand(ctx, mk("a", "r", "dev"))
-		_ = s.InsertLand(ctx, mk("b", "r", "main"))
+		_ = s.InsertLand(ctx, mk("a", "r", "dev"), 1)
+		_ = s.InsertLand(ctx, mk("b", "r", "main"), 1)
 		a, _, _ := s.Land(ctx, "a")
 		b, _, _ := s.Land(ctx, "b")
 		a.State, b.Ref = land.Failed, "dev"
@@ -200,10 +200,38 @@ func Run(t *testing.T, newStore func(t *testing.T) Store) {
 			t.Fatalf("queue of main = %v, want the land of main", ids(next))
 		}
 	})
+	t.Run("an owner has at most maxOpen lands that have not ended", func(t *testing.T) {
+		s := newStore(t)
+		add := func(id, owner, ref string) (land.Land, error) {
+			l := mk(id, "r", ref)
+			l.Owner = owner
+			return l, s.InsertLand(ctx, l, 2)
+		}
+		first, err := add("a", "k1", "main")
+		if _, err2 := add("b", "k1", "dev"); err != nil || err2 != nil {
+			t.Fatal(err, err2)
+		}
+		if _, err := add("c", "k1", "main"); !errors.Is(err, land.ErrTooManyOpen) {
+			t.Fatalf("a land over the limit: %v", err)
+		}
+		if _, ok, _ := s.Land(ctx, "c"); ok {
+			t.Fatal("the refused land is in the store")
+		}
+		if _, err := add("d", "k2", "main"); err != nil {
+			t.Fatalf("a land of another owner: %v", err)
+		}
+		first.State = land.Failed
+		if err := s.SaveLands(ctx, first); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := add("c", "k1", "main"); err != nil {
+			t.Fatalf("a land after one ended: %v", err)
+		}
+	})
 	t.Run("unfinished keys list each key with a land that has not ended", func(t *testing.T) {
 		s := newStore(t)
 		for _, l := range []land.Land{mk("a", "r", "main"), mk("b", "r", "main"), mk("c", "r", "dev")} {
-			if err := s.InsertLand(ctx, l); err != nil {
+			if err := s.InsertLand(ctx, l, 1); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -223,7 +251,7 @@ func Run(t *testing.T, newStore func(t *testing.T) Store) {
 		other.Branch = "c"
 		ls := []land.Land{mk("a", "r", "main"), mk("b", "r", "main"), mk("d", "r", "dev"), other, mk("open", "r", "main")}
 		for i, l := range ls {
-			if err := s.InsertLand(ctx, l); err != nil {
+			if err := s.InsertLand(ctx, l, 1); err != nil {
 				t.Fatal(err)
 			}
 			if l.ID != "open" {
@@ -245,7 +273,7 @@ func Run(t *testing.T, newStore func(t *testing.T) Store) {
 		s := newStore(t)
 		done := mk("b", "r", "main")
 		for _, l := range []land.Land{mk("a", "r", "main"), done, mk("c", "r", "dev"), mk("x", "q", "main")} {
-			if err := s.InsertLand(ctx, l); err != nil {
+			if err := s.InsertLand(ctx, l, 1); err != nil {
 				t.Fatal(err)
 			}
 		}

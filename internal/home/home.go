@@ -261,7 +261,7 @@ func (s *Service) call(ctx context.Context, l Land, method, path string, body []
 		return wardapi.Land{}, unavailable(resp.Status)
 	}
 	switch refused.Error.Code {
-	case wardapi.CodeNotFound, wardapi.CodeInvalidBody, wardapi.CodeLandInvalid, wardapi.CodeRefNotAllowed, wardapi.CodeLandIDInUse, wardapi.CodeHomeElsewhere:
+	case wardapi.CodeNotFound, wardapi.CodeInvalidBody, wardapi.CodeLandInvalid, wardapi.CodeRefNotAllowed, wardapi.CodeLandIDInUse, wardapi.CodeTooManyLands, wardapi.CodeHomeElsewhere:
 		return wardapi.Land{}, &Error{refused.Error}
 	case wardapi.CodeUnauthorized, wardapi.CodeForbidden:
 		s.cfg.Log.Error("the home of a repository refused the key of this ward", "home", l.Home, "kid", w.Kid, "repo", l.Repo)

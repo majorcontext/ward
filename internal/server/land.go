@@ -65,6 +65,17 @@ func (s *Server) starterClaims(w http.ResponseWriter, r *http.Request, person id
 	return s.landClaims(w, r, person, repo)
 }
 
+// ownerOf names what the limit of open lands counts for. The kind keeps a person apart from a key that has the same text.
+func ownerOf(c token.Claims) string {
+	switch {
+	case c.Actor.Device != "":
+		return "device:" + c.Actor.Device
+	case c.Kid != "":
+		return "key:" + c.Kid
+	}
+	return "person:" + c.Subject
+}
+
 func (s *Server) land(w http.ResponseWriter, r *http.Request) {
 	if r.Header.Get("Authorization") == "" && (s.d.HumanHeader == "" || r.Header.Get(s.d.HumanHeader) == "") {
 		// On HTTP/1, the server reads the rest of the body before it sends an answer without this header. On HTTP/2, the header
@@ -103,18 +114,22 @@ func (s *Server) land(w http.ResponseWriter, r *http.Request) {
 		writeError(w, codeForbidden, "forbidden")
 		return
 	}
+	if req.Ref == "" {
+		req.Ref = "main"
+	}
+	if !land.ValidBranch(req.Branch) || !land.ValidRef(req.Ref) {
+		writeError(w, codeInvalidBody, "ref is a stored ref name, and branch is a branch name without refs/, both of at most 255 bytes")
+		return
+	}
 	if len(c.Subject) > maxPrincipal || strings.ContainsFunc(c.Subject, unicode.IsControl) {
 		writeError(w, codeInvalidBody, "the subject of the token is longer than 256 bytes or holds a control character")
 		return
-	}
-	if req.Ref == "" {
-		req.Ref = "main"
 	}
 	if !validLandID(req.ID) {
 		writeError(w, codeInvalidBody, "id is 8 to 48 characters of a-z, A-Z, 0-9, _ and -, and begins with a letter or a digit")
 		return
 	}
-	asked := land.Request{ID: req.ID, Repo: req.Repo, Ref: req.Ref, Branch: req.Branch, Base: req.Base, DeleteBranch: req.DeleteBranch, Actor: actorOf(c)}
+	asked := land.Request{ID: req.ID, Repo: req.Repo, Ref: req.Ref, Branch: req.Branch, Base: req.Base, DeleteBranch: req.DeleteBranch, Actor: actorOf(c), Owner: ownerOf(c)}
 	if req.ID != "" {
 		if l, ok, err := s.d.Land.Repeat(r.Context(), asked); err != nil {
 			s.landEnqueueError(w, err)
@@ -264,6 +279,10 @@ func (s *Server) landEnqueueError(w http.ResponseWriter, err error) {
 	}
 	if errors.Is(err, land.ErrRefused) {
 		writeError(w, codeLandInvalid, "the branch cannot land on the ref: motte refuses its change, for example a range of more than 1000 commits")
+		return
+	}
+	if errors.Is(err, land.ErrTooManyOpen) {
+		writeError(w, codeTooManyLands, "the key or the person of this request has too many open lands: wait until some of them end")
 		return
 	}
 	if errors.Is(err, land.ErrIDInUse) {

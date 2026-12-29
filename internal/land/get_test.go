@@ -22,7 +22,7 @@ func TestGetSeesAStateThatAnotherProcessWrote(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		st, ctx := quietStore{memory.New()}, t.Context()
 		l := land.Land{ID: "a", Repo: "r", Ref: "main", State: land.Queued}
-		_ = st.InsertLand(ctx, l)
+		_ = st.InsertLand(ctx, l, 1)
 		s := land.New(land.Config{}, st, nil, nil, nil, local.Factory)
 		_ = s.Start(ctx)
 		got := make(chan land.State, 1)

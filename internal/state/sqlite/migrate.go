@@ -102,6 +102,7 @@ CREATE INDEX audit_at ON audit (at DESC, id DESC);`,
 	`CREATE TABLE event_reads (repo TEXT PRIMARY KEY, cursor TEXT NOT NULL);
 ALTER TABLE service ADD COLUMN events_mode TEXT NOT NULL DEFAULT 'subscription';
 ALTER TABLE wants ADD COLUMN since INTEGER NOT NULL DEFAULT 0;`,
+	`CREATE INDEX lands_owner ON lands (body ->> '$.owner') WHERE ended = 0;`,
 }
 
 // sinceMigration is the migration whose rows of wants take the time of the migration, because nobody stored their time.

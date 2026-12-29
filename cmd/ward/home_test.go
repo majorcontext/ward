@@ -283,6 +283,7 @@ func TestALandStopsWhenTheHomeIsUnknownOrGivesNoLand(t *testing.T) {
 		{"another land", person, 200, atEast, 202, `{"id":"land-0009","repo":"native:other"}`, 503, "home_unavailable", 2},
 		{"a refused key", person, 200, atEast, 401, `{"error":{"code":"unauthorized"}}`, 403, "home_refused", 1},
 		{"a refused change", person, 200, atEast, 400, `{"error":{"code":"land_invalid","message":"no"}}`, 400, "land_invalid", 1},
+		{"a full queue", person, 200, atEast, 429, `{"error":{"code":"too_many_lands","message":"no"}}`, 429, "too_many_lands", 1},
 	} {
 		var calls, asked atomic.Int64
 		motte.first(1<<30, func(w http.ResponseWriter, _ *http.Request) {

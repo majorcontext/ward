@@ -6,12 +6,15 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
 
 	"go.majorcontext.com/motte/client"
+	"go.majorcontext.com/motte/signing"
 
 	"go.majorcontext.com/ward/internal/workflow/local"
 )
@@ -72,4 +75,20 @@ func TestACheckResultRunsTheQueuesOfItsRepository(t *testing.T) {
 		cancel()
 		s.Wait()
 	})
+}
+
+func TestDeletableRefusesAStoredLandWhoseBranchIsNoBranch(t *testing.T) {
+	t.Parallel()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, `{"patterns":[]}`) }))
+	t.Cleanup(srv.Close)
+	key, err := signing.Generate()
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := New(Config{URL: srv.URL, Kid: "k", Key: key}, nil, nil, nil, nil, local.Factory)
+	for branch, want := range map[string]bool{"feature/x": true, "refs/tags/v1": false, "a/../b": false} {
+		if got := s.deletable(t.Context(), &Land{Repo: "r", Ref: "main", Branch: branch}); got != want {
+			t.Errorf("deletable(%q) = %v, want %v", branch, got, want)
+		}
+	}
 }

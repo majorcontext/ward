@@ -20,6 +20,7 @@ const (
 	codeLandInvalid      = wardapi.CodeLandInvalid
 	codeRefNotAllowed    = wardapi.CodeRefNotAllowed
 	codeLandIDInUse      = wardapi.CodeLandIDInUse
+	codeTooManyLands     = wardapi.CodeTooManyLands
 	codeLandTimeout      = wardapi.CodeLandTimeout
 	codeLeaseLost        = wardapi.CodeLeaseLost
 	codeKeyExists        = wardapi.CodeKeyExists
@@ -36,6 +37,7 @@ var statuses = map[code]int{
 	codeLandInvalid:      http.StatusBadRequest,
 	codeRefNotAllowed:    http.StatusForbidden,
 	codeLandIDInUse:      http.StatusConflict,
+	codeTooManyLands:     http.StatusTooManyRequests,
 	codeLandTimeout:      http.StatusGatewayTimeout,
 	codeLeaseLost:        http.StatusGone,
 	codeKeyExists:        http.StatusConflict,

@@ -183,6 +183,13 @@ func (c *Config) loadMirrorEnv(getenv func(string) string) error {
 		}
 		c.Land.DiffEntries = n
 	}
+	if v := getenv("WARD_LAND_MAX_OPEN"); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n <= 0 {
+			return errors.New("WARD_LAND_MAX_OPEN must be a positive number")
+		}
+		c.Land.MaxOpen = n
+	}
 	if v := getenv("WARD_SEED_MAX_OBJECTS"); v != "" {
 		n, err := strconv.Atoi(v)
 		if err != nil || n <= 0 {

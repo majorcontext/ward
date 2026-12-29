@@ -33,7 +33,7 @@ func TestAFailedStoredCallSetsTheCheckingLandsAfterItBackToTheQueue(t *testing.T
 		{ID: "a", Repo: "r", Ref: "main", Branch: "a", State: land.Landing, Checks: []land.CheckState{}, Call: &land.Call{Base: "x", Head: "y", Tree: "z"}},
 		{ID: "b", Repo: "r", Ref: "main", Branch: "b", State: land.Checking, Checks: []land.CheckState{}, Trial: &land.Trial{Head: "y2"}},
 	} {
-		if err := st.InsertLand(t.Context(), l); err != nil {
+		if err := st.InsertLand(t.Context(), l, 1); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -61,7 +61,7 @@ func TestAFailedLandOfAResumedPrefixSetsTheLandsAfterItBackToTheQueue(t *testing
 		{ID: "a", Repo: "r", Ref: "main", Branch: "a", State: land.Checking, Checks: []land.CheckState{}, Trial: &land.Trial{Head: "y"}},
 		{ID: "b", Repo: "r", Ref: "main", Branch: "b", State: land.Checking, Checks: []land.CheckState{}, Trial: needsRunner},
 	} {
-		if err := st.InsertLand(t.Context(), l); err != nil {
+		if err := st.InsertLand(t.Context(), l, 1); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -107,7 +107,7 @@ func TestAFailedReadOfTheLandsOfAMissingBranchLeavesTheLandToARetry(t *testing.T
 		t.Fatal(err)
 	}
 	st := &failingHistory{Store: memory.New()}
-	if err := st.InsertLand(t.Context(), land.Land{ID: "a", Repo: "r", Ref: "main", Branch: "gone", State: land.Queued, Checks: []land.CheckState{}}); err != nil {
+	if err := st.InsertLand(t.Context(), land.Land{ID: "a", Repo: "r", Ref: "main", Branch: "gone", State: land.Queued, Checks: []land.CheckState{}}, 1); err != nil {
 		t.Fatal(err)
 	}
 	s := land.New(land.Config{URL: srv.URL, Kid: "k", Key: key}, st, nil, nil, nil, local.Factory)
