@@ -80,6 +80,7 @@ type Renewal struct {
 }
 
 // MintRunnerToken signs a runner token. A pull runner sends it as the bearer credential of a poll and of a renewal.
+// ward refuses an exp more than 15 minutes ahead by its own clock.
 func MintRunnerToken(kid string, key *signing.Private, subject string, exp time.Time) (string, error) {
 	return token.Signer{Kid: kid, Key: key}.Mint(token.Claims{Scope: token.ScopeRunner, Subject: subject, Exp: exp.Unix()})
 }

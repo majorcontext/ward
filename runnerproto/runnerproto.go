@@ -95,6 +95,7 @@ func Decode(body []byte) (Request, error) {
 }
 
 // MintCheckToken signs a check token for repo. A runner sends it as the bearer credential of PostResult.
+// ward refuses an exp more than 15 minutes ahead by its own clock.
 func MintCheckToken(kid string, key *signing.Private, repo, subject string, exp time.Time) (string, error) {
 	return token.Signer{Kid: kid, Key: key}.Mint(token.Claims{Scope: token.ScopeCheck, Repo: repo, Subject: subject, Exp: exp.Unix()})
 }

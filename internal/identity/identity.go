@@ -9,7 +9,8 @@ import (
 
 // Authenticator reads the credential of r and returns the claims that it gives. repo is the repository text that
 // the call names, empty when the call names none. A credential that is missing, forged, expired or not allowed for
-// repo answers token.ErrToken and nothing else. The claims never hold a scope above what the credential gives.
+// repo answers an error that is token.ErrToken. Only a token.LifeError says more. The claims never hold a scope above what
+// the credential gives.
 type Authenticator interface {
 	Authenticate(r *http.Request, repo string) (token.Claims, error)
 }

@@ -42,11 +42,13 @@ func viewOf(l land.Land) wardapi.Land {
 func (s *Server) landClaims(w http.ResponseWriter, r *http.Request, person identity.Authenticator, repo func() string) (token.Claims, bool) {
 	c, err := s.bearer.Authenticate(r, "")
 	if err != nil && person != nil {
-		c, err = person.Authenticate(r, repo())
+		if p, perr := person.Authenticate(r, repo()); perr == nil {
+			c, err = p, nil
+		}
 	}
 	switch {
 	case err != nil:
-		writeError(w, codeUnauthorized, "unauthorized")
+		s.unauthorized(w, err)
 	case c.Scope != token.ScopeLand:
 		writeError(w, codeForbidden, "forbidden")
 	default:

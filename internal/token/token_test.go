@@ -2,6 +2,7 @@ package token_test
 
 import (
 	"encoding/base64"
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -112,7 +113,7 @@ func TestAnMLDSATokenBindsItsContextAndSize(t *testing.T) {
 		}
 		return "wd2." + payload + "." + base64.RawURLEncoding.EncodeToString(sig)
 	}
-	payload := base64.RawURLEncoding.EncodeToString([]byte(`{"kid":"k","scope":"operator","exp":2000}`))
+	payload := base64.RawURLEncoding.EncodeToString([]byte(`{"kid":"k","scope":"operator","exp":1500}`))
 	if _, err := v.Verify(sign(token.Context, payload), time.Unix(1000, 0)); err != nil {
 		t.Errorf("a token in its context: %v", err)
 	}
@@ -125,5 +126,51 @@ func TestAnMLDSATokenBindsItsContextAndSize(t *testing.T) {
 	}
 	if _, err := (token.Signer{Kid: "k", Key: key}).Mint(token.Claims{Scope: token.ScopeOperator, Subject: strings.Repeat("a", token.MaxTokenBytes), Exp: 2000}); err == nil {
 		t.Error("an oversized token was minted")
+	}
+}
+
+func TestVerifyLimitsTheLifeOfAnOperatorRunnerOrCheckToken(t *testing.T) {
+	t.Parallel()
+	key, now := generate(t), time.Unix(1000, 0)
+	all := []token.Scope{token.ScopeRead, token.ScopeLand, token.ScopeOperator, token.ScopeRunner, token.ScopeCheck}
+	mint := func(kid string, scope token.Scope, life time.Duration) string {
+		tok, err := token.Signer{Kid: kid, Key: key}.Mint(token.Claims{Scope: scope, Repo: "r", Exp: now.Add(life).Unix()})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return tok
+	}
+	v := token.NewVerifier(token.Key{Kid: "k", Public: key.Public(), Scopes: all}, token.Key{Kid: "reader", Public: key.Public(), Scopes: all[:2]})
+	for _, scope := range all {
+		if _, err := v.Verify(mint("k", scope, 15*time.Minute), now); err != nil {
+			t.Errorf("%s for 15 minutes: %v", scope, err)
+		}
+		_, err := v.Verify(mint("k", scope, 15*time.Minute+time.Second), now)
+		if scope == token.ScopeRead || scope == token.ScopeLand {
+			if err != nil {
+				t.Errorf("%s for more than 15 minutes: %v", scope, err)
+			}
+			continue
+		}
+		if e := (*token.LifeError)(nil); !errors.As(err, &e) || !errors.Is(err, token.ErrToken) || e.Scope != scope || e.Kid != "k" {
+			t.Errorf("%s for more than 15 minutes: %v, want a LifeError", scope, err)
+		}
+	}
+	legacy := func(exp string) string {
+		p := base64.RawURLEncoding.EncodeToString([]byte(`{"kid":"old","scope":"operator","exp":` + exp + `}`))
+		sig, err := key.Sign("ward-token-v1", []byte(p))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return "wd1." + p + "." + base64.RawURLEncoding.EncodeToString(sig)
+	}
+	old := v.AcceptWD1(token.Key{Kid: "old", Public: key.Public(), Scopes: all})
+	for exp, ok := range map[string]bool{"1900": true, "1901": false, "9223372036854775807": false} {
+		if _, err := old.Verify(legacy(exp), now); (err == nil) != ok {
+			t.Errorf("a wd1 token with exp %s: %v", exp, err)
+		}
+	}
+	if _, err := v.Verify(mint("reader", token.ScopeOperator, time.Hour), now); err != token.ErrToken {
+		t.Errorf("a scope that the key may not sign: %v, want the plain ErrToken", err)
 	}
 }

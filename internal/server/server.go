@@ -80,6 +80,7 @@ type Server struct {
 	lander   identity.Authenticator
 	mux      *http.ServeMux
 	requests *prometheus.CounterVec
+	refused  *prometheus.CounterVec
 }
 
 // New returns the handler.
@@ -95,7 +96,9 @@ func New(d Deps) *Server {
 	}
 	s := &Server{d: d, mux: http.NewServeMux(), bearer: bearer.Authenticator{Verifier: d.Verifier, Now: d.Now}, lander: d.Human}
 	s.requests = prometheus.NewCounterVec(prometheus.CounterOpts{Name: "ward_http_requests_total", Help: "Requests by route."}, []string{"route"})
-	d.Registry.MustRegister(s.requests)
+	s.refused = prometheus.NewCounterVec(prometheus.CounterOpts{Name: "ward_tokens_refused_total", Help: "Valid tokens that ward refused, by reason."}, []string{"reason"})
+	s.refused.WithLabelValues(lifeReason)
+	d.Registry.MustRegister(s.requests, s.refused)
 	if d.Checks != nil {
 		d.Registry.MustRegister(d.Checks.Collector())
 	}
@@ -240,11 +243,25 @@ func (s *Server) hook(w http.ResponseWriter, r *http.Request) {
 
 // authenticate returns the claims of the bearer token, or writes 401 and returns false.
 func (s *Server) authenticate(w http.ResponseWriter, r *http.Request) (token.Claims, bool) {
-	if c, err := s.bearer.Authenticate(r, ""); err == nil {
-		return c, true
+	c, err := s.bearer.Authenticate(r, "")
+	if err != nil {
+		s.unauthorized(w, err)
+		return token.Claims{}, false
 	}
-	writeError(w, codeUnauthorized, "unauthorized")
-	return token.Claims{}, false
+	return c, true
+}
+
+const lifeReason = "life"
+
+// unauthorized answers 401. A caller whose token only lives too long learns that, and so does the operator.
+func (s *Server) unauthorized(w http.ResponseWriter, err error) {
+	message := "unauthorized"
+	if e := (*token.LifeError)(nil); errors.As(err, &e) {
+		s.refused.WithLabelValues(lifeReason).Inc()
+		s.d.Logger.Warn("token refused", "reason", lifeReason, "kid", e.Kid, "scope", string(e.Scope), "error", e.Error())
+		message = "unauthorized: " + e.Error()
+	}
+	writeError(w, codeUnauthorized, message)
 }
 
 // operator returns true when the caller holds an operator token. Else it has written the answer.

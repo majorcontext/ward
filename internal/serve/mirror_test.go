@@ -497,10 +497,38 @@ func TestServiceAnswersWithTheErrorEnvelopeAndChecksTokens(t *testing.T) {
 	h.WaitFor("the reset", func() bool { return h.Count("reset") > 0 })
 }
 
+func TestServiceSaysWhyItRefusesATokenThatLivesTooLong(t *testing.T) {
+	h := newHarness(t)
+	p := h.StartWard(wardtest.Opts{})
+	long := func(scope token.Scope, repo string) string {
+		tok, err := token.Signer{Kid: "c", Key: h.CallerSK}.Mint(token.Claims{Scope: scope, Repo: repo, Exp: time.Now().Add(time.Hour).Unix()})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return tok
+	}
+	for i, c := range []struct{ method, path, tok string }{
+		{"GET", "/v1/mirrors", long(token.ScopeOperator, "")},
+		{"POST", "/v1/runner/leases", long(token.ScopeRunner, "")},
+		{"POST", "/v1/results", long(token.ScopeCheck, h.Repo)},
+		{"GET", "/v1/lands?repo=" + h.Repo, long(token.ScopeOperator, "")},
+	} {
+		if code, body := p.Do(c.method, c.path, c.tok, []byte(`{}`), nil); code != http.StatusUnauthorized || !strings.Contains(string(body), "more than 15 minutes ahead") {
+			t.Errorf("%s %s: %d %s, want 401 and the limit", c.method, c.path, code, body)
+		}
+		if _, body := p.Do("GET", "/metrics", "", nil, nil); !strings.Contains(string(body), fmt.Sprintf("ward_tokens_refused_total{reason=\"life\"} %d\n", i+1)) {
+			t.Errorf("%s %s: the metric did not count the refusal", c.method, c.path)
+		}
+	}
+	if code, body := p.Do("GET", "/v1/mirrors/"+wardtest.MirrorName, long(token.ScopeRead, h.Repo), nil, nil); code != http.StatusOK {
+		t.Errorf("a read token of an hour: %d %s", code, body)
+	}
+}
+
 func TestServiceAcceptsWD1TokensOnlyWhileTheCutoverIsOpen(t *testing.T) {
 	h := newHarness(t)
 	old := wardtest.MustGenerate(t)
-	payload := base64.RawURLEncoding.EncodeToString([]byte(`{"kid":"old","scope":"operator","exp":` + strconv.FormatInt(time.Now().Add(time.Hour).Unix(), 10) + `}`))
+	payload := base64.RawURLEncoding.EncodeToString([]byte(`{"kid":"old","scope":"operator","exp":` + strconv.FormatInt(time.Now().Add(10*time.Minute).Unix(), 10) + `}`))
 	sig, err := old.Sign("ward-token-v1", []byte(payload))
 	if err != nil {
 		t.Fatal(err)

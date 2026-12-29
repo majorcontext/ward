@@ -412,7 +412,7 @@ func (h *Harness) Token(scope token.Scope, repo string) string { return h.TokenA
 
 func (h *Harness) TokenAs(kid string, scope token.Scope, repo string) string {
 	return h.Cached("token/"+kid+"/"+string(scope)+"/"+repo, func() string {
-		tok, err := token.Signer{Kid: kid, Key: h.CallerSK}.Mint(token.Claims{Scope: scope, Repo: repo, Exp: time.Now().Add(time.Hour).Unix()})
+		tok, err := token.Signer{Kid: kid, Key: h.CallerSK}.Mint(token.Claims{Scope: scope, Repo: repo, Exp: time.Now().Add(10 * time.Minute).Unix()})
 		if err != nil {
 			h.T.Fatal(err)
 		}

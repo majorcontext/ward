@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"time"
@@ -14,8 +15,24 @@ import (
 	"go.majorcontext.com/motte/signing"
 )
 
-// ErrToken is the one error of a rejected token. It never says why.
+// ErrToken is the error of a rejected token. It never says why, except as a LifeError.
 var ErrToken = errors.New("token: not accepted")
+
+// MaxLife is how far ahead the exp of an operator, runner or check token may be.
+const MaxLife = 15 * time.Minute
+
+// LifeError is the ErrToken of a token that is valid but for an exp more than MaxLife ahead. Only the holder of a trusted
+// key can cause it, so it may tell the caller why.
+type LifeError struct {
+	Kid   string
+	Scope Scope
+}
+
+func (e *LifeError) Error() string {
+	return fmt.Sprintf("the exp of the %s token is more than %d minutes ahead", e.Scope, MaxLife/time.Minute)
+}
+
+func (e *LifeError) Unwrap() error { return ErrToken }
 
 type Scope string
 
@@ -138,7 +155,7 @@ func (v *Verifier) AcceptWD1(keys ...Key) *Verifier {
 }
 
 // Verify returns the claims of tok when a known key signed it, the key may sign the scope,
-// the claims are complete and now is before Exp.
+// the claims are complete, now is before Exp and the life of the scope is not too long.
 func (v *Verifier) Verify(tok string, now time.Time) (Claims, error) {
 	at := func() time.Time { return now }
 	if strings.HasPrefix(tok, legacyPrefix) {
@@ -184,8 +201,12 @@ func verify(tok, prefix, ctx, audience string, now func() time.Time, lookup func
 	if !ok || err != nil || !key.Public.Verify(ctx, []byte(payload), sig) {
 		return Claims{}, ErrToken
 	}
-	if !slices.Contains(key.Scopes, c.Scope) || now().Unix() >= c.Exp || !c.valid() {
+	at := now()
+	if !slices.Contains(key.Scopes, c.Scope) || at.Unix() >= c.Exp || !c.valid() {
 		return Claims{}, ErrToken
+	}
+	if c.Scope != ScopeRead && c.Scope != ScopeLand && c.Exp > at.Add(MaxLife).Unix() {
+		return Claims{}, &LifeError{c.Kid, c.Scope}
 	}
 	return c, nil
 }

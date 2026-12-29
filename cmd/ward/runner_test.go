@@ -44,7 +44,7 @@ func (r *fakeRunner) Attach(h *wardtest.Harness, url string) {
 
 func (r *fakeRunner) poll(ctx context.Context) (*runnerproto.Lease, error) {
 	tok := r.h.Cached("runner", func() string {
-		tok, err := runnerproto.MintRunnerToken(wardtest.RunnerKid, r.h.CallerSK, "fake", time.Now().Add(time.Hour))
+		tok, err := runnerproto.MintRunnerToken(wardtest.RunnerKid, r.h.CallerSK, "fake", time.Now().Add(10*time.Minute))
 		if err != nil {
 			r.t.Error(err)
 		}
