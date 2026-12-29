@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/rand"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -135,6 +136,14 @@ func Run(t *testing.T, impl Impl) {
 	t.Run("missing command", func(t *testing.T) {
 		if o, _ := run(t, impl.New(t), tree(t), long, "no-such-command-ward"); o.ExitCode != 127 {
 			t.Errorf("got %+v, want exit code 127", o)
+		}
+	})
+	t.Run("a check that ends as a missing command does", func(t *testing.T) {
+		s := impl.New(t)
+		for _, code := range []int{126, 127} {
+			if o, out := run(t, s, tree(t), long, "sh", "-c", fmt.Sprintf("echo ran; exit %d", code)); o.ExitCode != code || out != "ran\n" {
+				t.Errorf("exit %d: got %+v and output %q", code, o, out)
+			}
 		}
 	})
 	t.Run("working directory and output", func(t *testing.T) {

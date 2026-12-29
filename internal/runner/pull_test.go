@@ -353,6 +353,7 @@ func TestACheckThatUsesTooMuchDiskIsStopped(t *testing.T) {
 			t.Parallel()
 			key, clk := generate(t), tickClock{tick: make(chan time.Time), disk: make(chan time.Time)}
 			w, url := newPullWard(t, key.Public(), "sh", "-c", c.script)
+			w.outputBytes = 1 << 20
 			startPull(t, url, key, clk, func(o *runner.Options) { o.CacheDir, o.CheckDisk = t.TempDir(), 4<<20 })
 			for {
 				select {
@@ -360,6 +361,9 @@ func TestACheckThatUsesTooMuchDiskIsStopped(t *testing.T) {
 				case got := <-w.summaries:
 					if !strings.HasPrefix(got, c.want) {
 						t.Fatalf("summary = %q, want %q", got, c.want)
+					}
+					if ended := name == "below the limit"; len(w.outputs) == 1 != ended {
+						t.Errorf("%d outputs, the check ended by itself: %v", len(w.outputs), ended)
 					}
 					return
 				}

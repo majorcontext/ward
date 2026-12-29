@@ -105,14 +105,13 @@ func (r *Runner) execute(ctx context.Context, l runnerproto.Lease, grant GrantFu
 	defer stop(nil)
 	status, headline, err := r.work(runCtx, stop, req, grant, left, out)
 	var full diskError
+	// With an error, the output can hold a message of the container engine, which can name the image and paths of the host.
 	switch {
 	case err != nil && ctx.Err() != nil:
 		return
 	case err != nil && errors.As(context.Cause(runCtx), &full):
 		res.Status, res.Summary = runnerproto.Fail, clip(full.Error()+"\n"+out.String())
-		res.Output = r.output(l, out)
 	case err != nil:
-		// The output then holds the message of the container engine, which can name the image and paths of the host.
 		res.Status, res.Summary = runnerproto.Fail, clip("runner error: "+err.Error())
 	default:
 		took := r.o.Clock.Now().Sub(start).Round(time.Millisecond)

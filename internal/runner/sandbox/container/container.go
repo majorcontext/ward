@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"time"
 
 	"go.majorcontext.com/ward/internal/procgroup"
@@ -23,6 +24,11 @@ const (
 	cleanupTime = 15 * time.Second
 	// engineFailure is the exit code of docker and podman when the engine fails before the command starts.
 	engineFailure = 125
+	// docker and podman end with these codes when a command cannot start, and a shell ends with them for a command of its own.
+	cannotInvoke = 126
+	notFound     = 127
+	// neverStarted begins the start time that docker and podman give for a container that did not start.
+	neverStarted = "0001-01-01"
 )
 
 // lastBytes keeps the last 512 bytes of the output, for the message of an engine failure.
@@ -104,7 +110,7 @@ func (s *Sandbox) args(name string, spec sandbox.Spec) []string {
 		network = spec.Egress.Network
 	}
 	// The runner reads the output itself. A log of the engine would hold all of it on the disk of the host.
-	a := []string{"run", "--rm", "--pull", "never", "--init", "--name", name, "--log-driver", "none",
+	a := []string{"run", "--name", name, "--pull", "never", "--init", "--log-driver", "none",
 		"--network", network,
 		"--user", s.cfg.User,
 		"--read-only", "--tmpfs", "/tmp:rw,exec,nosuid,size=1g",
@@ -165,6 +171,21 @@ func (s *Sandbox) ensureImage(ctx context.Context) error {
 	return s.engine(ctx, io.Discard, "pull", s.cfg.Image)
 }
 
+// started returns an error when the container never started, and when the engine does not say: the output can then hold a
+// message of the engine. Run leaves out --rm, because the engine must still know the container.
+func (s *Sandbox) started(ctx context.Context, name string) error {
+	ctx, stop := context.WithTimeout(ctx, cleanupTime)
+	defer stop()
+	var at strings.Builder
+	if err := s.engine(ctx, &at, "container", "inspect", "--format", "{{.State.StartedAt}}", name); err != nil {
+		return err
+	}
+	if t := strings.TrimSpace(at.String()); t == "" || strings.HasPrefix(t, neverStarted) {
+		return fmt.Errorf("%s could not start the container", s.cfg.Engine)
+	}
+	return nil
+}
+
 func (s *Sandbox) Run(ctx context.Context, spec sandbox.Spec) (sandbox.Outcome, error) {
 	name := newName()
 	runCtx, cancel := context.WithTimeout(ctx, spec.Timeout)
@@ -193,6 +214,11 @@ func (s *Sandbox) Run(ctx context.Context, spec sandbox.Spec) (sandbox.Outcome, 
 		return sandbox.Outcome{TimedOut: true}, nil
 	case errors.As(err, &exit) && exit.ExitCode() == engineFailure:
 		return sandbox.Outcome{}, fmt.Errorf("%s could not run the container: %s", s.cfg.Engine, last.String())
+	case errors.As(err, &exit) && (exit.ExitCode() == cannotInvoke || exit.ExitCode() == notFound):
+		if err := s.started(ctx, name); err != nil {
+			return sandbox.Outcome{}, fmt.Errorf("%w: %s", err, last.String())
+		}
+		return sandbox.Outcome{ExitCode: exit.ExitCode()}, nil
 	case errors.As(err, &exit):
 		return sandbox.Outcome{ExitCode: exit.ExitCode()}, nil
 	}
