@@ -4,12 +4,14 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"go.majorcontext.com/motte/api"
@@ -129,6 +131,89 @@ func TestMotteFetcherRefusesATreeThatExpandsPastItsLimits(t *testing.T) {
 				t.Fatalf("error %v, want a limit on %s", err, tc.want)
 			}
 		})
+	}
+}
+
+func TestMotteFetcherRefusesAPathThatIsTooLong(t *testing.T) {
+	t.Parallel()
+	for what, tc := range map[string]struct{ depth, name int }{"many levels": {2100, 1}, "long names": {20, 250}} {
+		t.Run(what, func(t *testing.T) {
+			trees := []api.Tree{{SHA: "t0"}}
+			for i := 1; i <= tc.depth; i++ {
+				trees = append(trees, api.Tree{SHA: "t" + strconv.Itoa(i), Entries: []api.TreeEntry{entry(strings.Repeat("d", tc.name), "40000", "t"+strconv.Itoa(i-1))}})
+			}
+			mux := http.NewServeMux()
+			mux.HandleFunc("/v1/vcs/commits/", func(w http.ResponseWriter, _ *http.Request) {
+				_ = json.NewEncoder(w).Encode(api.Commit{Tree: "t" + strconv.Itoa(tc.depth)})
+			})
+			mux.HandleFunc("/v1/vcs/trees/", func(w http.ResponseWriter, _ *http.Request) { _ = json.NewEncoder(w).Encode(api.Trees{Trees: trees}) })
+			srv := httptest.NewServer(mux)
+			defer srv.Close()
+			err := runner.MotteFetcher{URL: srv.URL}.Fetch(t.Context(), runnerproto.Request{Commit: "c", Tree: "t" + strconv.Itoa(tc.depth)}, staticGrant, t.TempDir())
+			if err == nil || !strings.Contains(err.Error(), "path longer than 4095 bytes") {
+				t.Fatalf("error %v, want the limit of a path", err)
+			}
+		})
+	}
+}
+
+func TestMotteFetcherStopsAtTheFirstTreeOverALimit(t *testing.T) {
+	t.Parallel()
+	for what, tc := range map[string]struct {
+		files, name int
+		want        string
+	}{"long name": {1, 5000, "path longer than 4095 bytes"}, "many entries": {30, 9, "more than 20 directories and files"}} {
+		t.Run(what, func(t *testing.T) {
+			var dirs, files []api.TreeEntry
+			for i := range 9 {
+				dirs = append(dirs, entry("d"+strconv.Itoa(i), "40000", "t"+strconv.Itoa(i)))
+			}
+			for i := range tc.files {
+				files = append(files, entry(fmt.Sprintf("%0*d", tc.name, i), "100644", "b"))
+			}
+			var calls atomic.Int32
+			mux := http.NewServeMux()
+			mux.HandleFunc("/v1/vcs/commits/", func(w http.ResponseWriter, _ *http.Request) { _ = json.NewEncoder(w).Encode(api.Commit{Tree: "top"}) })
+			mux.HandleFunc("/v1/vcs/trees/{sha}", func(w http.ResponseWriter, r *http.Request) {
+				calls.Add(1)
+				out := api.Tree{SHA: r.PathValue("sha"), Entries: files}
+				if out.SHA == "top" {
+					out.Entries = dirs
+				}
+				_ = json.NewEncoder(w).Encode(api.Trees{Trees: []api.Tree{out}})
+			})
+			srv := httptest.NewServer(mux)
+			defer srv.Close()
+			f := runner.MotteFetcher{URL: srv.URL, MaxDirs: 10, MaxFiles: 10}
+			err := f.Fetch(t.Context(), runnerproto.Request{Commit: "c", Tree: "top"}, staticGrant, t.TempDir())
+			if err == nil || !strings.Contains(err.Error(), tc.want) || calls.Load() != 2 {
+				t.Fatalf("error %v after %d trees, want %q after 2", err, calls.Load(), tc.want)
+			}
+		})
+	}
+}
+
+func TestMotteFetcherRefusesTooManyBytesOfPaths(t *testing.T) {
+	t.Parallel()
+	const levels = 15
+	var files, dirs []api.TreeEntry
+	for i := range 300 {
+		files = append(files, entry(fmt.Sprintf("%0250d", i), "100644", "blob"))
+		dirs = append(dirs, entry(fmt.Sprintf("%0250d", i), "40000", "files"))
+	}
+	trees := []api.Tree{{SHA: "files", Entries: files}, {SHA: "t0", Entries: dirs}}
+	for i := 1; i < levels; i++ {
+		trees = append(trees, api.Tree{SHA: "t" + strconv.Itoa(i), Entries: []api.TreeEntry{entry(strings.Repeat("d", 250), "40000", "t"+strconv.Itoa(i-1))}})
+	}
+	top := "t" + strconv.Itoa(levels-1)
+	mux := http.NewServeMux()
+	mux.HandleFunc("/v1/vcs/commits/", func(w http.ResponseWriter, _ *http.Request) { _ = json.NewEncoder(w).Encode(api.Commit{Tree: top}) })
+	mux.HandleFunc("/v1/vcs/trees/", func(w http.ResponseWriter, _ *http.Request) { _ = json.NewEncoder(w).Encode(api.Trees{Trees: trees}) })
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+	err := runner.MotteFetcher{URL: srv.URL}.Fetch(t.Context(), runnerproto.Request{Commit: "c", Tree: top}, staticGrant, t.TempDir())
+	if err == nil || !strings.Contains(err.Error(), "bytes of paths") {
+		t.Fatalf("error %v, want the limit of all paths", err)
 	}
 }
 

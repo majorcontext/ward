@@ -21,6 +21,11 @@ const (
 	FilePath       = ".ward/checks.json"
 	defaultTimeout = 1800
 	maxTimeout     = 3600
+	maxFileBytes   = 64 << 10
+	// maxFileDepth leaves room above the 4 levels of a valid file.
+	maxFileDepth = 16
+	// maxInputBytes is the longest path that Linux opens by name.
+	maxInputBytes = 4095
 )
 
 var nameRE = regexp.MustCompile(`^[a-z0-9-]{1,40}$`)
@@ -76,6 +81,12 @@ func isNull(raw json.RawMessage) bool { return string(bytes.TrimSpace(raw)) == "
 // strict decode runs. It rejects an unknown field and every null, so that a file of the wrong shape never passes as an
 // empty or a valid list.
 func ParseFile(data []byte) (File, error) {
+	if len(data) > maxFileBytes {
+		return File{}, fmt.Errorf("%s is larger than %d bytes", FilePath, maxFileBytes)
+	}
+	if tooDeep(data) {
+		return File{}, fmt.Errorf("%s has more than %d levels of lists and objects", FilePath, maxFileDepth)
+	}
 	data, err := hujson.Standardize(data)
 	if err != nil {
 		return File{}, fmt.Errorf("%s does not parse: %w", FilePath, err)
@@ -126,6 +137,41 @@ func ParseFile(data []byte) (File, error) {
 	return File{out, unchecked}, nil
 }
 
+// tooDeep reports whether HuJSON data opens more than maxFileDepth lists and objects at one time. It reads text and
+// comments as the parser does, so a bracket in one does not count.
+func tooDeep(data []byte) bool {
+	depth := 0
+	for i := 0; i < len(data); i++ {
+		switch data[i] {
+		case '"':
+			for i++; i < len(data) && data[i] != '"'; i++ {
+				if data[i] == '\\' {
+					i++
+				}
+			}
+		case '/':
+			end := "\n"
+			if rest := data[i:]; bytes.HasPrefix(rest, []byte("/*")) {
+				end = "*/"
+			} else if !bytes.HasPrefix(rest, []byte("//")) {
+				return false
+			}
+			n := bytes.Index(data[i+2:], []byte(end))
+			if n < 0 {
+				return false
+			}
+			i += 1 + n + len(end)
+		case '[', '{':
+			if depth++; depth > maxFileDepth {
+				return true
+			}
+		case ']', '}':
+			depth--
+		}
+	}
+	return false
+}
+
 func parseCheck(raw json.RawMessage) (Required, error) {
 	var c rawCheck
 	dec := json.NewDecoder(bytes.NewReader(raw))
@@ -166,6 +212,9 @@ func parseCheck(raw json.RawMessage) (Required, error) {
 	if c.Inputs != nil {
 		if err := json.Unmarshal(c.Inputs, &inputs); err != nil || len(inputs) == 0 || slices.ContainsFunc(inputs, func(p string) bool { return p == "." || !fs.ValidPath(p) }) {
 			return Required{}, fmt.Errorf("check %q: inputs must be a non-empty list of paths from the root of the repository, such as \"dir\" or \"dir/file\"", c.Name)
+		}
+		if slices.ContainsFunc(inputs, func(p string) bool { return len(p) > maxInputBytes }) {
+			return Required{}, fmt.Errorf("check %q: inputs has a path of more than %d bytes", c.Name, maxInputBytes)
 		}
 	}
 	switch {

@@ -22,6 +22,17 @@ const (
 	defaultMaxDirs  = 100_000
 	defaultMaxFiles = 1_000_000
 	defaultMaxBytes = 16 << 30
+
+	// maxPath is the longest path that Linux opens by name. A directory takes at least two bytes of it, so it bounds the
+	// depth too.
+	maxPath = 4095
+	// maxPathBytes bounds the memory of the plan, which holds each path until the last blob is written.
+	maxPathBytes = 256 << 20
+)
+
+var (
+	errPath      = fmt.Errorf("tree has a path longer than %d bytes", maxPath)
+	errPathBytes = fmt.Errorf("tree has more than %d bytes of paths", maxPathBytes)
 )
 
 // MotteFetcher reads trees from motte with the read grants of a lease.
@@ -42,36 +53,41 @@ func (m MotteFetcher) Fetch(ctx context.Context, req runnerproto.Request, grant 
 	if commit.Tree != req.Tree {
 		return fmt.Errorf("commit %s has tree %s, not %s", req.Commit, commit.Tree, req.Tree)
 	}
-	trees := map[string][]api.TreeEntry{}
+	p := planner{trees: map[string][]api.TreeEntry{}, maxDirs: cmp.Or(m.MaxDirs, defaultMaxDirs), maxFiles: cmp.Or(m.MaxFiles, defaultMaxFiles), maxBytes: cmp.Or(m.MaxBytes, defaultMaxBytes)}
 	walked := map[string]bool{}
-	var load func(sha string) error
-	load = func(sha string) error {
+	var load func(sha string, depth int) error
+	load = func(sha string, depth int) error {
+		if depth > (maxPath+1)/2 {
+			return errPath
+		}
 		if walked[sha] {
 			return nil
 		}
 		walked[sha] = true
-		if _, ok := trees[sha]; !ok {
+		if _, ok := p.trees[sha]; !ok {
 			out, err := c.Trees(ctx, sha, treeBulk)
 			if err != nil {
 				return err
 			}
 			for _, t := range out.Trees {
-				trees[t.SHA] = t.Entries
+				if err := p.keep(t); err != nil {
+					return err
+				}
 			}
-			if _, ok := trees[sha]; !ok {
+			if _, ok := p.trees[sha]; !ok {
 				return fmt.Errorf("motte did not return tree %s", sha)
 			}
 		}
-		for _, e := range trees[sha] {
+		for _, e := range p.trees[sha] {
 			if e.Mode == "40000" {
-				if err := load(e.SHA); err != nil {
+				if err := load(e.SHA, depth+1); err != nil {
 					return err
 				}
 			}
 		}
 		return nil
 	}
-	if err := load(req.Tree); err != nil {
+	if err := load(req.Tree, 0); err != nil {
 		return err
 	}
 	root, err := os.OpenRoot(dir)
@@ -79,7 +95,7 @@ func (m MotteFetcher) Fetch(ctx context.Context, req runnerproto.Request, grant 
 		return err
 	}
 	defer func() { _ = root.Close() }()
-	p := planner{trees: trees, root: root, maxDirs: cmp.Or(m.MaxDirs, defaultMaxDirs), maxFiles: cmp.Or(m.MaxFiles, defaultMaxFiles), maxBytes: cmp.Or(m.MaxBytes, defaultMaxBytes)}
+	p.root = root
 	if err := p.plan(ctx, req.Tree, ""); err != nil {
 		return err
 	}
@@ -101,10 +117,34 @@ type planner struct {
 	trees             map[string][]api.TreeEntry
 	root              *os.Root
 	files             []file
-	dirs              int
+	entries, names    int
+	dirs, pathBytes   int
 	bytes             int64
 	maxDirs, maxFiles int
 	maxBytes          int64
+}
+
+// keep holds a tree for plan. Its limits are the ones of plan, which counts each tree at least once, and they end the load
+// before the memory does.
+func (p *planner) keep(t api.Tree) error {
+	if _, ok := p.trees[t.SHA]; ok {
+		return nil
+	}
+	for _, e := range t.Entries {
+		n := base64.StdEncoding.DecodedLen(len(e.Name)) - strings.Count(e.Name, "=")
+		if n > maxPath {
+			return errPath
+		}
+		p.names += n
+	}
+	if p.entries += len(t.Entries); p.entries > p.maxDirs+p.maxFiles {
+		return fmt.Errorf("tree has more than %d directories and files", p.maxDirs+p.maxFiles)
+	}
+	if p.names > maxPathBytes {
+		return errPathBytes
+	}
+	p.trees[t.SHA] = t.Entries
+	return nil
 }
 
 // plan creates the directories and lists the other entries. It refuses a name that could leave the tree. A tree that
@@ -121,6 +161,12 @@ func (p *planner) plan(ctx context.Context, sha, prefix string) error {
 			return fmt.Errorf("tree %s: unsafe entry name %q", sha, name)
 		}
 		path := prefix + name
+		if len(path) > maxPath {
+			return errPath
+		}
+		if p.pathBytes += len(path); p.pathBytes > maxPathBytes {
+			return errPathBytes
+		}
 		switch e.Mode {
 		case "40000":
 			if p.dirs++; p.dirs > p.maxDirs {

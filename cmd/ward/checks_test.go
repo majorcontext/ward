@@ -258,6 +258,7 @@ func TestLandFailsWithLandInvalidWhenTheCheckFileOrTheRunnerIsMissing(t *testing
 		message string
 	}{
 		"a rule of the file is broken":  {`{"checks":[{"name":"Unit","run":["x"]}]}`, true, "name must be"},
+		"the file nests too deep":       {strings.Repeat("[", 17), true, "more than 16 levels"},
 		"the file has an unknown field": {`{"checks":[],"extra":1}`, true, "does not parse"},
 		"the key is unknown":            {`{"checks":[{"name":"a","run":["x"],"key":"branch"}]}`, true, `key must be "tree", "change" or "diff"`},
 		"no runner for the repository":  {unitChecks, false, "no runner"},
@@ -910,6 +911,7 @@ func TestLandIsRefusedWhenItLeavesABrokenCheckFile(t *testing.T) {
 	for name, c := range map[string]struct{ tip, file, required, code, message string }{
 		"the file does not parse":         {"", `{"checks":[`, "", "land_invalid", "the check file of the change"},
 		"a rule of the file is broken":    {"", `{"checks":[{"name":"Unit","run":["x"]}]}`, "", "land_invalid", "name must be"},
+		"the file is too large":           {"", `{"checks":[]}` + strings.Repeat(" ", 64<<10), "", "land_invalid", "larger than 65536 bytes"},
 		"the file has an unknown field":   {"", `{"checks":[],"extra":1}`, "", "land_invalid", "does not parse"},
 		"the file drops a required check": {review, `{"checks":[]}`, requireReview, "required_check_missing", `"review"`},
 	} {
@@ -947,6 +949,26 @@ func TestLandResumedAfterARestartIsRefusedWhenItsFileLacksANewlyRequiredCheck(t 
 	p.answer(req, "pass", "ok")
 	if failed := h.awaitLand(p, l.ID, "failed"); failed.Error.Code != "required_check_missing" || h.mainTip() != base {
 		t.Fatalf("land = %+v: its own check file lacks the check that the new configuration requires", failed)
+	}
+}
+
+func TestLandThatWaitsOverARestartIsRefusedWhenItsCheckFileNestsTooDeep(t *testing.T) {
+	h, run := newLandHarness(t), newRunner(t)
+	p := h.startWard(wardtest.Opts{NoMirror: true, Runner: run})
+	base := h.seedChecked(unitChecks)
+	h.branchFrom(base, "feature/x", "x.txt", "x\n")
+	h.branchFrom(base, "feature/y", ".ward/checks.json", strings.Repeat("[", 17))
+	first := h.postLand(p, "main", "feature/x", nil)
+	req := run.next()
+	h.awaitLand(p, first.ID, "checking")
+	second := h.postLand(p, "main", "feature/y", nil)
+	p.Stop()
+
+	p = h.startWard(wardtest.Opts{NoMirror: true, Runner: run})
+	p.answer(req, "pass", "ok")
+	tip := h.awaitLand(p, first.ID, "landed").Tip
+	if l := h.awaitLand(p, second.ID, "failed"); l.Error.Code != "land_invalid" || !strings.Contains(l.Error.Message, "levels") || h.mainTip() != tip {
+		t.Fatalf("land = %+v, error %+v", l, l.Error)
 	}
 }
 

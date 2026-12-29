@@ -21,12 +21,17 @@ func (f File) HasInputs() bool { return slices.ContainsFunc(f.Checks, narrow) }
 // Uncovered gives the first directory that is not covered. A check without inputs covers none, because it would hide each project
 // that nobody gave a check.
 func (f File) Uncovered(dirs []string) (dir string, found bool) {
-	covered := append([]string{path.Dir(FilePath)}, f.Unchecked...)
+	covered := map[string]bool{path.Dir(FilePath): true}
+	for _, d := range f.Unchecked {
+		covered[d] = true
+	}
 	for _, c := range f.Checks {
-		covered = append(covered, c.Inputs...)
+		for _, in := range c.Inputs {
+			covered[in] = true
+		}
 	}
 	for _, d := range dirs {
-		if !slices.Contains(covered, d) {
+		if !covered[d] {
 			return d, true
 		}
 	}

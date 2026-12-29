@@ -8,47 +8,95 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strings"
 
 	"github.com/go-git/go-git/v5/plumbing"
 	"github.com/go-git/go-git/v5/plumbing/format/idxfile"
 	"github.com/go-git/go-git/v5/plumbing/format/packfile"
 	"github.com/go-git/go-git/v5/storage/memory"
 	"go.majorcontext.com/motte/client"
-	"go.majorcontext.com/ward/internal/check"
 )
 
 const (
 	dirMode  = "40000"
 	hasBatch = 4096
+	// maxEntries and maxBytes bound the memory of a Builder, which keeps each tree that it reads.
+	maxEntries = 1_000_000
+	maxBytes   = 64 << 20
 )
 
+// ErrTooLarge means that the views of one round need more than maxEntries tree entries or maxBytes of trees.
+var ErrTooLarge = fmt.Errorf("the inputs of the checks need more than %d tree entries or %d bytes of trees", maxEntries, maxBytes)
+
+// Builder makes the views of one round of lands.
 type Builder struct {
 	Reader, Importer *client.Client
-	trees            map[string][]entry
+	trees            map[string]*tree
+	entries, bytes   int
 	made             map[string]plumbing.EncodedObject
+}
+
+type tree struct {
+	entries []entry
+	at      map[string]int
+}
+
+// wanted is a part of the paths of the inputs. A part that ends an input is whole, and what is below it does not matter.
+type wanted struct {
+	whole bool
+	below map[string]*wanted
+}
+
+func want(inputs []string) *wanted {
+	top := &wanted{below: map[string]*wanted{}}
+	for _, in := range inputs {
+		w := top
+		for part := range strings.SplitSeq(in, "/") {
+			next := w.below[part]
+			if next == nil {
+				next = &wanted{below: map[string]*wanted{}}
+				w.below[part] = next
+			}
+			w = next
+		}
+		w.whole = true
+	}
+	return top
 }
 
 // Make gives the commit no parent and a fixed text, so equal views have one commit. motte holds the objects only after Store.
 func (b *Builder) Make(ctx context.Context, tree string, inputs []string) (viewTree, commit string, err error) {
-	if viewTree, _, err = b.filter(ctx, tree, "", inputs); err != nil {
+	if viewTree, _, err = b.filter(ctx, tree, want(inputs)); err != nil {
 		return "", "", err
 	}
 	const who = "ward <ward@ward.invalid> 0 +0000"
 	return viewTree, b.add(plumbing.CommitObject, fmt.Appendf(nil, "tree %s\nauthor %s\ncommitter %s\n\nview of a check\n", viewTree, who, who)), nil
 }
 
-func (b *Builder) filter(ctx context.Context, sha, prefix string, inputs []string) (id string, empty bool, err error) {
-	entries, err := b.read(ctx, sha)
+// filter follows the inputs and not the entries, because many paths can name one large tree.
+func (b *Builder) filter(ctx context.Context, sha string, w *wanted) (id string, empty bool, err error) {
+	if err := ctx.Err(); err != nil {
+		return "", false, err
+	}
+	t, err := b.read(ctx, sha)
 	if err != nil {
 		return "", false, err
 	}
+	var found []int
+	for name := range w.below {
+		if i, ok := t.at[name]; ok {
+			found = append(found, i)
+		}
+	}
+	slices.Sort(found)
 	var out []byte
-	for _, e := range entries {
-		inside, above := check.MatchInputs(inputs, prefix+e.name)
-		switch {
-		case inside:
-		case above && e.mode == dirMode:
-			sub, none, err := b.filter(ctx, hex.EncodeToString(e.id), prefix+e.name+"/", inputs)
+	for _, i := range found {
+		e := t.entries[i]
+		if below := w.below[e.name]; !below.whole {
+			if e.mode != dirMode {
+				continue
+			}
+			sub, none, err := b.filter(ctx, hex.EncodeToString(e.id), below)
 			if err != nil {
 				return "", false, err
 			}
@@ -57,8 +105,6 @@ func (b *Builder) filter(ctx context.Context, sha, prefix string, inputs []strin
 			}
 			h := plumbing.NewHash(sub)
 			e.id = h[:]
-		default:
-			continue
 		}
 		out = append(fmt.Appendf(out, "%s %s\x00", e.mode, e.name), e.id...)
 	}
@@ -66,12 +112,12 @@ func (b *Builder) filter(ctx context.Context, sha, prefix string, inputs []strin
 }
 
 func (b *Builder) Directories(ctx context.Context, tree string) ([]string, error) {
-	entries, err := b.read(ctx, tree)
+	t, err := b.read(ctx, tree)
 	if err != nil {
 		return nil, err
 	}
 	var dirs []string
-	for _, e := range entries {
+	for _, e := range t.entries {
 		if e.mode == dirMode {
 			dirs = append(dirs, e.name)
 		}
@@ -79,9 +125,9 @@ func (b *Builder) Directories(ctx context.Context, tree string) ([]string, error
 	return dirs, nil
 }
 
-func (b *Builder) read(ctx context.Context, sha string) ([]entry, error) {
-	if es, ok := b.trees[sha]; ok {
-		return es, nil
+func (b *Builder) read(ctx context.Context, sha string) (*tree, error) {
+	if t, ok := b.trees[sha]; ok {
+		return t, nil
 	}
 	obj, err := b.Reader.Object(ctx, sha)
 	if err != nil {
@@ -90,15 +136,29 @@ func (b *Builder) read(ctx context.Context, sha string) ([]entry, error) {
 	if obj.Type != "tree" {
 		return nil, fmt.Errorf("view: %s is a %s, not a tree", sha, obj.Type)
 	}
+	if b.bytes += len(obj.Data); b.bytes > maxBytes {
+		return nil, ErrTooLarge
+	}
 	es, err := parse(obj.Data)
 	if err != nil {
 		return nil, fmt.Errorf("the tree %s is %w", sha, err)
 	}
-	if b.trees == nil {
-		b.trees = map[string][]entry{}
+	if b.entries += len(es); b.entries > maxEntries {
+		return nil, ErrTooLarge
 	}
-	b.trees[sha] = es
-	return es, nil
+	return b.keep(sha, es), nil
+}
+
+func (b *Builder) keep(sha string, es []entry) *tree {
+	t := &tree{es, make(map[string]int, len(es))}
+	for i, e := range es {
+		t.at[e.name] = i
+	}
+	if b.trees == nil {
+		b.trees = map[string]*tree{}
+	}
+	b.trees[sha] = t
+	return t
 }
 
 func (b *Builder) add(t plumbing.ObjectType, data []byte) string {

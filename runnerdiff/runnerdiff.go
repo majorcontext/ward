@@ -29,6 +29,12 @@ const (
 	submoduleMode = "160000"
 	entryCost     = 256
 	quantum       = time.Millisecond
+	// maxPathBytes bounds the paths of the records of ID.
+	maxPathBytes = 64 << 20
+	// maxHeld bounds the memory of the trees that a walk holds, also of those that a read of the source adds and the walk does
+	// not visit. An entry counts heldCost and its name.
+	maxHeld  = 128 << 20
+	heldCost = 64
 )
 
 var (
@@ -139,6 +145,7 @@ type differ struct {
 	trees      map[string][]Entry
 	changes    []change
 	budget     int64
+	held       int
 	visited    int
 	maxVisited int
 }
@@ -171,6 +178,15 @@ func (d *differ) tree(ctx context.Context, sha string) ([]Entry, error) {
 		return nil, err
 	}
 	for s, es := range out {
+		if _, ok := d.trees[s]; ok {
+			continue
+		}
+		for _, e := range es {
+			d.held += heldCost + len(e.Name)
+		}
+		if d.held > maxHeld {
+			return nil, ErrTooLarge
+		}
 		d.trees[s] = es
 	}
 	t, ok := d.trees[sha]
@@ -336,11 +352,14 @@ func fileType(mode string) string { return mode[:min(len(mode), 3)] }
 
 func isBinary(b []byte) bool { return bytes.IndexByte(b[:min(len(b), binaryProbe)], 0) >= 0 }
 
+// ID returns the diff ID of the change from baseTree to tree. It gives ErrTooLarge when it would visit more than maxEntries
+// entries, when the paths of the entries that differ have more than 64 MiB in all, or when the trees that src gives have more than
+// 128 MiB, where an entry counts 64 bytes and its name.
 func ID(ctx context.Context, src Source, baseTree, tree string, maxEntries int) (string, error) {
 	if baseTree == "" {
 		return "", ErrNoBase
 	}
-	w := idWalk{differ: differ{src: src, trees: map[string][]Entry{}, maxVisited: cmp.Or(maxEntries, Default.Entries)}}
+	w := idWalk{differ: differ{src: src, trees: map[string][]Entry{}, budget: maxPathBytes, maxVisited: cmp.Or(maxEntries, Default.Entries)}}
 	if err := w.compare(ctx, baseTree, tree, ""); err != nil {
 		return "", err
 	}
@@ -404,6 +423,12 @@ func (w *idWalk) compare(ctx context.Context, from, to, prefix string) error {
 			return err
 		}
 		ea, eb := am[n], bm[n]
+		if ea != nil && eb != nil && ea.Mode == eb.Mode && ea.SHA == eb.SHA {
+			continue
+		}
+		if w.budget -= int64(len(prefix) + len(n)); w.budget < 0 {
+			return ErrTooLarge
+		}
 		var subFrom, subTo string
 		var fileFrom, fileTo *Entry
 		if ea != nil && ea.Mode == dirMode {
