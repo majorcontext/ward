@@ -203,13 +203,14 @@ func (s *Server) writeRuns(w http.ResponseWriter, r *http.Request, sc scope, f c
 	writeJSON(w, http.StatusOK, out)
 }
 
-func viewOfRun(run check.Run) wardapi.CheckRun {
-	at := func(t time.Time) string {
-		if t.IsZero() {
-			return ""
-		}
-		return t.UTC().Format(time.RFC3339)
+func at(t time.Time) string {
+	if t.IsZero() {
+		return ""
 	}
+	return t.UTC().Format(time.RFC3339)
+}
+
+func viewOfRun(run check.Run) wardapi.CheckRun {
 	req := run.Request
 	v := wardapi.CheckRun{RequestID: req.ID, Check: req.Check.Name, Key: "tree", Tree: req.Tree, Commit: req.Commit, Base: req.Base,
 		BaseTree: req.BaseTree, Env: req.Env, AcceptedAt: at(req.AcceptedAt), ClosedAt: at(run.ClosedAt)}

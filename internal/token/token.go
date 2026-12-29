@@ -18,7 +18,7 @@ import (
 // ErrToken is the error of a rejected token. It never says why, except as a LifeError.
 var ErrToken = errors.New("token: not accepted")
 
-// MaxLife is how far ahead the exp of an operator, runner or check token may be.
+// MaxLife is how far ahead the exp of an operator, runner, check or lands:read token may be.
 const MaxLife = 15 * time.Minute
 
 // LifeError is the ErrToken of a token that is valid but for an exp more than MaxLife ahead. Only the holder of a trusted
@@ -42,6 +42,8 @@ const (
 	ScopeLand     Scope = "land"
 	ScopeCheck    Scope = "check"
 	ScopeRunner   Scope = "runner"
+	// ScopeLandsRead reads the public part of the lands of one repository.
+	ScopeLandsRead Scope = "lands:read"
 )
 
 const (
@@ -87,7 +89,7 @@ func (c Claims) valid() bool {
 			len(o.Label) <= grant.MaxLabelBytes && !strings.ContainsFunc(o.Label, unicode.IsControl)
 	}
 	switch c.Scope {
-	case ScopeRead, ScopeLand, ScopeCheck:
+	case ScopeRead, ScopeLand, ScopeCheck, ScopeLandsRead:
 		return c.Repo != ""
 	case ScopeOperator, ScopeRunner:
 		return true
@@ -159,7 +161,11 @@ func (v *Verifier) AcceptWD1(keys ...Key) *Verifier {
 func (v *Verifier) Verify(tok string, now time.Time) (Claims, error) {
 	at := func() time.Time { return now }
 	if strings.HasPrefix(tok, legacyPrefix) {
-		return verify(tok, legacyPrefix, legacyContext, "", at, func(kid string) (Key, bool) { k, ok := v.legacy[kid]; return k, ok })
+		c, err := verify(tok, legacyPrefix, legacyContext, "", at, func(kid string) (Key, bool) { k, ok := v.legacy[kid]; return k, ok })
+		if c.Scope == ScopeLandsRead {
+			return Claims{}, ErrToken
+		}
+		return c, err
 	}
 	return VerifyWith(tok, at, func(kid string) (Key, bool) { k, ok := v.keys[kid]; return k, ok })
 }

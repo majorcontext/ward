@@ -39,10 +39,16 @@ func (s *Store) Land(_ context.Context, id string) (land.Land, bool, error) {
 	defer s.lock()()
 	for _, l := range s.lands {
 		if l.ID == id {
-			return clone(*l), true, nil
+			return s.whole(l), true, nil
 		}
 	}
 	return land.Land{}, false, nil
+}
+
+func (s *Store) whole(l *land.Land) land.Land {
+	c := clone(*l)
+	c.EndedAt = s.endedAt[l.ID]
+	return c
 }
 
 func (s *Store) NextLands(_ context.Context, key land.Key, n int) ([]land.Land, error) {
@@ -144,13 +150,22 @@ func (s *Store) LastEndedLand(_ context.Context, key land.Key, branch string) (l
 func (s *Store) ListLands(_ context.Context, f land.ListFilter, before int64, n int) ([]land.Listed, error) {
 	defer s.lock()()
 	var out []land.Listed
+	kept := func(l *land.Land) bool { return l.Repo == f.Repo && (f.Refs == nil || slices.Contains(f.Refs, l.Ref)) }
+	if f.After != "" {
+		if !slices.ContainsFunc(s.lands, func(l *land.Land) bool { return l.ID == f.After && kept(l) }) {
+			return nil, nil
+		}
+		if after := s.seq["land:"+f.After]; before <= 0 || after < before {
+			before = after
+		}
+	}
 	for _, l := range slices.Backward(s.lands) {
 		seq := s.seq["land:"+l.ID]
 		if len(out) == n {
 			break
 		}
-		if l.Repo == f.Repo && (f.Ref == "" || l.Ref == f.Ref) && (f.State == "" || l.State == f.State) && (before <= 0 || seq < before) {
-			out = append(out, land.Listed{Seq: seq, Land: clone(*l)})
+		if kept(l) && (f.Ref == "" || l.Ref == f.Ref) && (f.State == "" || l.State == f.State) && (before <= 0 || seq < before) {
+			out = append(out, land.Listed{Seq: seq, Land: s.whole(l)})
 		}
 	}
 	return out, nil

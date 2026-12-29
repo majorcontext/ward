@@ -66,6 +66,8 @@ type Deps struct {
 	Servers identity.Authenticator
 	// Homes, when set, passes on the lands of a repository whose home is another server.
 	Homes *home.Service
+	// Public holds what the scope lands:read may see, by repository.
+	Public map[string]land.Public
 	// UserTokens, when set, serves the administration of per-user tokens to an operator token.
 	UserTokens usertoken.Store
 	Registry   *prometheus.Registry
@@ -81,6 +83,8 @@ type Server struct {
 	mux      *http.ServeMux
 	requests *prometheus.CounterVec
 	refused  *prometheus.CounterVec
+	// readers holds a value for each request with the scope lands:read that runs.
+	readers chan struct{}
 }
 
 // New returns the handler.
@@ -94,7 +98,7 @@ func New(d Deps) *Server {
 	if d.Registry == nil {
 		d.Registry = prometheus.NewRegistry()
 	}
-	s := &Server{d: d, mux: http.NewServeMux(), bearer: bearer.Authenticator{Verifier: d.Verifier, Now: d.Now}, lander: d.Human}
+	s := &Server{d: d, mux: http.NewServeMux(), bearer: bearer.Authenticator{Verifier: d.Verifier, Now: d.Now}, lander: d.Human, readers: make(chan struct{}, publicReaders)}
 	s.requests = prometheus.NewCounterVec(prometheus.CounterOpts{Name: "ward_http_requests_total", Help: "Requests by route."}, []string{"route"})
 	s.refused = prometheus.NewCounterVec(prometheus.CounterOpts{Name: "ward_tokens_refused_total", Help: "Valid tokens that ward refused, by reason."}, []string{"reason"})
 	s.refused.WithLabelValues(lifeReason)
@@ -114,10 +118,10 @@ func New(d Deps) *Server {
 	s.mux.HandleFunc("GET /v1/mirrors/{name}", s.getMirror)
 	s.mux.HandleFunc("POST /v1/mirrors/{name}/reconcile", s.reconcile)
 	s.mux.HandleFunc("POST /v1/lands", s.land)
-	s.mux.HandleFunc("GET /v1/lands", s.listLands)
-	s.mux.HandleFunc("GET /v1/lands/{id}", s.getLand)
+	s.mux.HandleFunc("GET /v1/lands", s.publicOr(s.listLands, s.listPublicLands))
+	s.mux.HandleFunc("GET /v1/lands/{id}", s.publicOr(s.getLand, s.getPublicLand))
 	s.mux.HandleFunc("DELETE /v1/lands/{id}", s.cancelLand)
-	s.mux.HandleFunc("GET /v1/lands/{id}/checks", s.listLandChecks)
+	s.mux.HandleFunc("GET /v1/lands/{id}/checks", s.publicOr(s.listLandChecks, s.listPublicChecks))
 	s.mux.HandleFunc("GET /v1/checks", s.listChecks)
 	s.mux.HandleFunc("POST /v1/results", s.postResult)
 	s.mux.HandleFunc("POST /v1/tokens", s.createUserToken)

@@ -20,6 +20,7 @@ const (
 	CodeRequiredMissing  Code = "required_check_missing"
 	CodeLandIDInUse      Code = "land_id_in_use"
 	CodeTooManyLands     Code = "too_many_lands"
+	CodeTooManyRequests  Code = "too_many_requests"
 	CodeLandTimeout      Code = "land_timeout"
 	CodeLandCanceled     Code = "land_canceled"
 	CodeKeyRevoked       Code = "key_revoked"
@@ -137,4 +138,55 @@ type Land struct {
 	Commits       []api.LandedCommit `json:"commits"`
 	BranchDeleted bool               `json:"branch_deleted"`
 	Error         *Error             `json:"error"`
+}
+
+// PublicLand is the land that a token with the scope lands:read gets. Each field is one that everybody may see.
+type PublicLand struct {
+	// ID can be a text that the caller of the land chose.
+	ID        string        `json:"id"`
+	Repo      string        `json:"repo"`
+	Ref       string        `json:"ref"`
+	State     LandState     `json:"state"`
+	CreatedAt string        `json:"created_at"`
+	EndedAt   string        `json:"ended_at"`
+	Checks    []PublicCheck `json:"checks"`
+	// Tip, FastForward and Commits are set only when the land landed.
+	Tip         string         `json:"tip"`
+	FastForward bool           `json:"fast_forward"`
+	Commits     []PublicCommit `json:"commits"`
+	Error       *PublicError   `json:"error"`
+}
+
+type PublicCheck struct {
+	Name      string      `json:"name"`
+	State     CheckStatus `json:"state"`
+	Until     string      `json:"until,omitempty"`
+	RequestID string      `json:"request_id,omitempty"`
+	Reused    bool        `json:"reused,omitempty"`
+}
+
+type PublicCommit struct {
+	New string `json:"new"`
+}
+
+type PublicError struct {
+	Code Code `json:"code"`
+}
+
+type PublicCheckRun struct {
+	RequestID  string `json:"request_id"`
+	Check      string `json:"check"`
+	State      string `json:"state"`
+	Status     string `json:"status"`
+	AcceptedAt string `json:"accepted_at"`
+	ClosedAt   string `json:"closed_at"`
+}
+
+type PublicLandList struct {
+	Items  []PublicLand `json:"items"`
+	Cursor string       `json:"cursor,omitempty"`
+}
+
+type PublicCheckRunList struct {
+	Items []PublicCheckRun `json:"items"`
 }

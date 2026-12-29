@@ -70,9 +70,13 @@ func (s *Store) InsertLand(ctx context.Context, l land.Land, maxOpen int) error 
 }
 
 func (s *Store) Land(ctx context.Context, id string) (land.Land, bool, error) {
-	l, err := decodeLand(s.q.QueryRowContext(ctx, selectLand, id))
+	var ended int64
+	l, err := decodeLand(framed{s.q.QueryRowContext(ctx, `SELECT ended_at, body FROM lands WHERE id = ?`, id), []any{&ended}, nil})
 	if errors.Is(err, sql.ErrNoRows) {
 		return land.Land{}, false, nil
+	}
+	if ended != 0 {
+		l.EndedAt = fromMicro(ended)
 	}
 	return l, err == nil, err
 }
@@ -204,8 +208,20 @@ func (s *Store) ListLands(ctx context.Context, f land.ListFilter, before int64, 
 	if before <= 0 {
 		before = math.MaxInt64
 	}
-	rows, err := s.q.QueryContext(ctx, `SELECT seq, body FROM lands WHERE repo = ? AND (? = '' OR ref = ?) AND (? = '' OR json_extract(body, '$.state') = ?) AND seq < ? ORDER BY seq DESC LIMIT ?`,
-		f.Repo, f.Ref, f.Ref, string(f.State), string(f.State), before, n)
+	refs, err := json.Marshal(f.Refs)
+	if err != nil {
+		return nil, err
+	}
+	// The inner query sorts sequence numbers from the index lands_queue. It reads a body only for a filter on the state.
+	const ofRefs = `repo = ? AND (? = 'null' OR ref IN (SELECT value FROM json_each(?)))`
+	where, args := ofRefs+` AND (? = '' OR ref = ?) AND seq < ?`, []any{f.Repo, string(refs), string(refs), f.Ref, f.Ref, before}
+	if f.State != "" {
+		where, args = where+` AND ended = ? AND body ->> '$.state' = ?`, append(args, f.State.Ended(), string(f.State))
+	}
+	if f.After != "" {
+		where, args = where+` AND seq < (SELECT seq FROM lands WHERE id = ? AND `+ofRefs+`)`, append(args, f.After, f.Repo, string(refs), string(refs))
+	}
+	rows, err := s.q.QueryContext(ctx, `SELECT seq, ended_at, body FROM lands WHERE seq IN (SELECT seq FROM lands WHERE `+where+` ORDER BY seq DESC LIMIT ?) ORDER BY seq DESC`, append(args, n)...)
 	if err != nil {
 		return nil, err
 	}
@@ -213,12 +229,12 @@ func (s *Store) ListLands(ctx context.Context, f land.ListFilter, before int64, 
 	var out []land.Listed
 	for rows.Next() {
 		var it land.Listed
-		var raw string
-		if err := rows.Scan(&it.Seq, &raw); err != nil {
+		var ended int64
+		if it.Land, err = decodeLand(framed{rows, []any{&it.Seq, &ended}, nil}); err != nil {
 			return nil, err
 		}
-		if err := json.Unmarshal([]byte(raw), &it.Land); err != nil {
-			return nil, err
+		if ended != 0 {
+			it.Land.EndedAt = fromMicro(ended)
 		}
 		out = append(out, it)
 	}

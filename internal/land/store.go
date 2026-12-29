@@ -79,6 +79,17 @@ type Land struct {
 	// Actor made the request. It is zero for a land that an earlier release stored.
 	Actor meta.Actor `json:"actor,omitzero"`
 	Owner string     `json:"owner,omitempty"`
+	// CreatedAt is zero for a land that an earlier release stored.
+	CreatedAt time.Time `json:"created_at,omitzero"`
+	// EndedAt is the time of the save that ended the land. The store sets it in Land and ListLands, and a save ignores it.
+	EndedAt time.Time `json:"-"`
+}
+
+// Public names what the scope lands:read may see of a repository.
+type Public struct {
+	Repo   string   `json:"repo"`
+	Refs   []string `json:"refs"`
+	Checks []string `json:"checks"`
 }
 
 // StartedBy reports whether the key kid of another server made the land.
@@ -190,6 +201,11 @@ type Store interface {
 type ListFilter struct {
 	Repo, Ref string
 	State     State
+	// Refs, when it is not nil, keeps the lands onto these refs.
+	Refs []string
+	// After, when it is set, is the ID of a land of Repo and Refs. Only older lands follow, and none when there is no such
+	// land.
+	After string
 }
 
 type Listed struct {

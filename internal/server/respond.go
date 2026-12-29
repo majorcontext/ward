@@ -42,6 +42,8 @@ var statuses = map[code]int{
 	codeLeaseLost:        http.StatusGone,
 	codeKeyExists:        http.StatusConflict,
 
+	wardapi.CodeTooManyRequests: http.StatusTooManyRequests,
+
 	wardapi.CodeHomeElsewhere:   http.StatusConflict,
 	wardapi.CodeHomeUnknown:     http.StatusServiceUnavailable,
 	wardapi.CodeHomeUnavailable: http.StatusServiceUnavailable,

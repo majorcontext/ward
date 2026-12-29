@@ -49,7 +49,7 @@ hookSecret:
   key: secret
 
 # trustedKeys is the list of caller public keys. Each entry has kid, key (standard base64 of an ML-DSA-65 public key)
-# and scopes (read, operator, land, check, runner). Set trustedKeysSecret to read the JSON list from an existing Secret instead.
+# and scopes (read, operator, land, lands:read, check, runner). Set trustedKeysSecret to read the JSON list from an existing Secret instead.
 # Set at most one of the two.
 trustedKeys: []
 trustedKeysSecret:
@@ -79,6 +79,10 @@ requiredChecks: []
 # waivedChecks lists checks that ward does not ask for until a time. Each has repo, ref, checks and until (RFC 3339, at most
 # 24 hours after the start of ward). It sets WARD_WAIVED_CHECKS. Empty means no waiver.
 waivedChecks: []
+
+# publicLands lists what a token with the scope lands:read may see. Each has repo, refs (names of refs) and checks (names).
+# It sets WARD_PUBLIC_LANDS. Empty means nothing.
+publicLands: []
 
 # githubApiUrl sets WARD_GITHUB_API_URL, for a GitHub Enterprise Server.
 githubApiUrl: ""

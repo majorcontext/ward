@@ -55,6 +55,8 @@ type RunFilter struct {
 	Repo     string
 	Trees    []string
 	BaseTree string
+	// IDs adds the runs of these requests to the runs of Trees.
+	IDs []string
 }
 
 type Run struct {

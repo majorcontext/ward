@@ -361,5 +361,21 @@ func Run(t *testing.T, newStore func(t *testing.T) Store) {
 		if got, _ := s.ListLands(ctx, land.ListFilter{Repo: "r", Ref: "main", State: land.Queued}, 0, 10); len(got) != 1 || got[0].Land.ID != "a" {
 			t.Fatalf("queued lands of main = %+v", got)
 		}
+		if one, _, _ := s.Land(ctx, "b"); one.EndedAt.IsZero() || !one.EndedAt.Equal(all[1].Land.EndedAt) || !all[0].Land.EndedAt.IsZero() {
+			t.Fatalf("end of b = %v and %v, end of c = %v", one.EndedAt, all[1].Land.EndedAt, all[0].Land.EndedAt)
+		}
+		for after, want := range map[string]string{"": "b a", "b": "a", "a": "", "c": "", "x": "", "none": ""} {
+			got, err := s.ListLands(ctx, land.ListFilter{Repo: "r", Refs: []string{"main"}, After: after}, 0, 10)
+			var have []land.Land
+			for _, l := range got {
+				have = append(have, l.Land)
+			}
+			if err != nil || strings.Join(ids(have), " ") != want {
+				t.Errorf("lands of main after %q = %v, %v, want %q", after, ids(have), err, want)
+			}
+		}
+		if got, _ := s.ListLands(ctx, land.ListFilter{Repo: "r", Refs: []string{}}, 0, 10); len(got) != 0 {
+			t.Fatalf("lands of no ref = %+v", got)
+		}
 	})
 }

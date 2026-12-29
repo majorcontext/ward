@@ -41,7 +41,7 @@ func TestVerify(t *testing.T) {
 	key, otherKey, legacyKey := generate(t), generate(t), generate(t)
 	pub := key.Public()
 	now := time.Unix(1000, 0)
-	scopes := []token.Scope{token.ScopeRead}
+	scopes := []token.Scope{token.ScopeRead, token.ScopeLandsRead}
 	v := token.NewVerifier(token.Key{Kid: "k", Public: pub, Scopes: scopes})
 	withLegacy := v.AcceptWD1(token.Key{Kid: "old", Public: legacyKey.Public(), Scopes: scopes})
 	mint := func(s token.Signer, c token.Claims) string {
@@ -82,6 +82,9 @@ func TestVerify(t *testing.T) {
 		{"wrong prefix", v, "wd3." + parts[1] + "." + parts[2], false},
 		{"wd1 refused when not accepted", v, legacy, false},
 		{"wd1 accepted from a wd1 key", withLegacy, legacy, true},
+		{"wd2 reader of lands", v, signAs(key, "wd2.", token.Context, `{"kid":"k","scope":"lands:read","repo":"r","exp":1800}`), true},
+		{"reader of lands with no repository", v, signAs(key, "wd2.", token.Context, `{"kid":"k","scope":"lands:read","exp":1800}`), false},
+		{"wd1 reader of lands", withLegacy, signAs(legacyKey, "wd1.", "ward-token-v1", `{"kid":"old","scope":"lands:read","repo":"r","exp":1800}`), false},
 		{"expired wd1", withLegacy, signAs(legacyKey, "wd1.", "ward-token-v1", `{"kid":"old","scope":"read","repo":"r","exp":1000}`), false},
 		{"wd1 scope the key may not sign", withLegacy, signAs(legacyKey, "wd1.", "ward-token-v1", `{"kid":"old","scope":"operator","exp":2000}`), false},
 		{"wd1 key does not sign wd2", withLegacy, mint(token.Signer{Kid: "old", Key: legacyKey}, token.Claims{Scope: token.ScopeRead, Repo: "r", Exp: 2000}), false},
@@ -132,7 +135,7 @@ func TestAnMLDSATokenBindsItsContextAndSize(t *testing.T) {
 func TestVerifyLimitsTheLifeOfAnOperatorRunnerOrCheckToken(t *testing.T) {
 	t.Parallel()
 	key, now := generate(t), time.Unix(1000, 0)
-	all := []token.Scope{token.ScopeRead, token.ScopeLand, token.ScopeOperator, token.ScopeRunner, token.ScopeCheck}
+	all := []token.Scope{token.ScopeRead, token.ScopeLand, token.ScopeOperator, token.ScopeRunner, token.ScopeCheck, token.ScopeLandsRead}
 	mint := func(kid string, scope token.Scope, life time.Duration) string {
 		tok, err := token.Signer{Kid: kid, Key: key}.Mint(token.Claims{Scope: scope, Repo: "r", Exp: now.Add(life).Unix()})
 		if err != nil {

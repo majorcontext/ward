@@ -515,7 +515,7 @@ func (h *Harness) StartWard(o Opts) *Proc {
 	seed := PemOf(h.T, h.Motte.Operator.Key.(*signing.Private))
 	var keys []map[string]any
 	for _, kid := range []string{"c", "c2", "c3"} {
-		keys = append(keys, map[string]any{"kid": kid, "key": h.callerPK.String(), "scopes": []string{"read", "operator", "land", "check", "runner"}})
+		keys = append(keys, map[string]any{"kid": kid, "key": h.callerPK.String(), "scopes": []string{"read", "operator", "land", "check", "runner", "lands:read"}})
 	}
 	trusted, _ := json.Marshal(keys)
 	dataDir, credFile := h.DataDir, h.credFile()

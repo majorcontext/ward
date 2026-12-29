@@ -118,6 +118,10 @@ spec:
             - name: WARD_WAIVED_CHECKS
               value: {{ toJson .Values.waivedChecks | quote }}
             {{- end }}
+            {{- if .Values.publicLands }}
+            - name: WARD_PUBLIC_LANDS
+              value: {{ toJson .Values.publicLands | quote }}
+            {{- end }}
             {{- with .Values.githubApiUrl }}
             - name: WARD_GITHUB_API_URL
               value: {{ . | quote }}

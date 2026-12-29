@@ -34,6 +34,27 @@ func TestParseRequired(t *testing.T) {
 	}
 }
 
+func TestParsePublicLands(t *testing.T) {
+	t.Parallel()
+	for in, want := range map[string]string{
+		`[{"repo":"r","refs":["main"],"checks":["unit"]},{"repo":"q","refs":["main"]}]`: "",
+		`[]`:    "",
+		`null`:  "not null",
+		`[] []`: "data follows",
+		`[{"repo":"r","refs":["main"],"branch":true}]`:               "must be a JSON list",
+		`[{"refs":["main"]}]`:                                        "each entry needs",
+		`[{"repo":"r","refs":[]}]`:                                   "each entry needs",
+		`[{"repo":"r","refs":["main"]},{"repo":"r","refs":["dev"]}]`: "each entry needs",
+		`[{"repo":"r","refs":["release/*"]}]`:                        "name of one ref",
+		`[{"repo":"r","refs":["main"],"checks":["Unit"]}]`:           "check name",
+	} {
+		_, err := parsePublicLands([]byte(in))
+		if want == "" && err != nil || want != "" && (err == nil || !strings.Contains(err.Error(), want)) {
+			t.Errorf("%s: %v, want %q", in, err, want)
+		}
+	}
+}
+
 func TestLoadReadsOnlyMLDSA65KeysOfAnAcceptedGeneration(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
@@ -56,6 +77,8 @@ func TestLoadReadsOnlyMLDSA65KeysOfAnAcceptedGeneration(t *testing.T) {
 		{goodFile, "", "1", short, "WARD_TRUSTED_KEYS_WD1: " + notKey, 0},
 		{goodFile, "", "0", entry, "", 0},
 		{goodFile, "", "0", short, "", 0},
+		{goodFile, "", "1", strings.Replace(entry, `"read"`, `"lands:read"`, 1), `WARD_TRUSTED_KEYS_WD1: key "old" has the scope lands:read, which only a wd2 token can have`, 0},
+		{goodFile, strings.Replace(entry, `"read"`, `"lands:read"`, 1), "", "", "", 0},
 		{goodFile, "", "2", entry, "WARD_ACCEPT_WD1 must be 0 or 1", 0},
 	} {
 		env := map[string]string{"WARD_DATA_DIR": dir, "WARD_MOTTE_URL": "http://m", "WARD_MOTTE_KID": "k", "WARD_MOTTE_KEY_FILE": c.key, "WARD_TRUSTED_KEYS": c.trusted, "WARD_ACCEPT_WD1": c.accept, "WARD_TRUSTED_KEYS_WD1": c.wd1}

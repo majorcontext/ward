@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -46,10 +47,12 @@ type Config struct {
 	// Audience is the public URL of this ward that a token of another server must name.
 	Audience string
 	// Homes holds the wards of other servers by the name of the server; empty passes no land on.
-	Homes   map[string]home.Ward
-	TLSCert string
-	TLSKey  string
-	OTLP    bool
+	Homes map[string]home.Ward
+	// PublicLands holds what the scope lands:read may see, by repository.
+	PublicLands map[string]land.Public
+	TLSCert     string
+	TLSKey      string
+	OTLP        bool
 }
 
 // Load reads the configuration from getenv. It refuses a value that the specification calls an error.
@@ -98,6 +101,11 @@ func Load(getenv func(string) string) (Config, error) {
 			return c, fmt.Errorf("WARD_WAIVED_CHECKS: %w", err)
 		}
 		c.Land.Waivers = append(active, ended...)
+	}
+	if raw := getenv("WARD_PUBLIC_LANDS"); raw != "" {
+		if c.PublicLands, err = parsePublicLands([]byte(raw)); err != nil {
+			return c, fmt.Errorf("WARD_PUBLIC_LANDS: %w", err)
+		}
 	}
 	if v := getenv("WARD_GITHUB_API_URL"); v != "" {
 		if u, err := url.Parse(v); err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" {
@@ -305,6 +313,40 @@ func parseRequired(raw []byte) ([]land.Requirement, error) {
 	return out, nil
 }
 
+// parsePublicLands reads the JSON list of what the scope lands:read may see: [{"repo","refs","checks"}].
+func parsePublicLands(raw []byte) (map[string]land.Public, error) {
+	var in []land.Public
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&in); err != nil {
+		return nil, fmt.Errorf("must be a JSON list of {repo, refs, checks}: %w", err)
+	}
+	if in == nil {
+		return nil, errors.New("must be a JSON list, not null")
+	}
+	if _, err := dec.Token(); err != io.EOF {
+		return nil, errors.New("data follows the list")
+	}
+	out := make(map[string]land.Public, len(in))
+	for _, p := range in {
+		if _, again := out[p.Repo]; again || p.Repo == "" || len(p.Refs) == 0 {
+			return nil, errors.New("each entry needs a repo that no other entry has and a non-empty list of refs")
+		}
+		for _, r := range p.Refs {
+			if !land.ValidRef(r) {
+				return nil, fmt.Errorf("ref %q must be the name of one ref", r)
+			}
+		}
+		for _, n := range p.Checks {
+			if !check.ValidName(n) {
+				return nil, fmt.Errorf("check name %q must be 1 to 40 characters of a-z 0-9 -", n)
+			}
+		}
+		out[p.Repo] = p
+	}
+	return out, nil
+}
+
 // MaxWaiver is the longest time from the start of ward to the end of a waiver, so a forgotten waiver ends within a day.
 const MaxWaiver = 24 * time.Hour
 
@@ -359,6 +401,11 @@ func (c *Config) loadWD1(getenv func(string) string) error {
 		if err != nil {
 			return fmt.Errorf("WARD_TRUSTED_KEYS_WD1: %w", err)
 		}
+		for _, k := range keys {
+			if slices.Contains(k.Scopes, token.ScopeLandsRead) {
+				return fmt.Errorf("WARD_TRUSTED_KEYS_WD1: key %q has the scope %s, which only a wd2 token can have", k.Kid, token.ScopeLandsRead)
+			}
+		}
 		c.TrustedKeysWD1 = keys
 	case "0":
 	default:
@@ -389,7 +436,7 @@ func parseTrustedKeys(raw string) ([]token.Key, error) {
 		}
 		tk := token.Key{Kid: k.Kid, Public: pub}
 		for _, s := range k.Scopes {
-			if s != string(token.ScopeRead) && s != string(token.ScopeOperator) && s != string(token.ScopeLand) && s != string(token.ScopeCheck) && s != string(token.ScopeRunner) {
+			if s != string(token.ScopeRead) && s != string(token.ScopeOperator) && s != string(token.ScopeLand) && s != string(token.ScopeCheck) && s != string(token.ScopeRunner) && s != string(token.ScopeLandsRead) {
 				return nil, fmt.Errorf("key %q has the unknown scope %q", k.Kid, s)
 			}
 			tk.Scopes = append(tk.Scopes, token.Scope(s))

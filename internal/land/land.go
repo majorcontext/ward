@@ -319,7 +319,7 @@ func (s *Service) Enqueue(ctx context.Context, req Request) (Land, error) {
 	if err := s.refuse(ctx, req); err != nil {
 		return Land{}, err
 	}
-	l := Land{ID: id, Repo: req.Repo, Ref: req.Ref, Branch: req.Branch, Base: req.Base, DeleteBranch: req.DeleteBranch, State: Queued, Checks: []CheckState{}, Actor: req.Actor, Owner: req.Owner}
+	l := Land{ID: id, Repo: req.Repo, Ref: req.Ref, Branch: req.Branch, Base: req.Base, DeleteBranch: req.DeleteBranch, State: Queued, Checks: []CheckState{}, Actor: req.Actor, Owner: req.Owner, CreatedAt: s.clock.Now().UTC()}
 	ctx, end := span(ctx, "ward.land.enqueue", attribute.String("land_id", l.ID))
 	s.queued.Store(l.ID, s.clock.Now())
 	err := s.store.InsertLand(ctx, l, cmp.Or(s.cfg.MaxOpen, DefaultMaxOpen))

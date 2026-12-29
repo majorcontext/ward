@@ -186,6 +186,13 @@ func Run(t *testing.T, newStore func(t *testing.T) check.Store) {
 		if got, _ := s.Runs(ctx, check.RunFilter{Repo: "other", Trees: []string{"t"}}, 0, 10, at); len(got) != 0 {
 			t.Fatalf("runs of another repository = %+v", got)
 		}
+		got, err := s.Runs(ctx, check.RunFilter{Repo: "r", IDs: []string{"a", "d", "none"}}, 0, 10, at)
+		if err != nil || len(got) != 2 || got[0].Request.ID != "d" || got[1].Request.ID != "a" || got[1].Result == nil {
+			t.Fatalf("runs by ID = %+v, %v", got, err)
+		}
+		if got, err := s.Runs(ctx, check.RunFilter{Repo: "other", IDs: []string{"a"}}, 0, 10, at); err != nil || len(got) != 0 {
+			t.Fatalf("runs by ID of another repository = %+v, %v", got, err)
+		}
 	})
 	t.Run("a pass closes the other open requests of its key", func(t *testing.T) {
 		s := newStore(t)

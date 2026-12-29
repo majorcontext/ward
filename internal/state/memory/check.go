@@ -58,7 +58,7 @@ func (s *Store) Runs(_ context.Context, f check.RunFilter, before int64, n int, 
 			break
 		}
 		seq := s.seq["request:"+r.ID]
-		if r.Repo != f.Repo || !slices.Contains(f.Trees, r.Tree) || f.BaseTree != "" && r.BaseTree != f.BaseTree || before > 0 && seq >= before {
+		if r.Repo != f.Repo || !slices.Contains(f.Trees, r.Tree) && !slices.Contains(f.IDs, r.ID) || f.BaseTree != "" && r.BaseTree != f.BaseTree || before > 0 && seq >= before {
 			continue
 		}
 		run := check.Run{Seq: seq, Request: clone(*r), ClosedAt: s.closedAt[r.ID]}

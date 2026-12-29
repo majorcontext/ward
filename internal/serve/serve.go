@@ -124,7 +124,7 @@ func Run(ctx context.Context, getenv func(string) string, ln net.Listener, opts 
 			return lands.Start(ctx)
 		}, stop: func() { lands.Wait() }},
 		component{name: "http", start: func(ctx context.Context) error {
-			deps := server.Deps{Store: store, Verifier: token.NewVerifier(cfg.TrustedKeys...).AcceptWD1(cfg.TrustedKeysWD1...), Logger: opts.Logger, Land: lands, Checks: checks, UserTokens: store, Keys: store, KeyVerifier: keys, Servers: serverkey.Authenticator{Keys: store, Audience: cfg.Audience, Now: time.Now}, Audit: store, Now: time.Now}
+			deps := server.Deps{Store: store, Verifier: token.NewVerifier(cfg.TrustedKeys...).AcceptWD1(cfg.TrustedKeysWD1...), Logger: opts.Logger, Land: lands, Checks: checks, UserTokens: store, Keys: store, KeyVerifier: keys, Servers: serverkey.Authenticator{Keys: store, Audience: cfg.Audience, Now: time.Now}, Audit: store, Public: cfg.PublicLands, Now: time.Now}
 			if len(cfg.Homes) > 0 {
 				deps.Homes = home.New(home.Config{Wards: cfg.Homes, MotteURL: cfg.Land.URL, Signer: mottegrant.Signer{Kid: cfg.Land.Kid, Key: cfg.Land.Key}, Store: store, Log: opts.Logger})
 			}
