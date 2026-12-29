@@ -94,7 +94,7 @@ jobs:
           persist-credentials: false
       - uses: opentofu/setup-opentofu@a1320f892987e89d278cc92dc5adc984fb93aca4 # v2.0.2
         with:
-          tofu_version: 1.12.6
+          tofu_version: 1.12.16
           tofu_wrapper: false
       # The ward runners give a check no network, and the init downloads the provider.
       - run: tofu -chdir=deploy/gcp/tofu fmt -check -recursive

@@ -112,7 +112,7 @@ output "ward" {
 
 OpenTofu reads the lock file of the root only. Keep the exact version above, which this repository tests. Run `tofu get`, then `tofu providers lock -platform=linux_amd64 -platform=linux_arm64 -platform=darwin_arm64`, and commit the `.terraform.lock.hcl` that it writes.
 
-**Terraform works too.** This repository tests the module with OpenTofu 1.12.6 and Terraform 1.15.5. Write `terraform` in place of `tofu` in each command here. The two use different registries, so the lock file must come from the tool that you use: `terraform get`, then `terraform providers lock` with the same platforms. Use one tool for one state, and do not change between them.
+**Terraform works too.** This repository tests the module with OpenTofu 1.12.16 and Terraform 1.15.5. Write `terraform` in place of `tofu` in each command here. The two use different registries, so the lock file must come from the tool that you use: `terraform get`, then `terraform providers lock` with the same platforms. Use one tool for one state, and do not change between them.
 
 ### Inputs
 
