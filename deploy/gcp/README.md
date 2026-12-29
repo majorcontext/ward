@@ -148,10 +148,12 @@ OpenTofu reads the lock file of the root only. Keep the exact version above, whi
 | `runner_cache_from_image` | `false` | start the cache of each check as a copy of `/cache` in `check_image`, see [Cache](../../docs/standalone-runner.md#cache) |
 | `runner_max_run_seconds` | `14400` | Google stops the runner after this time |
 | `runner_rollout` | `1` | change it to update the system of the runner at its next start |
+| `runner_generation` | `null` | a new text replaces the VM of the runner and its disk, see [Update](#update). To remove it changes nothing |
 | `runsc` | 20261214.0 | release of gVisor and its SHA-512 |
 | `deletion_protection` | `true` | protects the disk of the state and the bucket in the project |
 | `allowed_source_ranges` | `["*"]` | addresses that reach the server; the runner is always in |
 | `requests_per_minute` | `1200` | limit of one address |
+| `request_log_sample_rate` | `1` | part of the requests in the log of the load balancer, above 0 and at most 1. A lower rate costs less, and it also loses requests that the edge denied |
 | `python_image`, `rclone_image` | pinned | images of the backup, by digest |
 | `notification_channels` | `[]` | channels of the alerts |
 
@@ -269,7 +271,8 @@ A check can arrive in the moment of the shutdown. The runner then loses its leas
 
 - **ward**: set `ward_image` and apply. The old VM stops before the new one starts, so there is always one writer of the state. ward is away for some minutes. Callers try again, and lands go on afterwards. The runner takes the new program at its next start.
 - **System of the server**: change `rollout` each month and for each serious vulnerability. Each new VM starts from the newest image of the family.
-- **System of the runner**: change `runner_rollout`. The next start updates the packages and deletes the old images.
+- **System of the runner**: change `runner_rollout`. The next start updates the packages and deletes the old images, and it keeps the disk.
+- **A new VM of the runner**: do this from time to time, for example each month, so that the runner starts from a new image and an empty disk. Set `runner_generation`, for example to the month, and apply when no check runs. The new VM makes a new key. Read it as in step 10 of the [first apply](#before-the-first-apply), set `runner_public_key` and apply again, which replaces the server VM too. Until then ward refuses the new runner, and the checks wait. This is no answer to a break-in: a false pass stays, so follow [the steps for it](#the-key-of-ward-at-motte).
 - **A new value of a secret**: add a version, then change `rollout`.
 - **Check image**: set `check_image`. Its text is part of each result, so each check runs again. This replaces the server VM too.
 
@@ -526,4 +529,4 @@ Without a real project, these parts ran:
 - In CI, the same Debian 13: a container of gVisor on the network of these checks reaches a listed host and builds and tests both repositories. It reaches no other host, no metadata server, no name server, no address of the internet, no other port of the VM and no other check. Each of these has a control that passes on another network or without the rule.
 - In CI (`.github/workflows/gcp.yml`), Debian 13 with the real start script: the setup, the key, a second start, the shutdown, and that a container can neither read nor write the metadata server with the rule, and can do both without it.
 
-Only a real apply can prove these: the rights of the accounts, the certificate and the edge, Container-Optimized OS with these units, gVisor with the KVM of a nested machine, the guest attributes, `max_run_duration`, the alerts, the lock of the outside bucket, that rclone gets the account of the VM and that the roles on the bucket in the project are enough, that Google deletes its old copies, that the edge is closed everywhere, and the time from a waiting check to its start.
+Only a real apply can prove these: the rights of the accounts, the certificate and the edge, Container-Optimized OS with these units, gVisor with the KVM of a nested machine, the guest attributes, `max_run_duration`, the alerts, the lock of the outside bucket, that rclone gets the account of the VM and that the roles on the bucket in the project are enough, that Google deletes its old copies, that the edge is closed everywhere, that a new `runner_generation` replaces the VM, and the time from a waiting check to its start.

@@ -190,7 +190,7 @@ resource "google_compute_backend_service" "ward" {
   # The log of a denied request is a sample of this log, so a lower rate loses some.
   log_config {
     enable      = true
-    sample_rate = 1
+    sample_rate = var.request_log_sample_rate
   }
 }
 

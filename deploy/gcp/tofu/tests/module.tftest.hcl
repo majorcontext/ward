@@ -452,6 +452,34 @@ run "stopped" {
   }
 }
 
+run "logs_each_request_and_keeps_the_runner" {
+  command = plan
+
+  assert {
+    condition     = google_compute_backend_service.ward.log_config[0].sample_rate == 1
+    error_message = "Without the input the log must hold each request."
+  }
+
+  assert {
+    condition     = var.runner_generation == null
+    error_message = "Without the input the VM of the runner must stay."
+  }
+}
+
+run "samples_the_log_and_renews_the_runner" {
+  command = plan
+
+  variables {
+    request_log_sample_rate = 0.1
+    runner_generation       = "2026-12"
+  }
+
+  assert {
+    condition     = google_compute_backend_service.ward.log_config[0].sample_rate == 0.1 && google_compute_instance.runner.boot_disk[0].device_name == "runner-2026-12"
+    error_message = "The two inputs must reach the load balancer and the disk of the runner."
+  }
+}
+
 run "refuses_bad_values" {
   command = plan
 
@@ -464,9 +492,23 @@ run "refuses_bad_values" {
     recovery_source_ranges = ["::ffff:0:0/96"]
     backup                 = { endpoint = "http://s3.example.com", bucket = "example-backup" }
     backup_retention_days  = 7.5
+
+    request_log_sample_rate = 0
+    runner_generation       = "A b"
+    runner_check_disk_gb    = 0.5
   }
 
-  expect_failures = [var.ward_image, var.runner_public_key, var.runner_max_run_seconds, var.environment, var.secret_names, var.recovery_source_ranges, var.backup, var.backup_retention_days]
+  expect_failures = [var.ward_image, var.runner_public_key, var.runner_max_run_seconds, var.environment, var.secret_names, var.recovery_source_ranges, var.backup, var.backup_retention_days, var.request_log_sample_rate, var.runner_generation, var.runner_check_disk_gb]
+}
+
+run "refuses_a_sample_rate_above_one" {
+  command = plan
+
+  variables {
+    request_log_sample_rate = 2
+  }
+
+  expect_failures = [var.request_log_sample_rate]
 }
 
 run "refuses_checks_that_the_disk_cannot_hold" {

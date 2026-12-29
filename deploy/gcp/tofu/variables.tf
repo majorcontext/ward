@@ -265,6 +265,17 @@ variable "runner_rollout" {
   description = "Any text. After a change, the next start of the runner updates its system and deletes its old images."
 }
 
+variable "runner_generation" {
+  type        = string
+  default     = null
+  description = "A text such as a month. A new text replaces the VM of the runner and its disk; null changes nothing. After it the runner has a new key: set runner_public_key again."
+
+  validation {
+    condition     = var.runner_generation == null || can(regex("^[a-z0-9]([a-z0-9-]{0,38}[a-z0-9])?$", var.runner_generation))
+    error_message = "runner_generation must be 1 to 40 characters of a-z, 0-9 and -, with no - at an end."
+  }
+}
+
 variable "runsc" {
   type = object({
     version = string
@@ -296,6 +307,17 @@ variable "allowed_source_ranges" {
   validation {
     condition     = length(var.allowed_source_ranges) > 0
     error_message = "allowed_source_ranges needs at least one range."
+  }
+}
+
+variable "request_log_sample_rate" {
+  type        = number
+  default     = 1
+  description = "Part of the requests that the log of the load balancer holds, above 0 and at most 1. A lower rate also loses requests that the edge denied."
+
+  validation {
+    condition     = var.request_log_sample_rate > 0 && var.request_log_sample_rate <= 1
+    error_message = "request_log_sample_rate must be above 0 and at most 1. The provider does not send 0, so Google would log each request."
   }
 }
 

@@ -30,6 +30,9 @@ resource "google_compute_instance" "runner" {
   allow_stopping_for_update = true
 
   boot_disk {
+    # Of the values that nothing else reads, this one makes Google need a new VM. Null keeps the VM of an earlier release.
+    device_name = var.runner_generation == null ? null : "runner-${var.runner_generation}"
+
     initialize_params {
       image = "projects/debian-cloud/global/images/family/debian-13"
       type  = "pd-balanced"
