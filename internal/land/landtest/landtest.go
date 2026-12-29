@@ -79,6 +79,15 @@ func Run(t *testing.T, newStore func(t *testing.T) Store) {
 			}
 			return ids(ls)
 		}
+		before := func(when string, want map[string]int) {
+			t.Helper()
+			for id, n := range want {
+				if got, err := s.LandsBefore(ctx, id); err != nil || got != n {
+					t.Errorf("%s: lands before %s = %d, %v, want %d", when, id, got, err, n)
+				}
+			}
+		}
+		before("all open", map[string]int{"a": 0, "b": 1, "c": 0, "d": 2, "nope": 0})
 		if got := next(10); !slices.Equal(got, []string{"a", "b", "d"}) {
 			t.Fatalf("queue = %v", got)
 		}
@@ -93,6 +102,7 @@ func Run(t *testing.T, newStore func(t *testing.T) Store) {
 		if got := next(10); !slices.Equal(got, []string{"b", "d"}) {
 			t.Fatalf("queue after a landed = %v", got)
 		}
+		before("after a landed", map[string]int{"b": 0, "d": 1})
 		b, _, _ := s.Land(ctx, "b")
 		b.State, b.Attempt = land.Checking, 2
 		if err := s.SaveLands(ctx, b); err != nil {

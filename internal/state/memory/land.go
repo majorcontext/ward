@@ -62,6 +62,18 @@ func (s *Store) NextLands(_ context.Context, key land.Key, n int) ([]land.Land, 
 	return out, nil
 }
 
+func (s *Store) LandsBefore(_ context.Context, id string) (int, error) {
+	defer s.lock()()
+	i := slices.IndexFunc(s.lands, func(l *land.Land) bool { return l.ID == id })
+	n := 0
+	for _, l := range s.lands[:max(i, 0)] {
+		if l.Repo == s.lands[i].Repo && l.Ref == s.lands[i].Ref && !l.State.Ended() {
+			n++
+		}
+	}
+	return n, nil
+}
+
 func (s *Store) SaveLands(_ context.Context, ls ...land.Land) error {
 	defer s.lock()()
 	if err := land.CheckBatch(ls); err != nil {

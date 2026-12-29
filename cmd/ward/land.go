@@ -24,9 +24,6 @@ const (
 	// A wait ends early only for a new state of the land, so a shorter one shows soon that a check ended.
 	checkWaitSecs = 10
 	maxLandAnswer = 1 << 20
-	// queueLimit and queueReadLimit bound the one read that counts the lands before this one.
-	queueLimit     = "50"
-	queueReadLimit = 5 * time.Second
 	// landReadLimit bounds one read of a land: the wait, and a margin for the answer.
 	landReadLimit = (landWaitSecs + 15) * time.Second
 	// landRetryWindow bounds how long a poll may fail in a row before the command gives up.
@@ -118,7 +115,7 @@ func runLand(ctx context.Context, args []string, getenv func(string) string, now
 	}
 	fmt.Fprintln(stdout, "land", cur.ID)
 	if cur.State == wardapi.LandQueued {
-		fmt.Fprintln(stdout, c.queueLine(ctx, repo, cur))
+		fmt.Fprintln(stdout, queueLine(cur))
 	}
 	announced, waived, reused, ended := false, map[string]bool{}, map[string]bool{}, map[string]bool{}
 	for {
@@ -165,35 +162,17 @@ func runLand(ctx context.Context, args []string, getenv func(string) string, now
 	}
 }
 
-// queueLine says how many lands the land id waits for. The land does not need the number, so a failed read changes only the line.
-func (c *landClient) queueLine(ctx context.Context, repo string, cur wardapi.Land) string {
-	const unknown = "queued, and other lands can be before this one"
-	if registered(c.source) {
-		return unknown
-	}
-	raw, fail := c.do(ctx, http.MethodGet, "/v1/lands?"+url.Values{"repo": {repo}, "ref": {cur.Ref}, "limit": {queueLimit}}.Encode(), nil, queueReadLimit)
-	var list wardapi.LandList
-	if fail != nil || json.Unmarshal(raw, &list) != nil {
-		return unknown
-	}
-	n, older := 0, false
-	for _, l := range list.Items {
-		if older && !l.State.Ended() {
-			n++
-		}
-		older = older || l.ID == cur.ID
-	}
+// queueLine says how many lands the queued land waits for. A server before 0.29.0 sends no number.
+func queueLine(l wardapi.Land) string {
 	switch {
-	case !older:
-		return unknown
-	case list.Cursor != "" && !list.Items[len(list.Items)-1].State.Ended():
-		return fmt.Sprintf("queued, waiting for at least %d lands before this one", n)
-	case n == 0:
+	case l.LandsBefore == nil:
+		return "queued, and other lands can be before this one"
+	case *l.LandsBefore == 0:
 		return "queued"
-	case n == 1:
+	case *l.LandsBefore == 1:
 		return "queued, waiting for 1 land before this one"
 	}
-	return fmt.Sprintf("queued, waiting for %d lands before this one", n)
+	return fmt.Sprintf("queued, waiting for %d lands before this one", *l.LandsBefore)
 }
 
 func cancelLand(ctx context.Context, id string, getenv func(string) string, now func() time.Time, stdout, stderr io.Writer) int {
@@ -293,37 +272,24 @@ func (c *landClient) start(ctx context.Context, body []byte, stderr io.Writer) (
 }
 
 func (c *landClient) send(ctx context.Context, method, path string, body []byte, limit time.Duration) (wardapi.Land, *callFailure) {
-	raw, fail := c.do(ctx, method, path, body, limit)
-	if fail != nil {
-		return wardapi.Land{}, fail
-	}
-	var out wardapi.Land
-	if json.Unmarshal(raw, &out) != nil || out.ID == "" {
-		return wardapi.Land{}, &callFailure{exit: 1, msg: "the answer holds no land", transient: true}
-	}
-	return out, nil
-}
-
-// do returns the body of a 200 or 202 answer.
-func (c *landClient) do(ctx context.Context, method, path string, body []byte, limit time.Duration) ([]byte, *callFailure) {
 	ctx, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, method, c.base+path, bytes.NewReader(body))
 	if err != nil {
-		return nil, &callFailure{exit: 2, msg: "WARD_URL is not a URL"}
+		return wardapi.Land{}, &callFailure{exit: 2, msg: "WARD_URL is not a URL"}
 	}
 	if err := c.authorize(req.Header); err != nil {
-		return nil, &callFailure{exit: 1, msg: "the request is not signed: " + err.Error(), transient: true}
+		return wardapi.Land{}, &callFailure{exit: 1, msg: "the request is not signed: " + err.Error(), transient: true}
 	}
 	resp, err := noRedirect.Do(req)
 	if err != nil {
-		return nil, &callFailure{exit: 1, msg: "the request failed", transient: true}
+		return wardapi.Land{}, &callFailure{exit: 1, msg: "the request failed", transient: true}
 	}
 	defer resp.Body.Close()
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxLandAnswer))
 	ok := resp.StatusCode == http.StatusOK || resp.StatusCode == http.StatusAccepted
 	if err != nil && (ok || resp.StatusCode >= 500) {
-		return nil, &callFailure{exit: 1, msg: "the answer was cut off", transient: true}
+		return wardapi.Land{}, &callFailure{exit: 1, msg: "the answer was cut off", transient: true}
 	}
 	if !ok && resp.StatusCode != http.StatusAccepted {
 		fail := &callFailure{exit: 1, transient: resp.StatusCode >= 500}
@@ -334,9 +300,13 @@ func (c *landClient) do(ctx context.Context, method, path string, body []byte, l
 			fail.msg = fmt.Sprintf("status %d: %s: %s", resp.StatusCode, env.Error.Code, env.Error.Message)
 			fail.noHome = env.Error.Code == wardapi.CodeHomeUnknown && env.Error.Details["refused"] != true
 		}
-		return nil, fail
+		return wardapi.Land{}, fail
 	}
-	return raw, nil
+	var out wardapi.Land
+	if json.Unmarshal(raw, &out) != nil || out.ID == "" {
+		return wardapi.Land{}, &callFailure{exit: 1, msg: fmt.Sprintf("status %d with no land", resp.StatusCode), transient: true}
+	}
+	return out, nil
 }
 
 func printLanded(stdout io.Writer, out wardapi.Land, branch, repo string) {

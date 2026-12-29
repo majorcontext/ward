@@ -787,6 +787,11 @@ func TestAnOperatorEndsALandAndTheLandsOfARevokedKey(t *testing.T) {
 	var c landState
 	if code, out := p.Do("POST", "/v1/lands", tok, h.landBody("feature/c", nil), nil); code != http.StatusAccepted || json.Unmarshal(out, &c) != nil {
 		t.Fatalf("land with the device key = %d %s", code, out)
+	} else if !strings.Contains(string(out), `"lands_before":3`) {
+		t.Errorf("land behind three open lands = %s", out)
+	}
+	if _, out := p.Do("GET", "/v1/lands/"+a.ID, h.landToken(h.Repo), nil, nil); strings.Contains(string(out), "lands_before") {
+		t.Errorf("a land in checks = %s", out)
 	}
 	if code, out := p.Do("DELETE", "/v1/lands/"+b.ID, h.landToken(h.Repo), nil, nil); code != http.StatusForbidden {
 		t.Fatalf("cancel with a land token = %d %s", code, out)

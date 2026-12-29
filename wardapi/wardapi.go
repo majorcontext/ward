@@ -125,11 +125,13 @@ type CheckRunList struct {
 
 // Land is the view of a land that the API answers.
 type Land struct {
-	ID            string             `json:"id"`
-	Repo          string             `json:"repo"`
-	Ref           string             `json:"ref"`
-	Branch        string             `json:"branch"`
-	State         LandState          `json:"state"`
+	ID     string    `json:"id"`
+	Repo   string    `json:"repo"`
+	Ref    string    `json:"ref"`
+	Branch string    `json:"branch"`
+	State  LandState `json:"state"`
+	// LandsBefore is set only for a queued land, in the answers about one land.
+	LandsBefore   *int               `json:"lands_before,omitempty"`
 	Tree          string             `json:"tree"`
 	Checks        []LandCheck        `json:"checks"`
 	Tip           string             `json:"tip"`

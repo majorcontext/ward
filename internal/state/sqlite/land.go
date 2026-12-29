@@ -98,6 +98,12 @@ func (s *Store) NextLands(ctx context.Context, key land.Key, n int) ([]land.Land
 	return out, rows.Err()
 }
 
+func (s *Store) LandsBefore(ctx context.Context, id string) (int, error) {
+	var n int
+	err := s.q.QueryRowContext(ctx, `SELECT COUNT(*) FROM lands l JOIN lands o ON o.repo = l.repo AND o.ref = l.ref AND o.ended = 0 AND o.seq < l.seq WHERE l.id = ?`, id).Scan(&n)
+	return n, err
+}
+
 func (s *Store) SaveLands(ctx context.Context, ls ...land.Land) error {
 	if err := land.CheckBatch(ls); err != nil {
 		return err

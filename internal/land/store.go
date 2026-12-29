@@ -201,6 +201,8 @@ type Store interface {
 	// StoppedLands returns the queued and checking lands of the key that are canceled, or whose actor names a revoked key as
 	// its device or its agent, oldest first.
 	StoppedLands(ctx context.Context, key Key) ([]Stopped, error)
+	// LandsBefore returns the number of older lands of the key of the land that have not ended. It returns 0 for an unknown land.
+	LandsBefore(ctx context.Context, id string) (int, error)
 	// UnfinishedKeys returns the key of every land that has not ended.
 	UnfinishedKeys(ctx context.Context) ([]Key, error)
 	LastEndedLand(ctx context.Context, key Key, branch string) (Land, time.Time, bool, error)

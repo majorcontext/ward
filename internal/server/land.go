@@ -37,6 +37,19 @@ func viewOf(l land.Land) wardapi.Land {
 	return v
 }
 
+// writeLand adds the number of lands before a queued land. The land goes on without the number, so a failed count leaves it out.
+func (s *Server) writeLand(w http.ResponseWriter, r *http.Request, status int, l land.Land) {
+	v := viewOf(l)
+	if l.State == land.Queued {
+		if n, err := s.d.Land.Before(r.Context(), l); err == nil {
+			v.LandsBefore = &n
+		} else if r.Context().Err() == nil {
+			s.d.Logger.Error("count the lands before a land", "land", l.ID, "error", err.Error())
+		}
+	}
+	writeJSON(w, status, v)
+}
+
 // landClaims returns the claims of a land token, or those that person gives for the repository that repo names, or
 // writes the refusal and returns false. repo runs only when person is tried.
 func (s *Server) landClaims(w http.ResponseWriter, r *http.Request, person identity.Authenticator, repo func() string) (token.Claims, bool) {
@@ -142,7 +155,7 @@ func (s *Server) land(w http.ResponseWriter, r *http.Request) {
 				s.landEnqueueError(w, err)
 				return
 			}
-			writeJSON(w, http.StatusAccepted, viewOf(l))
+			s.writeLand(w, r, http.StatusAccepted, l)
 			return
 		}
 	}
@@ -166,7 +179,7 @@ func (s *Server) land(w http.ResponseWriter, r *http.Request) {
 		s.landEnqueueError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusAccepted, viewOf(l))
+	s.writeLand(w, r, http.StatusAccepted, l)
 }
 
 func (s *Server) getLand(w http.ResponseWriter, r *http.Request) {
@@ -227,7 +240,7 @@ func (s *Server) getLand(w http.ResponseWriter, r *http.Request) {
 	case l.Repo != c.Repo:
 		writeError(w, codeForbidden, "forbidden")
 	default:
-		writeJSON(w, http.StatusOK, viewOf(l))
+		s.writeLand(w, r, http.StatusOK, l)
 	}
 }
 
@@ -251,9 +264,9 @@ func (s *Server) cancelLand(w http.ResponseWriter, r *http.Request) {
 	case !ok:
 		writeError(w, codeNotFound, "not found")
 	case l.State.Ended():
-		writeJSON(w, http.StatusOK, viewOf(l))
+		s.writeLand(w, r, http.StatusOK, l)
 	default:
-		writeJSON(w, http.StatusAccepted, viewOf(l))
+		s.writeLand(w, r, http.StatusAccepted, l)
 	}
 }
 

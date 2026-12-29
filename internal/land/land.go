@@ -405,6 +405,11 @@ func (s *Service) List(ctx context.Context, f ListFilter, before int64, n int) (
 	return s.store.ListLands(ctx, f, before, n)
 }
 
+// Before returns the number of lands that the queue of l takes before l.
+func (s *Service) Before(ctx context.Context, l Land) (int, error) {
+	return s.store.LandsBefore(ctx, l.ID)
+}
+
 // Get returns a land. The baseline state is known, or the state of the land now when known is empty. With a positive wait,
 // Get returns when the state differs from the baseline, or when the wait ends. It reads the store again every
 // check.PollEvery on the injected clock, so the answer does not depend on which process made the change.
