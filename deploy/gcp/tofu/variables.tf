@@ -206,7 +206,7 @@ variable "runner_machine_type" {
 variable "runner_disk_size_gb" {
   type        = number
   default     = 70
-  description = "Disk of the runner in GB: the system, the images, one checkout for each check that runs, and the caches. It can grow and never shrink."
+  description = "Disk of the runner in GB: the system, the images, and one checkout and one cache for each check that runs. It can grow and never shrink."
 
   validation {
     condition     = var.runner_disk_size_gb >= 40

@@ -18,9 +18,14 @@ func runRunner(ctx context.Context, getenv func(string) string, stderr io.Writer
 		fmt.Fprintln(stderr, "ward runner:", err)
 		return 2
 	}
-	if err := os.MkdirAll(cfg.Options.WorkDir, 0o755); err != nil {
-		fmt.Fprintln(stderr, "ward runner:", err)
-		return 1
+	for _, dir := range []string{cfg.Options.WorkDir, cfg.Options.CacheDir} {
+		if dir == "" {
+			continue
+		}
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			fmt.Fprintln(stderr, "ward runner:", err)
+			return 1
+		}
 	}
 	cfg.Options.Log = log
 	runCtx, cancel := context.WithCancel(ctx)

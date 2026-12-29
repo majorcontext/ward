@@ -19,7 +19,7 @@ func runRunnerInstall(args []string, stdout, stderr io.Writer) int {
 	fs.StringVar(&o.Image, "image", "", "OCI image in which checks run")
 	fs.StringVar(&o.Engine, "engine", "", "container engine command (default docker)")
 	fs.StringVar(&o.Sandbox, "sandbox", "", "gvisor, container or auto (default gvisor)")
-	fs.StringVar(&o.CacheDir, "cache-dir", "", "durable cache directory on local disk")
+	fs.StringVar(&o.CacheDir, "cache-dir", "", "directory of the caches of the checks, on local disk")
 	fs.StringVar(&o.WorkDir, "work-dir", "", "directory of the tree checkouts")
 	fs.StringVar(&o.User, "user", "", "service user (default ward-runner)")
 	fs.StringVar(&o.Binary, "binary", "", "path of the ward binary (default /usr/local/bin/ward)")

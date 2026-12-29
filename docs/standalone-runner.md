@@ -45,7 +45,24 @@ The command checks the host, writes `/etc/systemd/system/ward-runner.service` an
 
 ## Cache
 
-With `WARD_RUNNER_CACHE_DIR` the runner keeps one directory for each repository and env across runs. The check sees it at `/cache`, read-write, and `GOCACHE`, `GOMODCACHE` and `XDG_CACHE_HOME` point into it. The sandbox of a repository mounts only its own directory, so one repository cannot read or change the cache of another.
+With `WARD_RUNNER_CACHE_DIR` each check gets a cache of its own on local disk. It is empty when the check starts, and the runner removes it after it posted the result. The check sees it at `/cache`, read-write, and `GOCACHE`, `GOMODCACHE` and `XDG_CACHE_HOME` point into it. No check reads what another check wrote. A runner that is killed cannot remove the directories of its checks: while it is stopped, delete `check-*` in the cache directory and in the work directory. A runner of an earlier release kept other directories in the cache directory. They have no use now, so delete them too.
+
+To make checks faster, put what they need into the image of the checks. A check cannot change the image, and the operator chooses it. For Go, download the modules and build once when you make the image, in `/work`, the directory of a check, because Go keys its build cache by directory. Let every user read the files:
+
+```dockerfile
+COPY go.mod go.sum /work/
+RUN cd /work && GOMODCACHE=/opt/go-mod go mod download
+COPY . /work
+RUN cd /work && GOMODCACHE=/opt/go-mod GOCACHE=/opt/go-build go build ./... && chmod -R a+rX /opt/go-mod /opt/go-build
+```
+
+The check reads the modules in place, and copies the build cache, so that Go can add to it:
+
+```json
+{"name": "test", "run": ["sh", "-c", "cp -r /opt/go-build \"$GOCACHE\" && GOMODCACHE=/opt/go-mod GOPROXY=off go test ./..."]}
+```
+
+Go uses only the parts of the build cache that fit the tree, so an older image gives a slower check and never a wrong one. A module that the image does not have fails the check with `GOPROXY=off`: make a new image, or let the check [reach a module proxy](architecture.md#standalone-runner). Build the image from a commit that has landed.
 
 ## A Linux machine by hand
 

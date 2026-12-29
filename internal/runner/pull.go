@@ -139,7 +139,9 @@ func (r *Runner) runLease(ctx context.Context, l runnerproto.Lease) {
 			}
 		}
 	}()
-	r.execute(runCtx, l.Request, (&leaseGrant{r: r, leaseID: l.LeaseID, lease: runCtx}).get)
+	var left leftovers
+	r.execute(runCtx, l.Request, (&leaseGrant{r: r, leaseID: l.LeaseID, lease: runCtx}).get, &left)
 	cancel()
 	<-renewed
+	left.remove(r.o.Log)
 }

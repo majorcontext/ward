@@ -4,15 +4,12 @@ package runner
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"io/fs"
 	"log/slog"
 	"net/http"
 	"os"
-	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -46,8 +43,8 @@ type Options struct {
 	// Concurrency is the most leases that the runner holds at one time.
 	Concurrency int
 	WorkDir     string
-	// CacheDir is the root of the durable caches. Each repository and env gets a directory under it, so a check sees only
-	// the cache of its own repository. Empty means no cache.
+	// CacheDir is the directory of the caches. Each check gets one of its own, empty at the start and removed at the end: code
+	// of a branch writes it, so another check must not read it. Empty means no cache.
 	CacheDir string
 	// RunnerToken returns a runner token. Pull reports the isolation of Sandbox with it.
 	RunnerToken func(exp time.Time) (string, error)
@@ -85,10 +82,10 @@ func New(ctx context.Context, o Options) *Runner {
 func (r *Runner) Wait() { r.wg.Wait() }
 
 // execute runs req and posts the result. It posts nothing when ctx ends first: ward leases the request again.
-func (r *Runner) execute(ctx context.Context, req runnerproto.Request, grant GrantFunc) {
+func (r *Runner) execute(ctx context.Context, req runnerproto.Request, grant GrantFunc, left *leftovers) {
 	res := runnerproto.Result{RequestID: req.RequestID}
 	start := r.o.Clock.Now()
-	status, headline, output, err := r.work(ctx, req, grant)
+	status, headline, output, err := r.work(ctx, req, grant, left)
 	switch {
 	case err != nil && ctx.Err() != nil:
 		return
@@ -101,17 +98,9 @@ func (r *Runner) execute(ctx context.Context, req runnerproto.Request, grant Gra
 	r.post(req, res)
 }
 
-func (r *Runner) work(ctx context.Context, req runnerproto.Request, grant GrantFunc) (status runnerproto.Status, headline, output string, err error) {
-	dir, err := os.MkdirTemp(r.o.WorkDir, "check-")
+func (r *Runner) work(ctx context.Context, req runnerproto.Request, grant GrantFunc, left *leftovers) (status runnerproto.Status, headline, output string, err error) {
+	dir, err := left.makeDir(r.o.WorkDir)
 	if err != nil {
-		return "", "", "", err
-	}
-	defer func() {
-		if err := os.RemoveAll(dir); err != nil {
-			r.o.Log.Error("checkout not removed", "dir", dir, "error", err.Error())
-		}
-	}()
-	if err := os.Chmod(dir, 0o777); err != nil {
 		return "", "", "", err
 	}
 	fetchCtx, cancel := context.WithTimeout(ctx, fetchLimit)
@@ -119,9 +108,11 @@ func (r *Runner) work(ctx context.Context, req runnerproto.Request, grant GrantF
 	if err := r.o.Fetch(fetchCtx, req, grant, dir); err != nil {
 		return "", "", "", fmt.Errorf("fetch tree: %w", err)
 	}
-	cache, err := r.cacheDir(req)
-	if err != nil {
-		return "", "", "", err
+	cache := ""
+	if r.o.CacheDir != "" {
+		if cache, err = left.makeDir(r.o.CacheDir); err != nil {
+			return "", "", "", err
+		}
 	}
 	spec := sandbox.Spec{Dir: dir, Cache: cache, Argv: req.Check.Run, Timeout: time.Duration(req.Check.TimeoutSeconds) * time.Second, Output: &tail{max: logTail}}
 	if req.Check.Egress {
@@ -174,23 +165,6 @@ func (r *Runner) diff(ctx context.Context, req runnerproto.Request, grant GrantF
 		return "", fmt.Errorf("diff failed: %w", err)
 	}
 	return path, nil
-}
-
-// cacheDir returns the cache directory of the repository and env of req, and makes it. Two repositories never share one.
-func (r *Runner) cacheDir(req runnerproto.Request) (string, error) {
-	if r.o.CacheDir == "" {
-		return "", nil
-	}
-	dir := filepath.Join(r.o.CacheDir, digest(req.Repo), digest(req.Env))
-	if err := os.MkdirAll(dir, 0o777); err != nil {
-		return "", err
-	}
-	return dir, os.Chmod(dir, 0o777)
-}
-
-func digest(s string) string {
-	sum := sha256.Sum256([]byte(s))
-	return hex.EncodeToString(sum[:8])
 }
 
 func (r *Runner) post(req runnerproto.Request, res runnerproto.Result) {

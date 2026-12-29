@@ -55,12 +55,7 @@ id ward-runner > /dev/null 2>&1 || useradd --system --home-dir "$state" --shell 
 usermod --append --groups docker,kvm ward-runner
 
 systemctl stop ward-runner.service > /dev/null 2>&1 || true
-rm -rf "$state/work"
-used=$(df --output=pcent "$state" | tail -n 1 | tr -dc 0-9)
-if [ "$used" -ge 80 ]; then
-  echo "the disk is $used % full, so the caches of the checks are deleted"
-  rm -rf "$state/cache"
-fi
+rm -rf "$state/work" "$state/cache"
 
 ward runner install --ward-url "$WARD_URL" --kid "$KID" --motte-url "$MOTTE_URL" --image "$CHECK_IMAGE" \
   --concurrency "$CONCURRENCY" | tee "$state/install.log"

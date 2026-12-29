@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -249,5 +250,37 @@ func TestPullGivesTheProxyOnlyToACheckThatNeedsEgress(t *testing.T) {
 				t.Fatalf("summary = %q, want %q", got, c.want)
 			}
 		})
+	}
+}
+
+func TestPullGivesEachCheckAnEmptyCacheAndRemovesWhatItLeaves(t *testing.T) {
+	t.Parallel()
+	key, work, cache, outside := generate(t), t.TempDir(), t.TempDir(), t.TempDir()
+	if err := os.Chmod(outside, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	const leave = `test -n "$WARD_CACHE_DIR" && test -z "$(ls -A "$WARD_CACHE_DIR")" || exit 1
+BAD=$(printf '\377')
+for d in "$WARD_CACHE_DIR" "$PWD"; do
+	cd "$d" && ln -s "$OUTSIDE" link && mkdir -p m/ro m/none "$BAD" $LONG one/$LONG || exit 2
+	touch m/ro/f m/none/f "$BAD/f" one/$LONG/f && chmod 555 m/ro "$BAD" one/$LONG && chmod 0 m/none || exit 3
+	mv one/${LONG%%/*} $LONG/ && chmod 555 $LONG ${LONG%%/*} m "$d" || exit 4
+done`
+	for range 2 {
+		w, url := newPullWard(t, key.Public(), "sh", "-c", "OUTSIDE="+outside+" LONG="+strings.Repeat(strings.Repeat("d", 250)+"/", 9)+"d\n"+leave)
+		startPull(t, url, key, tickClock{make(chan time.Time)}, func(o *runner.Options) { o.WorkDir, o.CacheDir = work, cache })
+		<-w.polls
+		if sum := <-w.summaries; !strings.HasPrefix(sum, "exit code 0") {
+			t.Fatalf("the check saw another cache: %s", sum)
+		}
+		<-w.polls
+		for _, dir := range []string{work, cache} {
+			if left, err := os.ReadDir(dir); err != nil || len(left) != 0 {
+				t.Fatalf("%s holds %v, %v", dir, left, err)
+			}
+		}
+	}
+	if st, err := os.Stat(outside); err != nil || st.Mode().Perm() != 0o500 {
+		t.Errorf("the target of a link changed: %v, %v", st, err)
 	}
 }

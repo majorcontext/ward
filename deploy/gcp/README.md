@@ -198,7 +198,7 @@ After a theft:
 2. When the key had `operator`, list and revoke what the thief may have made: `GET /v1/tokens`, `GET /v1/keys` and the subscriptions of motte. In each case, read `GET /v1/audit`.
 3. Compare the refs with a clone, and restore motte from its backup when something is gone.
 
-**A break-in on the server VM** gives this key and every other secret of the module, so also the credentials of the mirrors, the key of the outside bucket or the right to read and add copies in the bucket in the project, and the state with its audit trail. **A break-in on the runner VM**, for example out of a check, gives the key of the runner, the checkouts and caches of every repository that it serves, and read grants of one minute for the ones with a live lease. With the key of the runner, a thief can also say that a check passed when it did not. **ward keeps a false pass for ever**, because the key of a result holds the environment of the check and not the runner. So after a break-in on the runner VM:
+**A break-in on the server VM** gives this key and every other secret of the module, so also the credentials of the mirrors, the key of the outside bucket or the right to read and add copies in the bucket in the project, and the state with its audit trail. **A break-in on the runner VM**, for example out of a check, gives the key of the runner, the checkouts and caches of the checks that run at that time, and read grants of one minute for the ones with a live lease. With the key of the runner, a thief can also say that a check passed when it did not. **ward keeps a false pass for ever**, because the key of a result holds the environment of the check and not the runner. So after a break-in on the runner VM:
 
 1. Take the scope `merge` away from the key of ward at motte. A land in the state `landing` has passed its checks already, and ward repeats its stored call after each start, so it could still land with a false pass. Without `merge`, motte refuses the call and the land ends with an error.
 2. Set `runner_public_key = null` and `check_image` to another digest, in one apply. ward then refuses each request of the old key, and judges each land that is not in the state `landing` without the old passes. Never set the old digest again.
@@ -259,7 +259,7 @@ A check can arrive in the moment of the shutdown. The runner then loses its leas
 
 **Network.** A check has no network, and its module cache starts empty. Without the inputs of [Checks with egress](#checks-with-egress), ward refuses each land onto a ref whose check file has a check with `"egress": true`: the land ends with `land_invalid` and the message `check "NAME" needs egress, which the runner entry of the repository does not allow`.
 
-**Disk.** Caches stay on the disk between checks. When the disk is 80 % full at a start, the runner deletes them, before its service starts, and writes a line in the serial console. The next checks are then slower. Raise `runner_disk_size_gb` when this happens often.
+**Disk.** Each check starts with an empty cache, and its checkout and its cache go away when it ends. Each start of the runner deletes what a lost VM left of them. To make checks faster, put the modules and a build cache into the check image, as [Cache](../../docs/standalone-runner.md#cache) shows.
 
 **A setup that fails**, for example because a registry does not answer, stops the VM after 10 minutes, and the server starts it again while a check waits. The alert "a check waits" tells you.
 
@@ -478,7 +478,7 @@ The proxy runs as a user of its own, cannot read the directory of the runner, an
 
 **What a check can send out.** The proxy does not open TLS, so it does not see what passes. **With a module proxy in the list, a check can send data to anyone:** the public module proxy asks the server of each module path that it gets, so a path below a domain of the attacker, with the data in it, reaches the attacker. It also keeps public lists of the paths that it saw. The checksum server gets module paths too. Behind the addresses of a large provider there can also be other services, which a client can ask for inside TLS in spite of the name outside. So name only checks of code that you would publish, or whose authors and dependencies you trust with it. For private code, name no check: put its modules in the check image or in the repository.
 
-The check itself holds no key. Data that it can read are the files of its tree, its diff, its cache and its image. **All checks of a repository share one cache**, so a named check can send out what a check without a network left there, and it can change what the other one runs later.
+The check itself holds no key. Data that it can read are the files of its tree, its diff, its cache and its image. Each check has a cache of its own, so it reads nothing that another check left.
 
 A change of `egress_checks` counts for each check that starts after the server has restarted, and a change of `egress_hosts` from the next start of the runner VM. **A check that runs already keeps its hosts until it ends.** To cut it off at once, stop the runner VM: `gcloud compute instances stop ward-runner --zone us-east1-b --project PROJECT_ID`.
 

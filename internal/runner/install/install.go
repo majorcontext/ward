@@ -43,8 +43,8 @@ type Host struct {
 	HasSystemd func() bool
 }
 
-// notLocalDisk are the file systems that a durable cache must not live on: a network hit is slower than a build, and tmpfs
-// loses the cache at a reboot.
+// notLocalDisk are the file systems that a cache or a checkout must not live on: a network hit is slower than a build, and
+// tmpfs takes the memory of the checks.
 var notLocalDisk = map[string]bool{"tmpfs": true, "nfs": true, "cifs": true, "smb": true, "fuse": true, "9p": true, "ceph": true, "lustre": true}
 
 func (o *Options) fill() error {

@@ -17,8 +17,8 @@ type Spec struct {
 	Argv []string
 	// Timeout is the longest run time. When it passes, the sandbox kills every process that the argv started.
 	Timeout time.Duration
-	// Cache is an optional host directory that persists across runs. The argv sees it as read-write at the path in the
-	// variable WARD_CACHE_DIR, which CacheEnv sets with the Go and XDG cache variables. It never holds the tree.
+	// Cache is an optional host directory. The argv sees it as read-write at the path in the variable WARD_CACHE_DIR, which
+	// CacheEnv sets with the Go and XDG cache variables. It never holds the tree.
 	Cache string
 	// Output receives the standard output and the standard error of the argv, interleaved.
 	Output io.Writer
