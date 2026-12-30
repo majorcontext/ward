@@ -112,6 +112,69 @@ func rawState(t *testing.T, path string) (state string, applied, rowid, columns 
 	return state, applied, rowid, columns
 }
 
+func TestOpenKeepsCommittedRowsInTheLog(t *testing.T) {
+	t.Parallel()
+	src := filepath.Join(t.TempDir(), "source")
+	db, err := sql.Open("sqlite", src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.Exec(`PRAGMA journal_mode=WAL; PRAGMA wal_autocheckpoint=0; CREATE TABLE marker (n INTEGER); PRAGMA wal_checkpoint(TRUNCATE)`); err != nil {
+		t.Fatal(err)
+	}
+	read := func(name string) []byte {
+		t.Helper()
+		b, err := os.ReadFile(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return b
+	}
+	main := read(src)
+	if _, err := db.Exec(`INSERT INTO marker VALUES (17)`); err != nil {
+		t.Fatal(err)
+	}
+	wal := read(src + "-wal")
+	if len(wal) == 0 || !bytes.Equal(main, read(src)) {
+		t.Fatal("want a row only in the log")
+	}
+	for _, shm := range []bool{true, false} {
+		path := filepath.Join(t.TempDir(), "state.db")
+		for _, suffix := range []string{"", "-wal", "-shm"} {
+			if suffix == "-shm" && !shm {
+				continue
+			}
+			if err := os.WriteFile(path+suffix, read(src+suffix), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if _, err := beforeMigration(t.Context(), path, len(migrations)); err != nil {
+			t.Fatal(err)
+		}
+		if !bytes.Equal(read(path+"-wal"), wal) {
+			t.Fatalf("read-only close changed the log with shm=%v", shm)
+		}
+		s, err := Open(t.Context(), path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		backup, err := sql.Open("sqlite", "file:"+path+".v0?mode=ro")
+		if err != nil {
+			t.Fatal(err)
+		}
+		for name, conn := range map[string]*sql.DB{"store": s.db, "backup": backup} {
+			var n int
+			if err := conn.QueryRow(`SELECT n FROM marker`).Scan(&n); err != nil || n != 17 {
+				t.Errorf("%s with shm=%v: row %d, error %v", name, shm, n, err)
+			}
+		}
+		if err := errors.Join(s.Close(), backup.Close()); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
 func TestOpenKeepsNoCopyWithoutAMigrationOfAFile(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
@@ -122,6 +185,11 @@ func TestOpenKeepsNoCopyWithoutAMigrationOfAFile(t *testing.T) {
 		}
 		if err := s.Close(); err != nil {
 			t.Fatal(err)
+		}
+		for _, suffix := range []string{"-wal", "-shm"} {
+			if _, err := os.Stat(filepath.Join(dir, "state.db"+suffix)); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("after close %s: %v", suffix, err)
+			}
 		}
 	}
 	if files, err := filepath.Glob(filepath.Join(dir, "*.v*")); err != nil || len(files) != 0 {
