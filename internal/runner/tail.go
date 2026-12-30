@@ -10,11 +10,12 @@ const lineStart = 256
 
 // tail keeps the last max bytes that were written to it, and counts the rest.
 type tail struct {
-	mu    sync.Mutex
-	max   int
-	buf   []byte
-	bytes int64
-	lines int64
+	mu       sync.Mutex
+	max      int
+	buf      []byte
+	bytes    int64
+	lines    int64
+	previous byte
 }
 
 func (t *tail) Write(p []byte) (int, error) {
@@ -29,6 +30,7 @@ func (t *tail) Write(p []byte) (int, error) {
 }
 
 func (t *tail) drop(n int) {
+	t.previous = t.buf[n-1]
 	t.bytes += int64(n)
 	t.lines += int64(bytes.Count(t.buf[:n], []byte("\n")))
 	t.buf = append([]byte(nil), t.buf[n:]...)
@@ -40,7 +42,12 @@ func (t *tail) end(n int) (text []byte, omittedBytes, omittedLines int64) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	from := max(0, len(t.buf)-min(n, t.max))
-	if from > 0 || t.bytes > 0 {
+	previous := t.previous
+	if from > 0 {
+		previous = t.buf[from-1]
+	}
+	boundary := previous == '\n' || previous == '\r' && !bytes.HasPrefix(t.buf[from:], []byte("\n"))
+	if !boundary && (from > 0 || t.bytes > 0) {
 		rest := t.buf[from:]
 		if i := bytes.IndexAny(rest[:min(len(rest), lineStart)], "\r\n"); i >= 0 {
 			if bytes.HasPrefix(rest[i:], []byte("\r\n")) {

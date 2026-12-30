@@ -17,6 +17,19 @@ func TestTailStartsAtAFullLineWhenItDroppedOne(t *testing.T) {
 	}
 }
 
+func TestTailKeepsACompleteLineThatFits(t *testing.T) {
+	t.Parallel()
+	const want = "ERROR\nend\n"
+	for _, prefix := range []string{"old\n", "old\r", "old\r\n", strings.Repeat("old\n", 4)} {
+		out := &tail{max: len(want)}
+		_, _ = io.WriteString(out, prefix+want)
+		text, omitted, lines := out.end(len(want))
+		if string(text) != want || omitted != int64(len(prefix)) || lines != int64(strings.Count(prefix, "\n")) {
+			t.Errorf("after %q: %q, omitted %d bytes and %d lines", prefix, text, omitted, lines)
+		}
+	}
+}
+
 func TestTailCountsWhatItLeavesOut(t *testing.T) {
 	t.Parallel()
 	out, all := &tail{max: 1000}, strings.Repeat("0123456\n", 5000)
