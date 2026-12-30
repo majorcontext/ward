@@ -1,6 +1,9 @@
 name: gcp
 
 on:
+  push:
+    branches: [main]
+    paths: ["deploy/gcp/**", ".github/workflows/gcp.yml"]
   pull_request:
     paths: ["deploy/gcp/**", ".github/workflows/gcp.yml"]
 
@@ -22,5 +25,3 @@ jobs:
       - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends qemu-system-x86 qemu-utils genisoimage netcat-openbsd
       - run: sudo chmod 666 /dev/kvm
       - run: bash deploy/gcp/tests/runner.sh
-        env:
-          WARD_IMAGE: ghcr.io/majorcontext/ward@sha256:cb8cf773b7494d32ac9191adb2067211bc3432774247ab701bda7941a7d87044

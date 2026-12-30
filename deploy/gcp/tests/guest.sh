@@ -117,6 +117,8 @@ check pass "startup script" bash -c 'bash /opt/startup.sh > /dev/console 2>&1'
 # The result file could not grow while the disk was full.
 test "$boot" = 1 || check pass "the disk was full before the startup script" test "$full" = yes
 check fail "a directory is left in the work directory" test -e "$work/check-left"
+sha=$(curl -fsS -H 'Metadata-Flavor: Google' "$url/attributes/ward-sha")
+check pass "setup installed the checkout" sha256sum --check - <<< "$sha  /usr/local/bin/ward"
 check pass "ward runner is active" systemctl is-active ward-runner.service
 check pass "ward-idle is active" systemctl is-active ward-idle.service
 check pass "GET from the host" curl -sSf -H 'Metadata-Flavor: Google' "$url/attributes/startup-script"

@@ -21,7 +21,7 @@ cat > "$dir/attributes/ward-module-env" <<ENV
 WARD_URL=http://127.0.0.1:9
 MOTTE_URL=http://127.0.0.1:9
 KID=ward-runner
-WARD_IMAGE=$WARD_IMAGE
+WARD_IMAGE=ward:checkout
 CHECK_IMAGE=$python
 CHECK_MEMORY=1g
 CHECK_DISK=5
@@ -32,6 +32,22 @@ ROLLOUT=1
 RUNSC_URL=https://storage.googleapis.com/gvisor/releases/release/$version/x86_64/gvisor.tar.bz2
 RUNSC_SHA512=$sha512
 RUNSC_PLATFORM=systrap
+ENV
+
+mkdir -p "$dir/root/usr/local/bin"
+CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -o "$dir/root/usr/local/bin/ward" ../../../cmd/ward
+tar -C "$dir/root" -czf "$dir/attributes/ward-image" usr
+sha256sum "$dir/root/usr/local/bin/ward" | cut -d ' ' -f 1 > "$dir/attributes/ward-sha"
+cat >> "$dir/attributes/ward-module-env" <<'ENV'
+# Setup removes unused images before the first pull.
+docker() {
+  if [ "$*" = "pull --quiet ward:checkout" ]; then
+    curl -fsS -H 'Metadata-Flavor: Google' http://169.254.169.254/computeMetadata/v1/instance/attributes/ward-image |
+      command docker import --change 'ENTRYPOINT ["/usr/local/bin/ward"]' - ward:checkout
+  else
+    command docker "$@"
+  fi
+}
 ENV
 
 cat > "$dir/seed/meta-data" <<< "instance-id: runner"
@@ -59,7 +75,11 @@ for boot in 1 2; do
   timeout 1500 qemu-system-x86_64 -enable-kvm -cpu host -smp 4 -m 8192 -nographic -no-reboot \
     -drive "file=$dir/disk.qcow2,if=virtio" -drive "file=$dir/seed.iso,if=virtio,format=raw,readonly=on" \
     -device virtio-net-pci,netdev=net \
-    -netdev "user,id=net,net=169.254.169.0/24,guestfwd=tcp:169.254.169.254:80-cmd:nc 127.0.0.1 8169" < /dev/null
+    -netdev "user,id=net,net=169.254.169.0/24,guestfwd=tcp:169.254.169.254:80-cmd:nc 127.0.0.1 8169" < /dev/null || {
+      status=$?
+      if [ "$status" = 124 ]; then echo "boot $boot: the VM did not power off in 1500 seconds" >&2; fi
+      exit "$status"
+    }
   cat "$dir/guest/result"
   test "$(tail -n 1 "$dir/guest/result")" = "boot $boot passed"
   test "$(wc -c < "$dir/guest/public-key")" = 2604

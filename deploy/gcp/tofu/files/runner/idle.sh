@@ -13,6 +13,7 @@ busy() {
 }
 
 # Only a runner that takes the shared lock creates this file.
+until [ -f "$idle/leases" ]; do sleep 5; done
 exec 9< "$idle/leases"
 while true; do
   before=$(stat -c %s "$idle/leases")

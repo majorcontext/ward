@@ -300,7 +300,17 @@ func TestIdleStopsNewPollsBeforeWaitingForReaders(t *testing.T) {
 fi`, 50+120)
 }
 
+func TestIdleStartsBeforeTheFirstPoll(t *testing.T) {
+	t.Parallel()
+	idleClock(t, `rm "$DIR/leases"`, `if [ "$round" = 1 ]; then touch "$DIR/leases"; fi`, 50+120)
+}
+
 func idleRounds(t *testing.T, extra string, want int) {
+	t.Helper()
+	idleClock(t, "", extra, want)
+}
+
+func idleClock(t *testing.T, start, extra string, want int) {
 	t.Helper()
 	need(t, "bash", "timeout", "flock")
 	dir := t.TempDir()
@@ -312,7 +322,8 @@ func idleRounds(t *testing.T, extra string, want int) {
 		t.Fatal(err)
 	}
 	// Each sleep ends one round of 5 seconds. For 30 rounds a tree is fetched and no container runs, then a container runs for 20.
-	program(t, dir, "clock", `round=0
+	program(t, dir, "clock", start+`
+round=0
 sleep() {
   [ "$1" = 5 ] || exit 1
   round=$((round+1))
