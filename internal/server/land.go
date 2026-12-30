@@ -62,7 +62,7 @@ func (s *Server) landClaims(w http.ResponseWriter, r *http.Request, person ident
 	switch {
 	case err != nil:
 		s.unauthorized(w, err)
-	case c.Scope != token.ScopeLand:
+	case c.Scope != token.ScopeLand && c.Scope != token.ScopeLandReserved:
 		writeError(w, codeForbidden, "forbidden")
 	default:
 		return c, true
@@ -121,8 +121,12 @@ func (s *Server) land(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	load()
-	if bodyErr != nil || req.Repo == "" || req.Branch == "" || req.Base != "" && !validCommit(req.Base) {
-		writeError(w, codeInvalidBody, "the body needs repo and branch, and base is a 40-digit commit ID when it is set")
+	if bodyErr != nil || req.Repo == "" || req.Branch == "" || req.Base != "" && !validCommit(req.Base) || req.Head != "" && !validCommit(req.Head) {
+		writeError(w, codeInvalidBody, "the body needs repo and branch, and base and head are each a 40-digit commit ID when they are set")
+		return
+	}
+	if c.Scope == token.ScopeLandReserved && req.Head == "" {
+		writeError(w, codeInvalidBody, "a land with the scope land:reserved needs head, the commit of the branch")
 		return
 	}
 	if req.Repo != c.Repo {
@@ -144,7 +148,7 @@ func (s *Server) land(w http.ResponseWriter, r *http.Request) {
 		writeError(w, codeInvalidBody, "id is 8 to 48 characters of a-z, A-Z, 0-9, _ and -, and begins with a letter or a digit")
 		return
 	}
-	asked := land.Request{ID: req.ID, Repo: req.Repo, Ref: req.Ref, Branch: req.Branch, Base: req.Base, DeleteBranch: req.DeleteBranch, Actor: actorOf(c), Owner: ownerOf(c)}
+	asked := land.Request{ID: req.ID, Repo: req.Repo, Ref: req.Ref, Branch: req.Branch, Base: req.Base, Head: req.Head, DeleteBranch: req.DeleteBranch, Actor: actorOf(c), Owner: ownerOf(c), Reserved: c.Scope == token.ScopeLandReserved}
 	if req.ID != "" {
 		if l, ok, err := s.d.Land.Repeat(r.Context(), asked); err != nil {
 			s.landEnqueueError(w, err)
@@ -160,7 +164,7 @@ func (s *Server) land(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if s.d.Homes != nil {
-		l, passed, err := s.d.Homes.Start(r.Context(), home.Land{ID: req.ID, Repo: req.Repo, Ref: req.Ref, Branch: req.Branch, Base: req.Base, DeleteBranch: req.DeleteBranch, Actor: asked.Actor}, c.Aud != "")
+		l, passed, err := s.d.Homes.Start(r.Context(), home.Land{ID: req.ID, Repo: req.Repo, Ref: req.Ref, Branch: req.Branch, Base: req.Base, Head: req.Head, DeleteBranch: req.DeleteBranch, Actor: asked.Actor}, c.Aud != "")
 		if err != nil {
 			s.landEnqueueError(w, err)
 			return

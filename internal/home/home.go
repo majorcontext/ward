@@ -50,6 +50,7 @@ type Ward struct {
 // Land is the record of a land that this ward passed on to Home.
 type Land struct {
 	ID, Repo, Ref, Branch, Base string
+	Head                        string
 	DeleteBranch                bool
 	Home                        string
 	Actor                       meta.Actor
@@ -63,7 +64,7 @@ func (l Land) AuditEntry(at time.Time) meta.AuditEntry {
 }
 
 func (l Land) repeats(first Land) bool {
-	return l.Repo == first.Repo && l.Ref == first.Ref && l.Branch == first.Branch && (l.Base == "" || l.Base == first.Base) && l.DeleteBranch == first.DeleteBranch
+	return l.Repo == first.Repo && l.Ref == first.Ref && l.Branch == first.Branch && (l.Base == "" || l.Base == first.Base) && (l.Head == "" || l.Head == first.Head) && l.DeleteBranch == first.DeleteBranch
 }
 
 // Store keeps the lands that this ward passed on.
@@ -186,7 +187,7 @@ func (s *Service) homeOf(ctx context.Context, repo string) (string, error) {
 // start asks the home for l. The home answers a repeat of an ID with the land that the first request made, so an answer
 // that got lost is asked for once more.
 func (s *Service) start(ctx context.Context, l Land) (wardapi.Land, bool, error) {
-	body, err := json.Marshal(wardapi.LandRequest{ID: l.ID, Repo: l.Repo, Ref: l.Ref, Branch: l.Branch, Base: l.Base, DeleteBranch: l.DeleteBranch})
+	body, err := json.Marshal(wardapi.LandRequest{ID: l.ID, Repo: l.Repo, Ref: l.Ref, Branch: l.Branch, Base: l.Base, Head: l.Head, DeleteBranch: l.DeleteBranch})
 	if err != nil {
 		return wardapi.Land{}, true, err
 	}

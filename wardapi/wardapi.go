@@ -18,6 +18,7 @@ const (
 	CodeLandInvalid      Code = "land_invalid"
 	CodeRefNotAllowed    Code = "ref_not_allowed"
 	CodeRequiredMissing  Code = "required_check_missing"
+	CodeReservedPath     Code = "reserved_path"
 	CodeLandIDInUse      Code = "land_id_in_use"
 	CodeTooManyLands     Code = "too_many_lands"
 	CodeTooManyRequests  Code = "too_many_requests"
@@ -92,7 +93,9 @@ type LandRequest struct {
 	Branch string `json:"branch"`
 	// Base is the commit that the branch was built on: the merge base of the branch and the ref, which the caller finds
 	// with git from its own history.
-	Base         string `json:"base,omitempty"`
+	Base string `json:"base,omitempty"`
+	// Head is the commit that the branch must have when ward reads it, so the land holds what the caller saw.
+	Head         string `json:"head,omitempty"`
 	DeleteBranch bool   `json:"delete_branch"`
 }
 

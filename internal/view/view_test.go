@@ -92,3 +92,19 @@ func TestMakeFollowsManyInputsThroughOneLargeTree(t *testing.T) {
 		}
 	}
 }
+
+func TestEntryTellsAFileFromALinkAndFindsAPathBelowADirectory(t *testing.T) {
+	t.Parallel()
+	sub := raw("100644 f=x")
+	b, ids := serve(t, raw("100644 a=x", "40000 d="+id(sub)), raw("120000 a=x"), sub, raw("100644 d=x"))
+	got := map[string]string{}
+	for name, at := range map[string][2]string{"file": {ids[0], "a"}, "link": {ids[1], "a"}, "below": {ids[0], "d/f"}, "absent": {ids[0], "a/f/g"}, "parent": {ids[3], "d/f"}, "none": {ids[1], "d"}} {
+		e, err := b.Entry(t.Context(), at[0], at[1])
+		if got[name] = e; err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got["file"] == got["link"] || got["below"] == got["parent"] || got["absent"] != got["file"] || got["none"] != "" || !strings.HasPrefix(got["link"], "a 120000 ") || !strings.HasPrefix(got["below"], "d/f 100644 ") {
+		t.Errorf("entries = %v", got)
+	}
+}

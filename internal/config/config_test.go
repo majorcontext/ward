@@ -7,6 +7,7 @@ import (
 
 	"go.majorcontext.com/motte/signing"
 	"go.majorcontext.com/ward/internal/keytest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -81,6 +82,8 @@ func TestLoadReadsOnlyMLDSA65KeysOfAnAcceptedGeneration(t *testing.T) {
 		{goodFile, "", "0", short, "", 0},
 		{goodFile, "", "1", strings.Replace(entry, `"read"`, `"lands:read"`, 1), `WARD_TRUSTED_KEYS_WD1: key "old" has the scope lands:read, which only a wd2 token can have`, 0},
 		{goodFile, strings.Replace(entry, `"read"`, `"lands:read"`, 1), "", "", "", 0},
+		{goodFile, "", "1", strings.Replace(entry, `"read"`, `"land:reserved"`, 1), `WARD_TRUSTED_KEYS_WD1: key "old" has the scope land:reserved, which only a wd2 token can have`, 0},
+		{goodFile, strings.Replace(entry, `"read"`, `"land:reserved"`, 1), "", "", "", 0},
 		{goodFile, "", "2", entry, "WARD_ACCEPT_WD1 must be 0 or 1", 0},
 	} {
 		env := map[string]string{"WARD_DATA_DIR": dir, "WARD_MOTTE_URL": "http://m", "WARD_MOTTE_KID": "k", "WARD_MOTTE_KEY_FILE": c.key, "WARD_TRUSTED_KEYS": c.trusted, "WARD_ACCEPT_WD1": c.accept, "WARD_TRUSTED_KEYS_WD1": c.wd1}
@@ -114,6 +117,17 @@ func TestParseWaivers(t *testing.T) {
 		active, ended, err := parseWaivers([]byte(c.in), now)
 		if c.err == "" && err != nil || c.err != "" && (err == nil || !strings.Contains(err.Error(), c.err)) || len(active) != c.active || len(ended) != c.ended {
 			t.Errorf("%s: %d active, %d ended, err = %v; want %d, %d, %q", name, len(active), len(ended), err, c.active, c.ended, c.err)
+		}
+	}
+}
+
+func TestReservedPathsAreAListOfRepoRefAndPaths(t *testing.T) {
+	t.Parallel()
+	bad := []string{`null`, `[{"repo":"r","ref":"main","paths":[]}]`, `[{"repo":"","ref":"main","paths":["a"]}]`, `[{"repo":"r","ref":"a b","paths":["a"]}]`, `[{"repo":"r","ref":"main","paths":["/a"]}]`,
+		`[{"repo":"r","ref":"main","paths":["a/../b"]}]`, `[{"repo":"r","ref":"main","paths":["."]}]`, `[{"repo":"r","ref":"main","paths":["ops/*"]}]`, `[{"repo":"r","ref":"main","paths":["a"],"x":1}]`, `[{"repo":"r","ref":"main","paths":["a"]}] x`}
+	for _, raw := range append(bad, `[{"repo":"r","ref":"main","paths":[".ward","deploy/prod.json"]},{"repo":"r","ref":"release/*","paths":["a"]}]`) {
+		if got, err := parseReserved([]byte(raw)); (err != nil) != slices.Contains(bad, raw) || err == nil && len(got) != 2 {
+			t.Errorf("%s = %v, %v", raw, got, err)
 		}
 	}
 }

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"go.majorcontext.com/motte/signing"
 	"io"
+	"io/fs"
 	"net"
 	"net/url"
 	"os"
@@ -97,6 +98,11 @@ func Load(getenv func(string) string) (Config, error) {
 	if raw := getenv("WARD_REQUIRED_CHECKS"); raw != "" {
 		if c.Land.Required, err = parseRequired([]byte(raw)); err != nil {
 			return c, fmt.Errorf("WARD_REQUIRED_CHECKS: %w", err)
+		}
+	}
+	if raw := getenv("WARD_RESERVED_PATHS"); raw != "" {
+		if c.Land.Reserved, err = parseReserved([]byte(raw)); err != nil {
+			return c, fmt.Errorf("WARD_RESERVED_PATHS: %w", err)
 		}
 	}
 	if raw := getenv("WARD_WAIVED_CHECKS"); raw != "" {
@@ -325,6 +331,27 @@ func parseRequired(raw []byte) ([]land.Requirement, error) {
 	return out, nil
 }
 
+func parseReserved(raw []byte) ([]land.Reservation, error) {
+	var out []land.Reservation
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&out); err != nil {
+		return nil, fmt.Errorf("must be a JSON list of {repo, ref, paths}: %w", err)
+	}
+	if out == nil {
+		return nil, errors.New("must be a JSON list, not null")
+	}
+	if _, err := dec.Token(); err != io.EOF {
+		return nil, errors.New("data follows the list")
+	}
+	for _, r := range out {
+		if r.Repo == "" || !validRefPattern(r.Ref) || len(r.Paths) == 0 || slices.ContainsFunc(r.Paths, func(p string) bool { return p == "." || !fs.ValidPath(p) || strings.Contains(p, "*") }) {
+			return nil, errors.New("each entry needs a repo, a ref (a ref name or a prefix that ends in *) and a non-empty list of paths from the root of the repository, such as \"dir\" or \"dir/file\"")
+		}
+	}
+	return out, nil
+}
+
 // parsePublicLands reads the JSON list of what the scope lands:read may see.
 func parsePublicLands(raw []byte) (map[string]land.Public, error) {
 	var in []land.Public
@@ -419,8 +446,10 @@ func (c *Config) loadWD1(getenv func(string) string) error {
 			return fmt.Errorf("WARD_TRUSTED_KEYS_WD1: %w", err)
 		}
 		for _, k := range keys {
-			if slices.Contains(k.Scopes, token.ScopeLandsRead) {
-				return fmt.Errorf("WARD_TRUSTED_KEYS_WD1: key %q has the scope %s, which only a wd2 token can have", k.Kid, token.ScopeLandsRead)
+			for _, s := range []token.Scope{token.ScopeLandsRead, token.ScopeLandReserved} {
+				if slices.Contains(k.Scopes, s) {
+					return fmt.Errorf("WARD_TRUSTED_KEYS_WD1: key %q has the scope %s, which only a wd2 token can have", k.Kid, s)
+				}
 			}
 		}
 		c.TrustedKeysWD1 = keys
@@ -453,7 +482,7 @@ func parseTrustedKeys(raw string) ([]token.Key, error) {
 		}
 		tk := token.Key{Kid: k.Kid, Public: pub}
 		for _, s := range k.Scopes {
-			if s != string(token.ScopeRead) && s != string(token.ScopeOperator) && s != string(token.ScopeLand) && s != string(token.ScopeCheck) && s != string(token.ScopeRunner) && s != string(token.ScopeLandsRead) {
+			if s != string(token.ScopeRead) && s != string(token.ScopeOperator) && s != string(token.ScopeLand) && s != string(token.ScopeCheck) && s != string(token.ScopeRunner) && s != string(token.ScopeLandsRead) && s != string(token.ScopeLandReserved) {
 				return nil, fmt.Errorf("key %q has the unknown scope %q", k.Kid, s)
 			}
 			tk.Scopes = append(tk.Scopes, token.Scope(s))

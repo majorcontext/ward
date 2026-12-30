@@ -111,6 +111,29 @@ func (b *Builder) filter(ctx context.Context, sha string, w *wanted) (id string,
 	return b.add(plumbing.TreeObject, out), len(out) == 0, nil
 }
 
+// Entry gives the mode and the ID of the entry at path, or of the first parent of path that is no directory: what a
+// checkout shows below a link or a submodule is not in the tree. The answer starts with the path of that entry, so a
+// parent never compares equal to the path below it. It gives "" when the tree has neither.
+func (b *Builder) Entry(ctx context.Context, tree, path string) (string, error) {
+	parts := strings.Split(path, "/")
+	for i, name := range parts {
+		t, err := b.read(ctx, tree)
+		if err != nil {
+			return "", err
+		}
+		at, ok := t.at[name]
+		if !ok {
+			return "", nil
+		}
+		e := t.entries[at]
+		if i == len(parts)-1 || e.mode != dirMode {
+			return strings.Join(parts[:i+1], "/") + " " + e.mode + " " + hex.EncodeToString(e.id), nil
+		}
+		tree = hex.EncodeToString(e.id)
+	}
+	return "", nil
+}
+
 func (b *Builder) Directories(ctx context.Context, tree string) ([]string, error) {
 	t, err := b.read(ctx, tree)
 	if err != nil {

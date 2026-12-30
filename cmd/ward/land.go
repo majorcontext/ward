@@ -71,7 +71,7 @@ func mergeBase(ctx context.Context, dir, remote, branch, ref string) (string, er
 	return strings.TrimSpace(string(out)), nil
 }
 
-// runLand is `ward land [--ref REF] [--delete-branch=false] [-C DIR] [--remote NAME] [--base COMMIT] REPO BRANCH`. It returns the exit code: 0 landed, 1 refused or failed, 2 usage.
+// runLand is `ward land [--ref REF] [--delete-branch=false] [-C DIR] [--remote NAME] [--base COMMIT] [--head COMMIT] [--reserved] REPO BRANCH`. It returns the exit code: 0 landed, 1 refused or failed, 2 usage.
 func runLand(ctx context.Context, args []string, getenv func(string) string, now func() time.Time, stdout, stderr io.Writer) int {
 	stdout, stderr = plaintext.Writer(stdout), plaintext.Writer(stderr)
 	fs := flag.NewFlagSet("land", flag.ContinueOnError)
@@ -81,7 +81,9 @@ func runLand(ctx context.Context, args []string, getenv func(string) string, now
 	remote := fs.String("remote", "origin", "git remote that tracks the repository")
 	baseFlag := fs.String("base", "", "commit that the branch was built on, sent as is")
 	cancel := fs.String("cancel", "", "cancel the land with this ID, with an operator token, and land nothing")
-	const usage = "WARD_URL=... ward land [--ref REF] [--delete-branch=false] [-C DIR] [--remote NAME] [--base COMMIT] REPO BRANCH | --cancel ID"
+	head := fs.String("head", "", "commit that the branch must have, sent as is")
+	reserved := fs.Bool("reserved", false, "sign with the scope land:reserved, which may change a reserved path; needs --head and WARD_KEY_FILE")
+	const usage = "WARD_URL=... ward land [--ref REF] [--delete-branch=false] [-C DIR] [--remote NAME] [--base COMMIT] [--head COMMIT] [--reserved] REPO BRANCH | --cancel ID"
 	if code, done := parseFlags(fs, args, usage, stdout, stderr); done {
 		return code
 	}
@@ -93,7 +95,15 @@ func runLand(ctx context.Context, args []string, getenv func(string) string, now
 		return cancelLand(ctx, *cancel, getenv, now, stdout, stderr)
 	}
 	repo, branch := fs.Arg(0), fs.Arg(1)
-	from, err := newCaller(getenv, token.ScopeLand, repo, now)
+	scope := token.ScopeLand
+	if *reserved {
+		if getenv("WARD_TOKEN") != "" || getenv("WARD_KEY_FILE") == "" || *head == "" {
+			fmt.Fprintln(stderr, "ward land: --reserved needs --head, and signs with WARD_KEY_FILE and WARD_KID, and not with WARD_TOKEN")
+			return 2
+		}
+		scope = token.ScopeLandReserved
+	}
+	from, err := newCaller(getenv, scope, repo, now)
 	if err != nil {
 		fmt.Fprintln(stderr, "ward land:", err)
 		return 2
@@ -108,7 +118,7 @@ func runLand(ctx context.Context, args []string, getenv func(string) string, now
 		}
 	}
 	c := &landClient{base: strings.TrimRight(getenv("WARD_URL"), "/"), caller: from}
-	body, _ := json.Marshal(wardapi.LandRequest{Repo: repo, Ref: *ref, Branch: branch, Base: base, DeleteBranch: *del})
+	body, _ := json.Marshal(wardapi.LandRequest{Repo: repo, Ref: *ref, Branch: branch, Base: base, Head: *head, DeleteBranch: *del})
 	cur, code := c.start(ctx, body, stderr)
 	if code != 0 {
 		return code

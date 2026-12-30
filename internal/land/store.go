@@ -29,6 +29,7 @@ const (
 	CodeConflict    = wardapi.CodeLandConflict
 	CodeInvalid     = wardapi.CodeLandInvalid
 	CodeRequired    = wardapi.CodeRequiredMissing
+	CodeReserved    = wardapi.CodeReservedPath
 	CodeTimeout     = wardapi.CodeLandTimeout
 	CodeCheckFailed = wardapi.CodeCheckFailed
 	CodeStale       = wardapi.CodeLandStale
@@ -61,6 +62,7 @@ type Land struct {
 	Ref           string             `json:"ref"`
 	Branch        string             `json:"branch"`
 	Base          string             `json:"base"`
+	Head          string             `json:"head,omitempty"`
 	DeleteBranch  bool               `json:"delete_branch"`
 	State         State              `json:"state"`
 	Tree          string             `json:"tree"`
@@ -77,8 +79,9 @@ type Land struct {
 	Call          *Call              `json:"call,omitempty"`
 	Trial         *Trial             `json:"trial,omitempty"`
 	// Actor made the request. It is zero for a land that an earlier release stored.
-	Actor meta.Actor `json:"actor,omitzero"`
-	Owner string     `json:"owner,omitempty"`
+	Actor    meta.Actor `json:"actor,omitzero"`
+	Owner    string     `json:"owner,omitempty"`
+	Reserved bool       `json:"reserved,omitempty"`
 	// CreatedAt is zero for a land that an earlier release stored.
 	CreatedAt time.Time `json:"created_at,omitzero"`
 	// EndedAt is the time of the save that ended the land. The store sets it in Land and ListLands, and a save ignores it.

@@ -14,6 +14,7 @@ import (
 	"go.majorcontext.com/motte/grant"
 
 	"go.majorcontext.com/ward/internal/check"
+	"go.majorcontext.com/ward/internal/token"
 	"go.majorcontext.com/ward/internal/view"
 )
 
@@ -74,15 +75,23 @@ func (s *Service) runTrain(ctx context.Context, k Key, ls []Land) error {
 	if trialErr.kind != proceed {
 		return s.conclude(ctx, &ls[0], trialErr)
 	}
+	started := len(s.reserved(k)) > 0
+	if started {
+		if err := s.starts(ctx, reader, tip.Commit, ms); err != nil {
+			return s.conclude(ctx, ms[0].l, s.refusal(ctx, err))
+		}
+	}
 	ms, out := s.policies(ctx, reader, k, checks, ms)
 	if out.kind != proceed {
 		return s.conclude(ctx, ms[0].l, out)
 	}
 	judged := slices.ContainsFunc(ms, func(m *member) bool { return len(m.checks) > 0 })
-	if judged {
+	if judged && !started {
 		if err := s.starts(ctx, reader, tip.Commit, ms); err != nil {
 			return s.conclude(ctx, ms[0].l, s.refusal(ctx, err))
 		}
+	}
+	if judged {
 		if ms, out = s.views(ctx, reader, ms); out.kind != proceed {
 			return s.conclude(ctx, ms[0].l, out)
 		}
@@ -110,8 +119,12 @@ func (s *Service) resume(ctx context.Context, k Key, ls []Land) error {
 		}
 	}
 	reader := s.client(grant.ScopeRead, k.Repo)
+	trees := &view.Builder{Reader: reader}
 	for i, m := range ms {
 		_, out := s.leaves(ctx, reader, k, m.item)
+		if out.kind == proceed {
+			out = s.reservedChange(ctx, trees, k, m)
+		}
 		if e := s.egressRefused(k.Repo, m.checks); e != nil && out.kind == proceed {
 			out = outcome{kind: failed, err: e}
 		}
@@ -161,7 +174,11 @@ func (s *Service) judgeAndLand(ctx context.Context, ms []*member, after ...*Land
 	}
 	for i := range ms[:pass] {
 		ms[i].l.Tree = ms[i].item.Tree
-		if err := s.conclude(ctx, ms[i].l, s.land(ctx, ms[i].l, ms[i].base, ms[i].head, ms[i].gen), append(lands(ms[i+1:pass]), after...)...); err != nil {
+		out := s.moved(ctx, ms[i])
+		if out.kind == proceed {
+			out = s.land(ctx, ms[i].l, ms[i].base, ms[i].head, ms[i].gen)
+		}
+		if err := s.conclude(ctx, ms[i].l, out, append(lands(ms[i+1:pass]), after...)...); err != nil {
 			return err
 		}
 		if ms[i].l.State != Landed {
@@ -186,6 +203,13 @@ func (s *Service) trial(ctx context.Context, reader, merger *client.Client, k Ke
 					return nil, out
 				}
 				return nil, s.refusal(ctx, err)
+			}
+			break
+		}
+		if ls[i].Head != "" && ls[i].Head != branch.Commit {
+			if i == 0 {
+				end(nil)
+				return nil, outcome{kind: failed, err: &Error{Code: CodeInvalid, Message: fmt.Sprintf("the branch is at the commit %s, and the request names the head %s", branch.Commit, ls[i].Head)}}
 			}
 			break
 		}
@@ -261,12 +285,15 @@ func trialFailure(s *Service, item api.TrialItem) outcome {
 // against the real tip. So is a member that would run an egress command that an earlier member of the train brings.
 func (s *Service) policies(ctx context.Context, reader *client.Client, k Key, tip []check.Required, ms []*member) ([]*member, outcome) {
 	_, hasRunner := s.checks.Runner(k.Repo)
-	landed := tip
+	landed, trees := tip, &view.Builder{Reader: reader}
 	for i, m := range ms {
 		if check.BringsEgress(landed, tip) {
 			return ms[:i], outcome{}
 		}
 		left, out := s.leaves(ctx, reader, k, m.item)
+		if out.kind == proceed {
+			out = s.reservedChange(ctx, trees, k, m)
+		}
 		if m.checks = check.Judging(tip, left); out.kind == proceed && len(m.checks) > 0 && !hasRunner {
 			out = s.refusal(ctx, check.ErrNoRunner)
 		}
@@ -279,6 +306,50 @@ func (s *Service) policies(ctx context.Context, reader *client.Client, k Key, ti
 		tip = left
 	}
 	return ms, outcome{}
+}
+
+// moved sets a member back to the queue when the ref left the tree that reservedChange compared with. Motte checks only the
+// tree that a land makes, and a change can make the same tree on a tip where a reserved path has other content.
+func (s *Service) moved(ctx context.Context, m *member) outcome {
+	if m.l.Reserved || len(s.reserved(Key{m.l.Repo, m.l.Ref})) == 0 {
+		return outcome{}
+	}
+	reader := s.client(grant.ScopeRead, m.l.Repo)
+	tip, err := reader.Ref(ctx, m.l.Ref)
+	if err != nil {
+		return s.refusal(ctx, err)
+	}
+	c, err := reader.Commit(ctx, tip.Commit)
+	switch {
+	case err != nil:
+		return s.refusal(ctx, err)
+	case c.Tree != m.fromTree:
+		return outcome{kind: retry, retryCode: CodeStale}
+	}
+	return outcome{}
+}
+
+// reservedChange fails a member that changes a reserved path of the ref when its land may not. It compares the entry of the
+// path in the two trees, so a path that changes its kind or goes away is a change too.
+func (s *Service) reservedChange(ctx context.Context, trees *view.Builder, k Key, m *member) outcome {
+	if m.l.Reserved {
+		return outcome{}
+	}
+	for _, p := range s.reserved(k) {
+		before, err := trees.Entry(ctx, m.fromTree, p)
+		if err != nil {
+			return s.refusal(ctx, err)
+		}
+		after, err := trees.Entry(ctx, m.item.Tree, p)
+		if err != nil {
+			return s.refusal(ctx, err)
+		}
+		if before != after {
+			msg := fmt.Sprintf("the change changes the reserved path %q, and only a token with the scope %s may change it on this ref", p, token.ScopeLandReserved)
+			return outcome{kind: failed, err: &Error{Code: CodeReserved, Message: msg, Details: map[string]any{"path": p, "scope": string(token.ScopeLandReserved)}}}
+		}
+	}
+	return outcome{}
 }
 
 // leaves reads the check file that a member would leave on the ref, at the trial commit of the member. A file that does not

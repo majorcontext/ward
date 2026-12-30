@@ -208,3 +208,23 @@ func TestLandCommandSignsAPollAgainWhenItsSignerWasTooSlow(t *testing.T) {
 		}
 	})
 }
+
+func TestLandCommandSignsWithTheScopeForReservedPathsOnlyWithAKeyFile(t *testing.T) {
+	t.Parallel()
+	key, _ := signing.Generate()
+	var scopes []token.Scope
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		c, _ := token.VerifyWith(strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer "), time.Now, func(string) (token.Key, bool) {
+			return token.Key{Public: key.Public(), Scopes: []token.Scope{token.ScopeLandReserved}}, true
+		})
+		scopes = append(scopes, c.Scope)
+		io.WriteString(w, `{"id":"L1","state":"landed"}`)
+	}))
+	defer srv.Close()
+	for _, env := range []map[string]string{{"WARD_URL": srv.URL, "WARD_KID": "k", "WARD_KEY_FILE": writeText(t, wardtest.PemOf(t, key))}, {"WARD_URL": srv.URL, "WARD_TOKEN": "t"}} {
+		code := runLand(t.Context(), []string{"-C", t.TempDir(), "--reserved", "--head", strings.Repeat("a", 40), "native:r", "b"}, func(k string) string { return env[k] }, time.Now, io.Discard, io.Discard)
+		if want := map[bool]int{true: 2}[env["WARD_TOKEN"] != ""]; code != want || !slices.Equal(scopes, []token.Scope{token.ScopeLandReserved}) {
+			t.Errorf("exit %d with the scopes %v, want %d and one land with the scope", code, scopes, want)
+		}
+	}
+}

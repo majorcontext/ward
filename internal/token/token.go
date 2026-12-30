@@ -44,6 +44,8 @@ const (
 	ScopeRunner   Scope = "runner"
 	// ScopeLandsRead reads the public part of the lands of one repository.
 	ScopeLandsRead Scope = "lands:read"
+	// ScopeLandReserved is ScopeLand with the right to change a reserved path of a ref.
+	ScopeLandReserved Scope = "land:reserved"
 )
 
 const (
@@ -89,7 +91,7 @@ func (c Claims) valid() bool {
 			len(o.Label) <= grant.MaxLabelBytes && !strings.ContainsFunc(o.Label, unicode.IsControl)
 	}
 	switch c.Scope {
-	case ScopeRead, ScopeLand, ScopeCheck, ScopeLandsRead:
+	case ScopeRead, ScopeLand, ScopeLandReserved, ScopeCheck, ScopeLandsRead:
 		return c.Repo != ""
 	case ScopeOperator, ScopeRunner:
 		return true
@@ -162,7 +164,7 @@ func (v *Verifier) Verify(tok string, now time.Time) (Claims, error) {
 	at := func() time.Time { return now }
 	if strings.HasPrefix(tok, legacyPrefix) {
 		c, err := verify(tok, legacyPrefix, legacyContext, "", at, func(kid string) (Key, bool) { k, ok := v.legacy[kid]; return k, ok })
-		if c.Scope == ScopeLandsRead {
+		if c.Scope == ScopeLandsRead || c.Scope == ScopeLandReserved {
 			return Claims{}, ErrToken
 		}
 		return c, err

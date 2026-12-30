@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -12,7 +13,9 @@ import (
 
 	"go.majorcontext.com/ward/internal/check"
 	"go.majorcontext.com/ward/internal/land"
+	"go.majorcontext.com/ward/internal/state/memory"
 	"go.majorcontext.com/ward/internal/token"
+	"go.majorcontext.com/ward/internal/workflow/local"
 	"go.majorcontext.com/ward/wardapi"
 )
 
@@ -187,6 +190,29 @@ func TestAFailureOfAPublicReadIsNotKept(t *testing.T) {
 		}()
 		if got := w.Header().Get("Cache-Control"); got != noAge || len(s.readers) != 0 {
 			t.Errorf("%s: Cache-Control %q, %d places held", name, got, len(s.readers))
+		}
+	}
+}
+
+func TestALandKeepsWhetherItsTokenHasTheScopeForReservedPaths(t *testing.T) {
+	t.Parallel()
+	key, _ := signing.Generate()
+	st, now := memory.New(), time.Now()
+	lands := land.New(land.Config{URL: "http://127.0.0.1:1", Kid: "k", Key: key}, st, nil, nil, nil, local.Factory)
+	if err := lands.Start(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	s := New(Deps{Verifier: token.NewVerifier(token.Key{Kid: "k", Public: key.Public(), Scopes: []token.Scope{token.ScopeLand, token.ScopeLandReserved}}), Land: lands, Now: func() time.Time { return now }})
+	head := strings.Repeat("a", 40)
+	for id, scope := range map[string]token.Scope{"land-plain": token.ScopeLand, "land-reserved": token.ScopeLandReserved, "land-no-head": token.ScopeLandReserved} {
+		tok, _ := token.Signer{Kid: "k", Key: key}.Mint(token.Claims{Scope: scope, Repo: "r", Exp: now.Add(time.Minute).Unix()})
+		r := httptest.NewRequest(http.MethodPost, "/v1/lands", strings.NewReader(`{"id":"`+id+`","repo":"r","branch":"b","head":"`+map[bool]string{true: head}[id != "land-no-head"]+`"}`))
+		r.Header.Set("Authorization", "Bearer "+tok)
+		w := httptest.NewRecorder()
+		s.ServeHTTP(w, r)
+		l, ok, err := st.Land(t.Context(), id)
+		if id == "land-no-head" && (w.Code != http.StatusBadRequest || ok) || id != "land-no-head" && (w.Code != http.StatusAccepted || err != nil || l.Head != head || l.Reserved != (scope == token.ScopeLandReserved)) {
+			t.Fatalf("a land with the scope %s = %d %s, stored %+v %v", scope, w.Code, w.Body, l, err)
 		}
 	}
 }

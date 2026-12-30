@@ -70,6 +70,7 @@ type Config struct {
 	Refs []string
 	// Required lists the checks that the check file must hold for a land onto a matching ref.
 	Required    []Requirement
+	Reserved    []Reservation
 	Waivers     []Waiver
 	DiffEntries int
 	// MaxOpen is the most lands of one owner that have not ended. Zero means DefaultMaxOpen.
@@ -82,6 +83,24 @@ type Requirement struct {
 	Repo   string   `json:"repo"`
 	Ref    string   `json:"ref"`
 	Checks []string `json:"checks"`
+}
+
+// Reservation keeps Paths, and each path below one, of the refs of Repo that Ref names for a land whose Reserved is set. Ref
+// is a stored ref name, or a prefix that ends in *.
+type Reservation struct {
+	Repo  string   `json:"repo"`
+	Ref   string   `json:"ref"`
+	Paths []string `json:"paths"`
+}
+
+func (s *Service) reserved(k Key) []string {
+	var paths []string
+	for _, r := range s.cfg.Reserved {
+		if r.Repo == k.Repo && RefMatches(r.Ref, k.Ref) {
+			paths = append(paths, r.Paths...)
+		}
+	}
+	return paths
 }
 
 // Waiver says that ward does not ask for the checks named in Checks of a land of Repo onto a ref that Ref names before Until.
@@ -152,11 +171,14 @@ type Request struct {
 	Ref          string
 	Branch       string
 	Base         string
+	Head         string
 	DeleteBranch bool
 	// Actor made the request. A repeat of an ID keeps the actor of the first request.
 	Actor meta.Actor
 	// Owner is the key, or the person without one, that the limit of open lands counts for.
 	Owner string
+	// Reserved says that the token of the request has the scope land:reserved. A repeat of an ID keeps the first value.
+	Reserved bool
 }
 
 // Service accepts lands and runs the queue of each (repo, ref).
@@ -319,7 +341,7 @@ func (s *Service) Enqueue(ctx context.Context, req Request) (Land, error) {
 	if err := s.refuse(ctx, req); err != nil {
 		return Land{}, err
 	}
-	l := Land{ID: id, Repo: req.Repo, Ref: req.Ref, Branch: req.Branch, Base: req.Base, DeleteBranch: req.DeleteBranch, State: Queued, Checks: []CheckState{}, Actor: req.Actor, Owner: req.Owner, CreatedAt: s.clock.Now().UTC()}
+	l := Land{ID: id, Repo: req.Repo, Ref: req.Ref, Branch: req.Branch, Base: req.Base, Head: req.Head, DeleteBranch: req.DeleteBranch, State: Queued, Checks: []CheckState{}, Actor: req.Actor, Owner: req.Owner, Reserved: req.Reserved, CreatedAt: s.clock.Now().UTC()}
 	ctx, end := span(ctx, "ward.land.enqueue", attribute.String("land_id", l.ID))
 	s.queued.Store(l.ID, s.clock.Now())
 	err := s.store.InsertLand(ctx, l, cmp.Or(s.cfg.MaxOpen, DefaultMaxOpen))
@@ -384,7 +406,7 @@ func (s *Service) Repeat(ctx context.Context, req Request) (Land, bool, error) {
 	switch {
 	case err != nil || !ok:
 		return Land{}, false, err
-	case req.Actor.Class == meta.KeyServer && !l.StartedBy(req.Actor.Device), l.Repo != req.Repo || l.Ref != req.Ref || l.Branch != req.Branch || req.Base != "" && l.Base != req.Base || l.DeleteBranch != req.DeleteBranch:
+	case req.Actor.Class == meta.KeyServer && !l.StartedBy(req.Actor.Device), l.Repo != req.Repo || l.Ref != req.Ref || l.Branch != req.Branch || req.Base != "" && l.Base != req.Base || req.Head != "" && l.Head != req.Head || l.DeleteBranch != req.DeleteBranch:
 		return Land{}, true, ErrIDInUse
 	}
 	return l, true, nil
