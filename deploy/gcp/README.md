@@ -253,7 +253,9 @@ To go back, see [Update](#update).
 
 **Start.** A service on the server reads `ward_checks_waiting` from `/metrics` every 5 seconds. When it is above 0 and the VM is stopped, it calls `instances.start`. When the number is missing, it does nothing and writes a log line: missing does not mean 0. While the VM still stops, it waits until it is stopped. When a start fails, for example because the zone has no capacity or the quota is used up, it writes the reason and tries again after 30 seconds, then 1, 2, 4 and 8 minutes, and then every 10 minutes.
 
-**Stop.** The runner is busy when its work directory has an entry or a check container runs. `ward runner` makes the entry before it fetches the tree, so a long fetch counts as work. After 10 minutes in a row without either, the VM switches itself off. What a lost VM left in the directory is deleted before the runner service starts, so it does not count.
+**Upgrade.** Update the setup scripts and the runner in one step. The runner must support `WARD_RUNNER_IDLE_DIR`. With an older runner the idle script cannot switch off the VM.
+
+**Stop.** The runner is busy when its work directory has an entry or a check container runs. `ward runner` makes the entry before it fetches the tree, so a long fetch counts as work. After 10 minutes without either, the idle script blocks new polls and waits for all polls and checks to end. It permits polls and starts the count again if a lease ended during the count or if it finds work again. Otherwise it keeps polls blocked until the next boot and switches off the VM. What a lost VM left in the directory is deleted before the runner service starts, so it does not count.
 
 A check can arrive in the moment of the shutdown. The runner then loses its lease, and nothing is lost for good: after 60 seconds ward counts the check as waiting again, the VM starts again, and the check runs from its beginning. The cost is that minute and one more start.
 

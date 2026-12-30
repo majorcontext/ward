@@ -72,9 +72,11 @@ if [ -n "$EGRESS_HOSTS" ]; then
   systemctl start ward-egress.service
   egress='Environment=WARD_RUNNER_EGRESS_NETWORK=ward-egress WARD_RUNNER_EGRESS_PROXY=http://192.168.254.1:3128'
 fi
+install -d -m 0700 -o ward-runner /run/ward-idle
 mkdir -p /etc/systemd/system/ward-runner.service.d
 cat > /etc/systemd/system/ward-runner.service.d/module.conf <<UNIT
 [Service]
+Environment=WARD_RUNNER_IDLE_DIR=/run/ward-idle
 Environment=WARD_RUNNER_MEMORY=$CHECK_MEMORY WARD_RUNNER_CHECK_DISK_GB=$CHECK_DISK WARD_RUNNER_CACHE_FROM_IMAGE=$IMAGE_CACHE
 $egress
 UNIT
