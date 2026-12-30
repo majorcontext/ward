@@ -113,25 +113,45 @@ func migrate(ctx context.Context, db *sql.DB, path string, now time.Time) error 
 	return migrateTo(ctx, db, path, now, migrations)
 }
 
+// The first use of the writable connection can change the file header to WAL mode.
+func beforeMigration(ctx context.Context, path string, latest int) (int, error) {
+	if _, err := os.Stat(path); errors.Is(err, fs.ErrNotExist) {
+		return 0, nil
+	} else if err != nil {
+		return 0, err
+	}
+	db, err := sql.Open("sqlite", "file:"+path+"?mode=ro&_pragma=busy_timeout(5000)&_pragma=temp_store(MEMORY)")
+	if err != nil {
+		return 0, err
+	}
+	defer func() { _ = db.Close() }()
+	var tables, history, have int
+	if err := db.QueryRowContext(ctx, `SELECT COUNT(*), COUNT(*) FILTER (WHERE name = 'schema_migrations' COLLATE NOCASE) FROM sqlite_master`).Scan(&tables, &history); err != nil {
+		return 0, err
+	}
+	if history != 0 {
+		if err := db.QueryRowContext(ctx, `SELECT COALESCE(MAX(version), 0) FROM schema_migrations`).Scan(&have); err != nil {
+			return 0, err
+		}
+	}
+	if have > latest {
+		return 0, fmt.Errorf("the file has schema version %d and this release knows %d", have, latest)
+	}
+	if tables > 0 && have < latest {
+		if err := keepCopy(ctx, db, path, have); err != nil {
+			return 0, fmt.Errorf("copy the file before migration %d: %w", have+1, err)
+		}
+	}
+	return have, nil
+}
+
 func migrateTo(ctx context.Context, db *sql.DB, path string, now time.Time, migrations []string) error {
-	var tables int
-	if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM sqlite_master`).Scan(&tables); err != nil {
+	have, err := beforeMigration(ctx, path, len(migrations))
+	if err != nil {
 		return err
 	}
 	if _, err := db.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS schema_migrations (version INTEGER PRIMARY KEY, applied_at INTEGER NOT NULL)`); err != nil {
 		return err
-	}
-	var have int
-	if err := db.QueryRowContext(ctx, `SELECT COALESCE(MAX(version), 0) FROM schema_migrations`).Scan(&have); err != nil {
-		return err
-	}
-	if have > len(migrations) {
-		return fmt.Errorf("the file has schema version %d and this release knows %d", have, len(migrations))
-	}
-	if tables > 0 && have < len(migrations) {
-		if err := keepCopy(ctx, db, path, have); err != nil {
-			return fmt.Errorf("copy the file before migration %d: %w", have+1, err)
-		}
 	}
 	for v := have + 1; v <= len(migrations); v++ {
 		tx, err := begin(ctx, db)

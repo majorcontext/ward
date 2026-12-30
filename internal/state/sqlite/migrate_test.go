@@ -1,6 +1,7 @@
 package sqlite
 
 import (
+	"bytes"
 	"database/sql"
 	"errors"
 	"fmt"
@@ -37,12 +38,19 @@ func TestOpenMigratesAFileOfTheEarlierRelease(t *testing.T) {
 	}
 	_ = old.Close()
 
+	before, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
 	blocked := path + ".v0"
 	if err := os.MkdirAll(filepath.Join(blocked, "x"), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := Open(t.Context(), path); err == nil || !strings.Contains(err.Error(), "copy the file before migration 1") {
 		t.Fatalf("open with no copy = %v, want a refusal", err)
+	}
+	if after, err := os.ReadFile(path); err != nil || !bytes.Equal(before, after) {
+		t.Fatalf("a failed backup changed the database: %d bytes before, %d after, error %v", len(before), len(after), err)
 	}
 	if left, _ := filepath.Glob(path + ".v0.*"); len(left) != 0 {
 		t.Errorf("a failed copy leaves %q", left)
@@ -97,7 +105,7 @@ func rawState(t *testing.T, path string) (state string, applied, rowid, columns 
 		t.Fatal(err)
 	}
 	defer func() { _ = db.Close() }()
-	if err := db.QueryRow(`SELECT json_extract(body, '$.state'), (SELECT COUNT(*) FROM schema_migrations), (SELECT rowid FROM check_requests),
+	if err := db.QueryRow(`SELECT json_extract(body, '$.state'), (SELECT COUNT(*) FROM sqlite_master WHERE name = 'schema_migrations'), (SELECT rowid FROM check_requests),
 		(SELECT COUNT(*) FROM pragma_table_info('lands') WHERE name = 'ended_at') FROM lands`).Scan(&state, &applied, &rowid, &columns); err != nil {
 		t.Fatal(err)
 	}
