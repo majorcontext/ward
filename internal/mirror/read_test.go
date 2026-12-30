@@ -404,12 +404,27 @@ func TestPollWaitsAsLongAsMotteAsksButNoLongerThanFiveMinutes(t *testing.T) {
 	}
 	r.d.Advance(20 * time.Second)
 	r.want("a", "main", c)
-	r.motte.busy["native:a"] = "86400"
-	r.round()
-	c = r.change("a", "main")
-	delete(r.motte.busy, "native:a")
-	r.d.Advance(5 * time.Minute)
-	r.want("a", "main", c)
+	for _, seconds := range []string{"86400", "4294967296", "184467440737095516160"} {
+		var reads []time.Time
+		r.motte.onRead = func(repo string, _ bool) {
+			if repo == "native:a" {
+				reads = append(reads, r.d.Now())
+			}
+		}
+		r.motte.busy["native:a"] = seconds
+		r.round()
+		if len(reads) != 1 {
+			t.Fatalf("Retry-After %s: want one refusal, got %v", seconds, reads)
+		}
+		c = r.change("a", "main")
+		delete(r.motte.busy, "native:a")
+		r.d.Advance(reads[0].Add(5*time.Minute).Sub(r.d.Now()) - time.Nanosecond)
+		if len(reads) != 1 {
+			t.Fatalf("Retry-After %s: early read at %v", seconds, reads)
+		}
+		r.d.Advance(time.Nanosecond)
+		r.want("a", "main", c)
+	}
 }
 
 func TestAReconcileThatBeganBeforeTheNewCursorDoesNotEndTheRequestOfTheCursor(t *testing.T) {

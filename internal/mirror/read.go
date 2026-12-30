@@ -5,7 +5,6 @@ import (
 	"errors"
 	"math/rand/v2"
 	"net/http"
-	"strconv"
 	"sync"
 	"time"
 
@@ -210,11 +209,15 @@ func (n retryAfterNote) RoundTrip(req *http.Request) (*http.Response, error) {
 
 func retryAfter(h http.Header, now time.Time) time.Duration {
 	v := h.Get("Retry-After")
-	d := time.Duration(0)
-	if s, err := strconv.ParseUint(v, 10, 32); err == nil {
-		d = time.Duration(s) * time.Second
-	} else if at, err := http.ParseTime(v); err == nil {
-		d = at.Sub(now)
+	var delay time.Duration
+	for _, digit := range v {
+		if digit < '0' || digit > '9' {
+			if at, err := http.ParseTime(v); err == nil {
+				return min(max(at.Sub(now), 0), retryAfterCap)
+			}
+			return 0
+		}
+		delay = min(retryAfterCap, delay*10+time.Duration(digit-'0')*time.Second)
 	}
-	return min(max(d, 0), retryAfterCap)
+	return delay
 }
