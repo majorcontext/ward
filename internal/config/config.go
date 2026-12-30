@@ -474,8 +474,14 @@ func parseTrustedKeys(raw string) ([]token.Key, error) {
 	if err := dec.Decode(&in); err != nil {
 		return nil, err
 	}
+	if _, err := dec.Token(); err != io.EOF {
+		return nil, errors.New("data after the list")
+	}
 	keys := make([]token.Key, 0, len(in))
 	for _, k := range in {
+		if slices.ContainsFunc(keys, func(o token.Key) bool { return o.Kid == k.Kid }) {
+			return nil, fmt.Errorf("the kid %q is in the list two times", k.Kid)
+		}
 		pub, err := signing.ParsePublic(k.Key)
 		if k.Kid == "" || err != nil {
 			return nil, fmt.Errorf("key %q is not the standard base64 of a 1952-byte ML-DSA-65 public key; make one with `motte keygen`", k.Kid)
