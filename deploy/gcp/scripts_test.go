@@ -302,7 +302,7 @@ fi`, 50+120)
 
 func TestIdleStartsBeforeTheFirstPoll(t *testing.T) {
 	t.Parallel()
-	idleClock(t, `rm "$DIR/leases"`, `if [ "$round" = 1 ]; then touch "$DIR/leases"; fi`, 50+120)
+	idleClock(t, `rm "$DIR/leases"`, `if [ "$round" = 3 ]; then touch "$DIR/leases"; fi`, 50+120)
 }
 
 func idleRounds(t *testing.T, extra string, want int) {
@@ -338,8 +338,12 @@ timeout() {
 `)
 	cmd := exec.Command("bash", "tofu/files/runner/idle.sh")
 	cmd.Env = append(os.Environ(), "DIR="+dir, "WORK="+work, "WARD_RUNNER_IDLE_DIR="+dir, "BASH_ENV="+filepath.Join(dir, "clock"))
-	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("%v\n%s", err, out)
+	outMessage, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("%v\n%s", err, outMessage)
+	}
+	if start != "" && bytes.Count(outMessage, []byte("idle shutdown needs")) != 1 {
+		t.Fatalf("want one startup message, got %s", outMessage)
 	}
 	rounds, _ := os.ReadFile(filepath.Join(dir, "rounds"))
 	if n := strings.Count(string(rounds), "\n"); n != want {

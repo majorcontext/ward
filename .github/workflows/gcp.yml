@@ -3,9 +3,9 @@ name: gcp
 on:
   push:
     branches: [main]
-    paths: ["deploy/gcp/**", ".github/workflows/gcp.yml"]
+    paths: ["deploy/gcp/**", "internal/runner/**", "cmd/ward/runner*.go", ".github/workflows/gcp.yml"]
   pull_request:
-    paths: ["deploy/gcp/**", ".github/workflows/gcp.yml"]
+    paths: ["deploy/gcp/**", "internal/runner/**", "cmd/ward/runner*.go", ".github/workflows/gcp.yml"]
 
 permissions:
   contents: read
