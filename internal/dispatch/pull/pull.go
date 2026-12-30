@@ -93,7 +93,7 @@ func (q *Queue) Lease(ctx context.Context, kid string, iso runnerproto.Isolation
 		}
 		if ok && req.Check.Egress && !slices.Contains(q.runners[req.Repo].EgressChecks, req.Check.Name) {
 			if _, err := q.store.AddResult(ctx, check.Result{RequestID: req.ID, Repo: req.Repo, Tree: req.Key().Tree, Hash: req.Hash, Env: req.Env, KeyBase: req.KeyBase, Status: check.StatusFail,
-				Summary: "the check needs egress, which the runner entry of the repository does not allow"}); err != nil {
+				Summary: check.EgressRefused}); err != nil {
 				return runnerproto.Lease{}, false, err
 			}
 			continue

@@ -70,7 +70,8 @@ func (r *Runner) watchDisk(ctx context.Context, stop context.CancelCauseFunc, le
 				continue
 			}
 			if why := r.short(); why != "" {
-				stop(diskError(why))
+				// The check is stopped for the room of the host and not for its own use, so it is no verdict of the check.
+				stop(diskError("runner error: " + why))
 				return
 			}
 		}

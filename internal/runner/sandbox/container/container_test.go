@@ -125,3 +125,19 @@ func TestConformance(t *testing.T) {
 		return s
 	}})
 }
+
+func TestAPullThatTakesTheTimeOfTheCheckIsAnError(t *testing.T) {
+	t.Parallel()
+	e := filepath.Join(t.TempDir(), "engine")
+	if err := os.WriteFile(e, []byte("#!/bin/sh\ncase \"$1\" in image) exit 1 ;; pull) exec sleep 600 ;; esac\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	s, err := container.New(container.Config{Engine: e, Image: "registry.test/private"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	o, err := s.Run(t.Context(), sandbox.Spec{Dir: t.TempDir(), Argv: []string{"true"}, Timeout: 50 * time.Millisecond, Output: io.Discard})
+	if err == nil || !strings.Contains(err.Error(), "did not get the image") {
+		t.Errorf("run = %+v, %v, want an error and no outcome", o, err)
+	}
+}

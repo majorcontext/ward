@@ -195,7 +195,8 @@ func (s *Sandbox) Run(ctx context.Context, spec sandbox.Spec) (sandbox.Outcome, 
 		case ctx.Err() != nil:
 			return sandbox.Outcome{}, ctx.Err()
 		case runCtx.Err() != nil:
-			return sandbox.Outcome{TimedOut: true}, nil
+			// The check did not start, so the end of its time is no verdict of it.
+			return sandbox.Outcome{}, fmt.Errorf("%s did not get the image in the time of the check", s.cfg.Engine)
 		}
 		return sandbox.Outcome{}, err
 	}

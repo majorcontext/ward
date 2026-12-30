@@ -456,7 +456,7 @@ func TestANearlyFullDiskStopsTheLargestCheckAndTakesNoLease(t *testing.T) {
 		select {
 		case clk.disk <- time.Now():
 		case got := <-w.summaries:
-			if !strings.HasPrefix(got, "no room") {
+			if !strings.HasPrefix(got, "runner error: no room") {
 				t.Fatalf("summary = %q", got)
 			}
 			return

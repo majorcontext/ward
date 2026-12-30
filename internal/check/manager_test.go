@@ -3,7 +3,9 @@ package check_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"path/filepath"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -228,5 +230,23 @@ func TestRepeatedEnsureSignalsAgainAfterALostSignal(t *testing.T) {
 	}
 	if _, err := m.EnsureAfter(t.Context(), 0, "r", "tree", "commit", "", "", "", unit); err != nil || d.Calls != 2 {
 		t.Fatalf("repeat: err = %v after %d signals, want nil after 2", err, d.Calls)
+	}
+}
+
+func TestAKeyWithNoPassAndTheMostFailsIsAFailForEveryLaterLand(t *testing.T) {
+	t.Parallel()
+	st, c := memory.New(), check.Check{Name: "unit", Run: []string{"x"}}
+	m := check.New(st, []check.Runner{{Repo: "r", Env: "e"}}, nil, nil, local.Factory)
+	for i, want := range append(slices.Repeat([]check.State{check.Pending}, check.MaxFails), check.Fail, check.Flaky) {
+		mark, _ := m.Mark(t.Context())
+		if v, err := m.Verdict(t.Context(), "r", "tree", "", "", c, mark); err != nil || v.State != want || want == check.Fail && v.Result.Summary != "exit status 1 after 1s" {
+			t.Fatalf("after %d results: verdict %v %q, %v, want %s", i, v.State, v.Result.Summary, err, want)
+		}
+		status := map[bool]check.Status{true: check.StatusPass, false: check.StatusFail}[i == check.MaxFails]
+		for n, summary := range []string{"exit status 1 after 1s", "runner error: fetch tree", check.EgressRefused} {
+			if _, err := st.AddResult(t.Context(), check.Result{RequestID: fmt.Sprint("q", i, n), Repo: "r", Tree: "tree", Hash: c.Hash(), Env: "e", Status: status, Summary: summary}); err != nil {
+				t.Fatal(err)
+			}
+		}
 	}
 }

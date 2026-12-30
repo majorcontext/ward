@@ -120,7 +120,21 @@ func (m *Manager) Runs(ctx context.Context, f RunFilter, before int64, n int) ([
 	return m.store.Runs(ctx, f, before, n, m.clock.Now())
 }
 
-// Verdict reads the state of check c for tree. A pass is final. A fail counts only when it is after mark.
+// MaxFails is the most fails of one key that open a new request. A land can ask for a check again after each fail, so
+// without a limit the author of a change repeats a check whose verdict is not the same each time until it passes once.
+const MaxFails = 10
+
+// EgressRefused is the summary of the fail that ward records for an egress check that the runner entry does not allow.
+const EgressRefused = "the check needs egress, which the runner entry of the repository does not allow"
+
+// NoVerdict reports whether the summary of a fail says that the check gave no verdict: the runner could not run it, or
+// ward refused it. Such a fail ends its land and does not count to MaxFails, so an outage does not use up a key.
+func NoVerdict(summary string) bool {
+	return strings.HasPrefix(summary, "runner error:") || summary == EgressRefused
+}
+
+// Verdict reads the state of check c for tree. A pass is final. A fail counts only when it is after mark, or when it is the
+// fail number MaxFails of a key that has no pass.
 func (m *Manager) Verdict(ctx context.Context, repo, tree, baseTree, diffID string, c Check, mark int64) (Verdict, error) {
 	r, ok := m.runners[repo]
 	if !ok {
@@ -133,13 +147,18 @@ func (m *Manager) Verdict(ctx context.Context, repo, tree, baseTree, diffID stri
 	}
 	var pass, fail bool
 	var passed, failed Result
+	fails := 0
 	for _, res := range results {
 		if res.Status == StatusPass {
 			pass, passed = true, res
 			continue
 		}
 		fail = true
-		if res.ID > mark && failed.ID == 0 {
+		counts := !NoVerdict(res.Summary)
+		if counts {
+			fails++
+		}
+		if res.ID > mark && failed.ID == 0 || counts && fails == MaxFails {
 			failed = res
 		}
 	}
