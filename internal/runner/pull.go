@@ -3,7 +3,10 @@ package runner
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"sync"
+	"syscall"
 	"time"
 
 	"go.majorcontext.com/ward/runnerproto"
@@ -90,8 +93,20 @@ func (r *Runner) Pull(ctx context.Context) {
 				r.o.Log.Info("the disk has room again")
 			}
 		}
+		guard, err := lockPoll(r.o.IdleDir)
+		if err != nil {
+			<-r.slot
+			r.o.Log.Warn("lease admission paused", "error", err)
+			if !r.wait(ctx, time.Second) {
+				return
+			}
+			continue
+		}
 		lease, err := r.poll(ctx)
 		if err != nil || lease == nil {
+			if guard != nil {
+				guard.Close()
+			}
 			<-r.slot
 			if err == nil {
 				failures = 0
@@ -110,9 +125,39 @@ func (r *Runner) Pull(ctx context.Context) {
 		go func() {
 			defer r.wg.Done()
 			defer func() { <-r.slot }()
+			if guard != nil {
+				defer guard.Close()
+			}
 			r.runLease(ctx, *lease)
+			if guard != nil {
+				if _, err := guard.WriteString("."); err != nil {
+					r.o.Log.Error("cannot record lease completion", "error", err)
+				}
+			}
 		}()
 	}
+}
+
+// A poll can return a lease before a work directory exists. Keep the lock through result delivery.
+func lockPoll(dir string) (*os.File, error) {
+	if dir == "" {
+		return nil, nil
+	}
+	f, err := os.OpenFile(filepath.Join(dir, "leases"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+	if err != nil {
+		return nil, err
+	}
+	if err = syscall.Flock(int(f.Fd()), syscall.LOCK_SH|syscall.LOCK_NB); err == nil {
+		_, err = os.Stat(filepath.Join(dir, "closed"))
+		if errors.Is(err, os.ErrNotExist) {
+			return f, nil
+		}
+		if err == nil {
+			err = errors.New("runner is shutting down")
+		}
+	}
+	f.Close()
+	return nil, err
 }
 
 func (r *Runner) poll(ctx context.Context) (*runnerproto.Lease, error) {

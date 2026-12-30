@@ -15,6 +15,7 @@ import (
 	"runtime"
 	"strings"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -155,6 +156,55 @@ func TestPullRunsALeasedCheckAndPostsTheResult(t *testing.T) {
 	}
 	if c := <-w.results; c.Scope != token.ScopeCheck || c.Repo != "native:widgets" || c.Kid != "k" {
 		t.Errorf("result token claims = %+v", c)
+	}
+}
+
+func TestPullGuardsTheLeaseAndStopsAtShutdown(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	key := generate(t)
+	w, url := newPullWard(t, key.Public(), "sh", "-c", "exit 0")
+	atFetch, resume := make(chan struct{}), make(chan struct{})
+	tick := make(chan time.Time)
+	startPull(t, url, key, tickClock{tick: tick}, func(o *runner.Options) {
+		o.IdleDir = dir
+		o.Fetch = func(ctx context.Context, _ runnerproto.Request, _ runner.GrantFunc, _ string) error {
+			close(atFetch)
+			select {
+			case <-resume:
+			case <-ctx.Done():
+			}
+			return ctx.Err()
+		}
+	})
+	<-w.polls
+	<-atFetch
+	f, err := os.Open(filepath.Join(dir, "leases"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); !errors.Is(err, syscall.EWOULDBLOCK) {
+		t.Fatalf("shutdown during fetch: lock error = %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "closed"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	close(resume)
+	<-w.results
+	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX); err != nil {
+		t.Fatal(err)
+	}
+	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_UN); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-w.polls:
+		t.Fatal("polled after shutdown")
+	case tick <- time.Now():
+	}
+	if info, err := f.Stat(); err != nil || info.Size() != 1 {
+		t.Fatalf("lease count: %v, %v", info, err)
 	}
 }
 

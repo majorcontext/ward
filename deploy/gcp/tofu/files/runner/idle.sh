@@ -2,16 +2,32 @@
 set -euo pipefail
 
 work=${WORK:-/var/lib/ward-runner/work}
+idle=${WARD_RUNNER_IDLE_DIR:-/run/ward-idle}
 
-# ward runner makes the directory of a check before it fetches the tree, and removes it after the container ended.
 busy() {
-  test -n "$(ls -A "$work")" && return 0
-  test -n "$(timeout 20 docker ps --quiet --filter name=ward-check-)"
+  local entries containers
+  entries=$(ls -A "$work") || return 0
+  test -n "$entries" && return 0
+  containers=$(timeout 20 docker ps --quiet --filter name=ward-check-) || return 0
+  test -n "$containers"
 }
 
-quiet=0
-while [ "$quiet" -lt 120 ]; do
-  if busy; then quiet=0; else quiet=$((quiet + 1)); fi
-  sleep 5
+# Only a runner that takes the shared lock creates this file.
+exec 9< "$idle/leases"
+while true; do
+  before=$(stat -c %s "$idle/leases")
+  quiet=0
+  while [ "$quiet" -lt 120 ]; do
+    if busy; then quiet=0; else quiet=$((quiet + 1)); fi
+    sleep 5
+  done
+  flock -x 9
+  after=$(stat -c %s "$idle/leases")
+  if [ "$before" = "$after" ] && ! busy; then
+    # The lock ends when this script exits, before systemd switches off the VM.
+    touch "$idle/closed"
+    break
+  fi
+  flock -u 9
 done
 echo "no check ran for 10 minutes, so the VM stops"

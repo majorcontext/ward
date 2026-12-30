@@ -260,28 +260,53 @@ func watch(t *testing.T, runner, pause, backup string, rounds []round) ([][]stri
 
 func TestIdleCountsTenMinutesWithoutADirectoryAndAContainer(t *testing.T) {
 	t.Parallel()
-	need(t, "bash", "timeout")
+	idleRounds(t, "", 50+120)
+}
+
+func TestIdleRestartsAfterWorkInTheLastInterval(t *testing.T) {
+	t.Parallel()
+	idleRounds(t, `case $round in
+  170) mkdir "$WORK/check-2" ;;
+  171) rmdir "$WORK/check-2" ;;
+esac`, 171+120)
+}
+
+func idleRounds(t *testing.T, extra string, want int) {
+	t.Helper()
+	need(t, "bash", "timeout", "flock")
 	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "leases"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
 	work := filepath.Join(dir, "work")
 	if err := os.MkdirAll(filepath.Join(work, "check-1"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	// Each sleep ends one round of 5 seconds. For 30 rounds a tree is fetched and no container runs, then a container runs for 20.
-	program(t, dir, "sleep", `[ "$1" = 5 ] || exit 1
-echo >> "$DIR/rounds"
-[ "$(wc -l < "$DIR/rounds")" -ne 30 ] || rm -r "$WORK/check-1"
-`)
-	program(t, dir, "docker", `rounds=$(cat "$DIR/rounds" | wc -l)
-[ "$rounds" -ge 50 ] || echo 0123456789ab
+	program(t, dir, "clock", `round=0
+sleep() {
+  [ "$1" = 5 ] || exit 1
+  round=$((round+1))
+  echo >> "$DIR/rounds"
+  [ "$round" -ne 30 ] || rm -r "$WORK/check-1"
+  `+extra+`
+}
+timeout() {
+  [ "$*" = "20 docker ps --quiet --filter name=ward-check-" ] || exit 1
+  [ "$round" -ge 50 ] || echo 0123456789ab
+}
 `)
 	cmd := exec.Command("bash", "tofu/files/runner/idle.sh")
-	cmd.Env = append(os.Environ(), "DIR="+dir, "WORK="+work, "PATH="+dir+":"+os.Getenv("PATH"))
+	cmd.Env = append(os.Environ(), "DIR="+dir, "WORK="+work, "WARD_RUNNER_IDLE_DIR="+dir, "BASH_ENV="+filepath.Join(dir, "clock"))
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
 	rounds, _ := os.ReadFile(filepath.Join(dir, "rounds"))
-	if n := strings.Count(string(rounds), "\n"); n != 50+120 {
-		t.Fatalf("the VM stops after %d rounds of 5 seconds, want 170", n)
+	if n := strings.Count(string(rounds), "\n"); n != want {
+		t.Fatalf("the VM stops after %d rounds of 5 seconds, want %d", n, want)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "closed")); err != nil {
+		t.Fatalf("lease admission still open: %v", err)
 	}
 }
 

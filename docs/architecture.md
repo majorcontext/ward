@@ -640,6 +640,7 @@ The package exports the lease wire: `LeasesPath`, `RenewPath`, `LeaseWait`, `Iso
 
 | Variable | Meaning |
 |---|---|
+| `WARD_RUNNER_IDLE_DIR` | Optional private directory for this boot. The runner holds a shared lock on `leases` from before each poll through result delivery. It appends one byte when a lease ends. It does not poll if it cannot take the lock or if `closed` exists. To stop the VM, take the exclusive lock, check for activity again and create `closed` before you release the lock. |
 | `WARD_RUNNER_MODE` | Optional. `pull` is the only value. |
 | `WARD_RUNNER_WARD_URL` | Base URL of ward. Required. |
 | `WARD_RUNNER_KID`, `WARD_RUNNER_KEY_FILE` | `kid` and private key file (a PKCS#8 PEM block of an ML-DSA-65 private key) that sign the check tokens. The `kid` must be in `WARD_TRUSTED_KEYS` of ward with the scopes `check` and `runner`. Required. |

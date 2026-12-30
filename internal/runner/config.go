@@ -89,6 +89,7 @@ func Load(getenv func(string) string) (Config, error) {
 		Sandbox:     sb,
 		Concurrency: conc,
 		WorkDir:     work,
+		IdleDir:     getenv("WARD_RUNNER_IDLE_DIR"),
 	}
 	if c.Options.Egress, err = egressConfig(getenv); err != nil {
 		return c, err
