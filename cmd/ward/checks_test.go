@@ -777,7 +777,7 @@ func (h *harness) diffLands(p *wardProc, run *fakeRunner, asked []bool, edits ..
 		c := h.CommitOn(tip, files, fmt.Sprint("edit ", i))
 		branch := fmt.Sprint("feature/d", i)
 		h.Push(branch, c, false)
-		l := h.postLand(p, "main", branch, nil)
+		l := h.postLand(p, "main", branch, map[string]any{"base": tip})
 		if asked[i] {
 			r := run.next()
 			if r.Tree != h.treeOf(c) || r.BaseTree != h.treeOf(tip) || r.Base != tip {
