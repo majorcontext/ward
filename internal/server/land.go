@@ -327,7 +327,7 @@ func (s *Server) landEnqueueError(w http.ResponseWriter, err error) {
 		return
 	}
 	if errors.Is(err, land.ErrTooManyOpen) {
-		writeError(w, codeTooManyLands, "the key or the person of this request has too many open lands: wait until some of them end")
+		writeError(w, codeTooManyLands, "the key or the person of this request has too many open lands, in this repository or in all: wait until some of them end")
 		return
 	}
 	if errors.Is(err, land.ErrIDInUse) {

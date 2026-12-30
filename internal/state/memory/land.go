@@ -17,16 +17,19 @@ func (s *Store) InsertLand(_ context.Context, l land.Land, maxOpen int) error {
 	if _, ok := s.passed[l.ID]; ok {
 		return land.ErrIDInUse
 	}
-	open := 0
+	open, inRepo := 0, 0
 	for _, have := range s.lands {
 		if have.ID == l.ID {
 			return errors.New("memory: duplicate land id")
 		}
 		if have.Owner == l.Owner && !have.State.Ended() {
 			open++
+			if have.Repo == l.Repo {
+				inRepo++
+			}
 		}
 	}
-	if l.Owner != "" && open >= maxOpen {
+	if l.Owner != "" && (inRepo >= maxOpen || open >= maxOpen*land.OwnerOpenFactor) {
 		return land.ErrTooManyOpen
 	}
 	c := clone(l)

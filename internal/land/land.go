@@ -40,6 +40,10 @@ const (
 	// the 2 s default of the client. The limit stays below the 35 s that the client gives a land call.
 	DefaultReadBudget = 10 * time.Second
 	DefaultMaxOpen    = 200
+	// OwnerOpenFactor times the limit of one repository is the most open lands of one owner over all repositories. The limit
+	// of a repository alone would let one key fill every repository at once, and one count for the key alone lets a token of
+	// one repository fill the count of all.
+	OwnerOpenFactor = 5
 	// trainMax is the most lands that one trial land and one round of checks judge.
 	trainMax = 8
 )
@@ -73,7 +77,7 @@ type Config struct {
 	Reserved    []Reservation
 	Waivers     []Waiver
 	DiffEntries int
-	// MaxOpen is the most lands of one owner that have not ended. Zero means DefaultMaxOpen.
+	// MaxOpen is the most lands of one owner in one repository that have not ended. Zero means DefaultMaxOpen.
 	MaxOpen int
 }
 

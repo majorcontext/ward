@@ -195,7 +195,7 @@ func CheckBatch(ls []Land) error {
 type Store interface {
 	// InsertLand stores a new land, or returns ErrIDInUse when a land that went to another server has its ID. Lands of one
 	// key keep the order of insertion. It returns ErrTooManyOpen and stores nothing when l has an owner, and maxOpen lands of
-	// that owner have not ended.
+	// that owner in the repository of l, or OwnerOpenFactor times maxOpen lands of that owner in all, have not ended.
 	InsertLand(ctx context.Context, l Land, maxOpen int) error
 	Land(ctx context.Context, id string) (Land, bool, error)
 	// NextLands returns up to n of the oldest lands of the key that have not ended, oldest first.

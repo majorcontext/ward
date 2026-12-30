@@ -4,6 +4,7 @@ package landtest
 import (
 	"context"
 	"errors"
+	"fmt"
 	"reflect"
 	"slices"
 	"strings"
@@ -280,7 +281,7 @@ func Run(t *testing.T, newStore func(t *testing.T) Store) {
 			t.Fatalf("queue of main = %v, want the land of main", ids(next))
 		}
 	})
-	t.Run("an owner has at most maxOpen lands that have not ended", func(t *testing.T) {
+	t.Run("an owner has at most maxOpen lands of a repository that have not ended, and five times as many in all", func(t *testing.T) {
 		s := newStore(t)
 		add := func(id, owner, ref string) (land.Land, error) {
 			l := mk(id, "r", ref)
@@ -306,6 +307,13 @@ func Run(t *testing.T, newStore func(t *testing.T) Store) {
 		}
 		if _, err := add("c", "k1", "main"); err != nil {
 			t.Fatalf("a land after one ended: %v", err)
+		}
+		for i := range 2*land.OwnerOpenFactor - 1 {
+			l := mk(fmt.Sprint("other-", i), fmt.Sprint("r", i/2), "main")
+			l.Owner = "k1"
+			if err := s.InsertLand(ctx, l, 2); (err != nil) != (i == 2*land.OwnerOpenFactor-2) || err != nil && !errors.Is(err, land.ErrTooManyOpen) {
+				t.Fatalf("land %d of the owner in another repository: %v", i+3, err)
+			}
 		}
 	})
 	t.Run("unfinished keys list each key with a land that has not ended", func(t *testing.T) {

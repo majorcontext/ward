@@ -57,10 +57,10 @@ func (s *Store) InsertLand(ctx context.Context, l land.Land, maxOpen int) error 
 			return land.ErrIDInUse
 		}
 		if l.Owner != "" {
-			var open int
-			if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM lands WHERE ended = 0 AND body ->> '$.owner' = ?`, l.Owner).Scan(&open); err != nil {
+			var open, inRepo int
+			if err := tx.QueryRowContext(ctx, `SELECT COUNT(*), COALESCE(SUM(repo = ?), 0) FROM lands WHERE ended = 0 AND body ->> '$.owner' = ?`, l.Repo, l.Owner).Scan(&open, &inRepo); err != nil {
 				return err
-			} else if open >= maxOpen {
+			} else if inRepo >= maxOpen || open >= maxOpen*land.OwnerOpenFactor {
 				return land.ErrTooManyOpen
 			}
 		}
