@@ -1,6 +1,8 @@
 package server
 
 import (
+	"context"
+	"errors"
 	"io"
 	"log/slog"
 	"net/http"
@@ -10,6 +12,8 @@ import (
 	"testing"
 	"time"
 
+	registry "go.majorcontext.com/motte/identity/devicekey"
+	"go.majorcontext.com/motte/meta"
 	"go.majorcontext.com/motte/signing"
 
 	"go.majorcontext.com/ward/internal/check"
@@ -245,5 +249,37 @@ func TestAnOwnerHoldsWaitingReadsOnlyUpToALimitInOneRepositoryAndInAll(t *testin
 	got = append(got, read("?wait=1", "other"))
 	if want := []int{404, maxWaitsInRepo - 1, 2, 429, 404, 404, 2, 429, 429}; !slices.Equal(got, want) {
 		t.Fatalf("answers = %v, want %v", got, want)
+	}
+}
+
+type noKeys struct{}
+
+func (noKeys) Keys(context.Context) ([]meta.Key, error) {
+	return nil, errors.New("the registry is away")
+}
+
+func TestARevokeThatWardCannotReadBackSaysThatItIsNotInForce(t *testing.T) {
+	t.Parallel()
+	key, _ := signing.Generate()
+	st, now := memory.New(), time.Now()
+	if err := st.CreateKey(t.Context(), meta.Key{Kid: "dk_a", Class: meta.KeyFile, CreatedAt: now}, meta.Actor{}); err != nil {
+		t.Fatal(err)
+	}
+	lands := land.New(land.Config{URL: "http://127.0.0.1:1", Kid: "k", Key: key}, st, nil, nil, nil, local.Factory)
+	for _, c := range []struct {
+		read registry.Keys
+		want int
+		text string
+	}{{noKeys{}, http.StatusServiceUnavailable, "not yet in force"}, {st, http.StatusNoContent, ""}} {
+		s := New(Deps{Verifier: token.NewVerifier(token.Key{Kid: "k", Public: key.Public(), Scopes: []token.Scope{token.ScopeOperator}}), Land: lands, Keys: st, KeyVerifier: &registry.Verifier{Keys: c.read}, Now: func() time.Time { return now }})
+		tok, _ := token.Signer{Kid: "k", Key: key}.Mint(token.Claims{Scope: token.ScopeOperator, Exp: now.Add(time.Minute).Unix()})
+		r := httptest.NewRequest(http.MethodDelete, "/v1/keys/dk_a", nil)
+		r.Header.Set("Authorization", "Bearer "+tok)
+		w := httptest.NewRecorder()
+		s.ServeHTTP(w, r)
+		keys, _ := st.Keys(t.Context())
+		if w.Code != c.want || !strings.Contains(w.Body.String(), c.text) || keys[0].RevokedAt.IsZero() {
+			t.Fatalf("revoke = %d %s, stored %+v, want %d %q and a stored revoke", w.Code, w.Body, keys, c.want, c.text)
+		}
 	}
 }

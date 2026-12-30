@@ -33,7 +33,9 @@ const (
 	// CodeHomeUnknown and CodeHomeUnavailable can pass with a repeat. CodeHomeRefused needs an operator.
 	CodeHomeUnknown     Code = "home_unknown"
 	CodeHomeUnavailable Code = "home_unavailable"
-	CodeHomeRefused     Code = "home_refused"
+	// CodeRevokeNotInForce passes with a repeat of the revoke.
+	CodeRevokeNotInForce Code = "revoke_not_in_force"
+	CodeHomeRefused      Code = "home_refused"
 )
 
 // Error is the error of a response and the error of a land that failed.

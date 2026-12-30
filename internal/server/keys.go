@@ -13,6 +13,7 @@ import (
 	"go.majorcontext.com/motte/signing"
 
 	"go.majorcontext.com/ward/internal/identity/devicekey"
+	"go.majorcontext.com/ward/wardapi"
 )
 
 const (
@@ -116,8 +117,12 @@ func (s *Server) revokeKey(w http.ResponseWriter, r *http.Request) {
 	}
 	switch err := s.d.Keys.RevokeKey(r.Context(), kid, s.d.Now(), actorOf(c)); {
 	case err == nil:
-		s.reloadKeys(r)
+		inForce := s.reloadKeys(r)
 		s.d.Land.KeyRevoked()
+		if !inForce {
+			writeError(w, wardapi.CodeRevokeNotInForce, "the revoke is stored and not yet in force, because ward could not read the keys again: send the revoke again")
+			return
+		}
 		w.WriteHeader(http.StatusNoContent)
 	case errors.Is(err, meta.ErrNotFound):
 		writeError(w, codeNotFound, "not found")
@@ -128,8 +133,10 @@ func (s *Server) revokeKey(w http.ResponseWriter, r *http.Request) {
 }
 
 // A failed reload does not undo the stored change. The verifier can use its old copy until the next successful read.
-func (s *Server) reloadKeys(r *http.Request) {
-	if err := s.d.KeyVerifier.Reload(r.Context()); err != nil {
+func (s *Server) reloadKeys(r *http.Request) bool {
+	err := s.d.KeyVerifier.Reload(r.Context())
+	if err != nil {
 		s.d.Logger.Error("reload keys", "error", err.Error())
 	}
+	return err == nil
 }
