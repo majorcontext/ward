@@ -393,6 +393,9 @@ func TestLandCommandPrintsTheCommitMappingAndFailsOnConflict(t *testing.T) {
 	if code != 0 || errOut != "" || !strings.Contains(out, "tip "+main.Commit+"\n") || !strings.Contains(out, clean+" -> "+main.Commit+"\n") {
 		t.Fatalf("clean land: exit %d\nstdout: %s\nstderr: %s", code, out, errOut)
 	}
+	if !strings.HasSuffix(out, "\nbranch deleted\n") || strings.Count(out, "branch deleted\n") != 1 {
+		t.Fatalf("want the branch deletion line once, got %q", out)
+	}
 	if main.Commit == moved {
 		t.Fatal("the land did not move main")
 	}
