@@ -127,8 +127,7 @@ func (s *Server) revokeKey(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// reloadKeys makes the change that the store holds take effect before the answer. A failure does not undo the change:
-// the periodic reload applies it.
+// A failed reload does not undo the stored change. The verifier can use its old copy until the next successful read.
 func (s *Server) reloadKeys(r *http.Request) {
 	if err := s.d.KeyVerifier.Reload(r.Context()); err != nil {
 		s.d.Logger.Error("reload keys", "error", err.Error())
