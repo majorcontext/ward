@@ -253,9 +253,11 @@ To go back, see [Update](#update).
 
 **Start.** A service on the server reads `ward_checks_waiting` from `/metrics` every 5 seconds. When it is above 0 and the VM is stopped, it calls `instances.start`. When the number is missing, it does nothing and writes a log line: missing does not mean 0. While the VM still stops, it waits until it is stopped. When a start fails, for example because the zone has no capacity or the quota is used up, it writes the reason and tries again after 30 seconds, then 1, 2, 4 and 8 minutes, and then every 10 minutes.
 
-**Stop.** The runner is busy when its work directory has an entry or a check container runs. `ward runner` makes the entry before it fetches the tree, so a long fetch counts as work. After 10 minutes in a row without either, the VM switches itself off. What a lost VM left in the directory is deleted before the runner service starts, so it does not count.
+**Upgrade.** Update the setup scripts and the runner in one step. The runner must support `WARD_RUNNER_IDLE_DIR`. With an older runner the idle script cannot switch off the VM.
 
-A check can arrive in the moment of the shutdown. The runner then loses its lease, and nothing is lost for good: after 60 seconds ward counts the check as waiting again, the VM starts again, and the check runs from its beginning. The cost is that minute and one more start.
+**Stop.** The runner is busy when its work directory has an entry or a check container runs. `ward runner` makes the entry before it fetches the tree, so a long fetch counts as work. After 10 minutes without either, the idle script blocks new polls and waits for all polls and checks to end. It permits polls and starts the count again if a lease ended during the count or if it finds work again. Otherwise it keeps polls blocked until the next boot and switches off the VM. What a lost VM left in the directory is deleted before the runner service starts, so it does not count.
+
+If a poll in progress gets a lease, the idle script waits for the check to finish. A check that arrives after the last poll waits at ward. The server starts the VM again for it.
 
 **Hard limit.** Google itself stops the VM after `runner_max_run_seconds`, also when the system hangs. The time begins again at each start. The default of 4 hours holds three checks of the longest time that ward allows (1 hour each), the fetch of each (10 minutes at most) and the start. A long backlog can reach the limit: the check that runs then starts again from its beginning, after the service has started the VM again.
 

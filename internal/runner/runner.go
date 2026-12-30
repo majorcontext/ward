@@ -33,7 +33,7 @@ const (
 	fetchLimit    = 10 * time.Minute
 )
 
-// Options are the parts of a Runner. Every field except Clock, Log, HTTP, Short and WorkDir is required.
+// Options are the parts of a Runner. Every field except Clock, Log, HTTP, Short, IdleDir and WorkDir is required.
 type Options struct {
 	WardURL string
 	// Token returns a check token for repo.
@@ -47,6 +47,7 @@ type Options struct {
 	// Concurrency is the most leases that the runner holds at one time.
 	Concurrency int
 	WorkDir     string
+	IdleDir     string
 	// CacheDir is the directory of the caches. Each check gets one of its own, new at the start and removed at the end: code
 	// of a branch writes it, so another check must not read it. Empty means no cache.
 	CacheDir string
