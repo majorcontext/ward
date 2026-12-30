@@ -134,6 +134,49 @@ func (b *Builder) Entry(ctx context.Context, tree, path string) (string, error) 
 	return "", nil
 }
 
+// Unseen gives the first path that differs between the trees from and to and that seen does not cover. seen says whether
+// a path is inside what a check reads, and whether a part of what a check reads is below it; dir says that the path is a
+// directory in each tree that has it. Unseen reads only the trees above such a part, so its cost is the one of the
+// views. An empty ID is a tree with no entry.
+func (b *Builder) Unseen(ctx context.Context, from, to, prefix string, seen func(path string, dir bool) (inside, above bool)) (string, error) {
+	sides := [2]*tree{{}, {}}
+	for i, id := range [2]string{from, to} {
+		if id != "" {
+			t, err := b.read(ctx, id)
+			if err != nil {
+				return "", err
+			}
+			sides[i] = t
+			if prefix != "" && len(t.entries) == 0 {
+				return strings.TrimSuffix(prefix, "/"), nil
+			}
+		}
+	}
+	for n, e := range slices.Concat(sides[0].entries, sides[1].entries) {
+		if _, twice := sides[0].at[e.name]; twice && n >= len(sides[0].entries) {
+			continue
+		}
+		var modes, ids [2]string
+		for i, t := range sides {
+			if at, ok := t.at[e.name]; ok {
+				modes[i], ids[i] = t.entries[at].mode, hex.EncodeToString(t.entries[at].id)
+			}
+		}
+		p, dir := prefix+e.name, (modes[0] == "" || modes[0] == dirMode) && (modes[1] == "" || modes[1] == dirMode)
+		inside, above := seen(p, dir)
+		switch {
+		case modes[0] == modes[1] && ids[0] == ids[1] || inside:
+			continue
+		case !dir || !above:
+			return p, nil
+		}
+		if p, err := b.Unseen(ctx, ids[0], ids[1], p+"/", seen); p != "" || err != nil {
+			return p, err
+		}
+	}
+	return "", nil
+}
+
 func (b *Builder) Directories(ctx context.Context, tree string) ([]string, error) {
 	t, err := b.read(ctx, tree)
 	if err != nil {

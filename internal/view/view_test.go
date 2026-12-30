@@ -108,3 +108,12 @@ func TestEntryTellsAFileFromALinkAndFindsAPathBelowADirectory(t *testing.T) {
 		t.Errorf("entries = %v", got)
 	}
 }
+
+func TestUnseenNamesADirectoryWithoutAnEntryAboveAnInput(t *testing.T) {
+	t.Parallel()
+	b, ids := serve(t, raw("100644 a=x"), raw("100644 a=x", "40000 d="+id(nil)), nil)
+	p, err := b.Unseen(t.Context(), ids[0], ids[1], "", func(string, bool) (bool, bool) { return false, true })
+	if err != nil || p != "d" {
+		t.Errorf("unseen = %q, %v, want d", p, err)
+	}
+}

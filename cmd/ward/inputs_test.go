@@ -69,13 +69,13 @@ func TestProjectsThatShareARepositoryRunOnlyTheChecksThatALandCanAffect(t *testi
 	h, run := newLandHarness(t), newRunner(t)
 	p := h.startWard(wardtest.Opts{NoMirror: true, Runner: run})
 	base := h.projects(threeProjects)
-	h.branchFrom(base, "feature/prime", "README", "r\n")
+	h.branchFrom(base, "feature/prime", "site/s.txt", "s1\n")
 	prime := h.postLand(p, "main", "feature/prime", map[string]any{"base": base})
 	if got := run.prove(p, 3); !slices.Equal(got, []string{"app-test", "lib-test", "site-test"}) {
 		t.Fatalf("the first land ran %v", got)
 	}
 	h.awaitLand(p, prime.ID, "landed")
-	h.Hist.Files[h.mainTip()] = h.With(base, "README", "r\n")
+	h.Hist.Files[h.mainTip()] = h.With(base, "site/s.txt", "s1\n")
 	for _, c := range []struct {
 		file, content string
 		want          []string
@@ -83,7 +83,6 @@ func TestProjectsThatShareARepositoryRunOnlyTheChecksThatALandCanAffect(t *testi
 		{"lib/l.txt", "good 2\n", []string{"app-test", "lib-test"}},
 		{"app/a.txt", "a2\n", []string{"app-test"}},
 		{"site/s.txt", "s2\n", []string{"site-test"}},
-		{"README", "r2\n", nil},
 	} {
 		tip := h.mainTip()
 		branch := "feature/" + strings.ReplaceAll(c.file, "/", "-")
@@ -106,8 +105,18 @@ func TestProjectsThatShareARepositoryRunOnlyTheChecksThatALandCanAffect(t *testi
 	if more := run.extra(); len(more) != 0 {
 		t.Errorf("the lands also asked for %+v", more)
 	}
+	tip := h.mainTip()
+	h.branchFrom(tip, "feature/readme", "README", "r\n")
+	if l := h.awaitLand(p, h.postLand(p, "main", "feature/readme", map[string]any{"base": tip}).ID, "failed"); l.Error.Code != "land_invalid" || l.Error.Details["path"] != "README" {
+		t.Errorf("a change of a file that no check reads = %+v", l.Error)
+	}
 	h.provesWhatAChangeAddsAndNarrows(p, run)
 	h.coversEachDirectoryAndDeletesOneInTwoLands(p, run)
+}
+
+// readsTheCheckFile gives lib-test the directory of the check file as an input, so a change of the file is in a view.
+func readsTheCheckFile(file string) string {
+	return strings.Replace(file, `"inputs":["lib/l.txt"]`, `"inputs":["lib/l.txt",".ward"]`, 1)
 }
 
 func (h *harness) provesWhatAChangeAddsAndNarrows(p *wardProc, run *fakeRunner) {
@@ -117,9 +126,9 @@ func (h *harness) provesWhatAChangeAddsAndNarrows(p *wardProc, run *fakeRunner) 
 		"drops-a-needed-input": {strings.TrimSuffix(strings.Replace(threeProjects, `"app","lib"`, `"app"`, 1), "}") + `,"unchecked":["lib"]}`, "app-test"},
 		"adds-a-failing-check": {strings.TrimSuffix(threeProjects, "]}") + `{"name":"blind","inputs":["app"],"run":["cat","app/a.txt","lib/l.txt"]}]}`, "blind"},
 	} {
-		h.branchFrom(tip, "feature/"+name, ".ward/checks.json", c.file)
+		h.branchFrom(tip, "feature/"+name, ".ward/checks.json", readsTheCheckFile(c.file))
 		l := h.postLand(p, "main", "feature/"+name, map[string]any{"base": tip})
-		run.prove(p, 1)
+		run.prove(p, 2)
 		if got := h.awaitLand(p, l.ID, "failed"); got.Error.Code != "check_failed" || got.Error.Details["check"] != c.want ||
 			!slices.ContainsFunc(got.Checks, func(ck wardapi.LandCheck) bool { return ck.State == "fail" && ck.Tree == got.Error.Details["tree"] }) {
 			h.T.Errorf("%s: %+v, want a failure of %s on the tree of its check", name, got, c.want)
@@ -134,14 +143,18 @@ func (h *harness) coversEachDirectoryAndDeletesOneInTwoLands(p *wardProc, run *f
 	if l := h.awaitLand(p, h.postLand(p, "main", "feature/new", map[string]any{"base": tip}).ID, "failed"); l.Error.Code != "land_invalid" || !strings.Contains(l.Error.Message, `directory "docs"`) {
 		h.T.Fatalf("land = %+v", l.Error)
 	}
-	head, _, _ := strings.Cut(threeProjects, `	{"name":"site-test"`)
+	head, _, _ := strings.Cut(readsTheCheckFile(threeProjects), `	{"name":"site-test"`)
 	files := h.branchFiles(tip, "feature/move", map[string]string{".ward/checks.json": head + `],"unchecked":["site"]}`})
-	h.awaitLand(p, h.postLand(p, "main", "feature/move", map[string]any{"base": tip}).ID, "landed")
+	move := h.postLand(p, "main", "feature/move", map[string]any{"base": tip})
+	run.prove(p, 1)
+	h.awaitLand(p, move.ID, "landed")
 	delete(files, "site/s.txt")
 	files[".ward/checks.json"] = head + "]}"
 	tip = h.mainTip()
 	h.Push("feature/delete", h.CommitOn(tip, files, "delete"), false)
-	h.awaitLand(p, h.postLand(p, "main", "feature/delete", map[string]any{"base": tip}).ID, "landed")
+	gone := h.postLand(p, "main", "feature/delete", map[string]any{"base": tip})
+	run.prove(p, 1)
+	h.awaitLand(p, gone.ID, "landed")
 	if more := run.extra(); len(more) != 0 || !h.mainLacks("site/s.txt") {
 		h.T.Fatalf("the two lands ran %+v", more)
 	}
@@ -242,12 +255,12 @@ func TestALandWithViewsResumesAfterARestartListsItsRunsAndKeysADiffByTheView(t *
 	h, run := newLandHarness(t), newRunner(t)
 	p := h.startWard(wardtest.Opts{NoMirror: true, Runner: run})
 	tip := h.projects(`{"checks":[{"name":"site-test","key":"diff","inputs":["site"],"run":["true"]}],"unchecked":["app","lib"]}`)
-	h.branchFiles(tip, "feature/x", map[string]string{"site/s.txt": "s2\n", "README": "r3\n"})
+	h.branchFiles(tip, "feature/x", map[string]string{"site/s.txt": "s2\n", "app/a.txt": "a3\n"})
 	l := h.postLand(p, "main", "feature/x", nil)
 	req := run.next()
 	grant := func(context.Context) (string, error) { return h.Motte.ReadGrant(t, h.Repo), nil }
 	diff, err := (runner.MotteFetcher{URL: h.Motte.URL}).Diff(t.Context(), req, grant, runnerdiff.Default)
-	if err != nil || !strings.Contains(string(diff), "site/s.txt") || strings.Contains(string(diff), "README") {
+	if err != nil || !strings.Contains(string(diff), "site/s.txt") || strings.Contains(string(diff), "app/a.txt") {
 		t.Fatalf("diff of the view = %q, %v", diff, err)
 	}
 	h.awaitLand(p, l.ID, "checking")
@@ -275,7 +288,7 @@ func TestALandWithInputsSaysWhenTheKeyOfWardCannotStoreAView(t *testing.T) {
 	}))
 	t.Cleanup(motte.Close)
 	p := h.startWard(wardtest.Opts{NoMirror: true, Runner: run, Env: map[string]string{"WARD_MOTTE_URL": motte.URL}})
-	base := h.seedChecked(threeProjects)
+	base := h.seedChecked(readsTheCheckFile(threeProjects))
 	h.branchFrom(base, "feature/x", "lib/l.txt", "good\n")
 	refused := func(l landState) {
 		t.Helper()

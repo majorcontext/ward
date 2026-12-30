@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"path"
 	"slices"
+	"strings"
 	"time"
 
 	"go.opentelemetry.io/otel/attribute"
@@ -27,9 +29,11 @@ type member struct {
 	item api.TrialItem
 	// from is the commit that the change starts from and fromTree is its tree: the tip for the first member, the trial commit of the member before for a later one.
 	from, fromTree string
-	checks         []check.Required
-	views          []View
-	diffIDs        map[View]string
+	// unseen is set when the rule of the paths that no check reads holds for the member.
+	unseen  bool
+	checks  []check.Required
+	views   []View
+	diffIDs map[View]string
 }
 
 func (m *member) view(i int) View {
@@ -75,23 +79,24 @@ func (s *Service) runTrain(ctx context.Context, k Key, ls []Land) error {
 	if trialErr.kind != proceed {
 		return s.conclude(ctx, &ls[0], trialErr)
 	}
-	started := len(s.reserved(k)) > 0
-	if started {
-		if err := s.starts(ctx, reader, tip.Commit, ms); err != nil {
-			return s.conclude(ctx, ms[0].l, s.refusal(ctx, err))
+	all, started := ms, false
+	start := func() error {
+		if started {
+			return nil
 		}
+		err := s.starts(ctx, reader, tip.Commit, all)
+		started = err == nil
+		return err
 	}
-	ms, out := s.policies(ctx, reader, k, checks, ms)
+	ms, out := s.policies(ctx, reader, k, file, ms, start)
 	if out.kind != proceed {
 		return s.conclude(ctx, ms[0].l, out)
 	}
 	judged := slices.ContainsFunc(ms, func(m *member) bool { return len(m.checks) > 0 })
-	if judged && !started {
-		if err := s.starts(ctx, reader, tip.Commit, ms); err != nil {
+	if judged {
+		if err := start(); err != nil {
 			return s.conclude(ctx, ms[0].l, s.refusal(ctx, err))
 		}
-	}
-	if judged {
 		if ms, out = s.views(ctx, reader, ms); out.kind != proceed {
 			return s.conclude(ctx, ms[0].l, out)
 		}
@@ -124,6 +129,9 @@ func (s *Service) resume(ctx context.Context, k Key, ls []Land) error {
 		_, out := s.leaves(ctx, reader, k, m.item)
 		if out.kind == proceed {
 			out = s.reservedChange(ctx, trees, k, m)
+		}
+		if out.kind == proceed {
+			out = s.unseen(ctx, trees, m, func() (check.File, error) { return requiredChecks(ctx, reader, k.Repo, m.from, check.Parse) })
 		}
 		if e := s.egressRefused(k.Repo, m.checks); e != nil && out.kind == proceed {
 			out = outcome{kind: failed, err: e}
@@ -283,18 +291,27 @@ func trialFailure(s *Service, item api.TrialItem) outcome {
 // member must parse and hold every required check. A first member whose file does not, or whose checks need a runner that the
 // repository lacks, is the outcome that applies to it. A later one ends the train before it: it is judged when it is first,
 // against the real tip. So is a member that would run an egress command that an earlier member of the train brings.
-func (s *Service) policies(ctx context.Context, reader *client.Client, k Key, tip []check.Required, ms []*member) ([]*member, outcome) {
+func (s *Service) policies(ctx context.Context, reader *client.Client, k Key, tip check.File, ms []*member, start func() error) ([]*member, outcome) {
 	_, hasRunner := s.checks.Runner(k.Repo)
-	landed, trees := tip, &view.Builder{Reader: reader}
+	landed, trees := tip.Checks, &view.Builder{Reader: reader}
 	for i, m := range ms {
-		if check.BringsEgress(landed, tip) {
+		if check.BringsEgress(landed, tip.Checks) {
 			return ms[:i], outcome{}
 		}
 		left, out := s.leaves(ctx, reader, k, m.item)
+		m.checks = check.Judging(tip.Checks, left.Checks)
+		if out.kind == proceed && (len(m.checks) > 0 || len(s.reserved(k)) > 0) {
+			if err := start(); err != nil {
+				out = s.refusal(ctx, err)
+			}
+		}
 		if out.kind == proceed {
 			out = s.reservedChange(ctx, trees, k, m)
 		}
-		if m.checks = check.Judging(tip, left); out.kind == proceed && len(m.checks) > 0 && !hasRunner {
+		if out.kind == proceed {
+			out = s.unseen(ctx, trees, m, func() (check.File, error) { return tip, nil })
+		}
+		if out.kind == proceed && len(m.checks) > 0 && !hasRunner {
 			out = s.refusal(ctx, check.ErrNoRunner)
 		}
 		switch {
@@ -308,10 +325,11 @@ func (s *Service) policies(ctx context.Context, reader *client.Client, k Key, ti
 	return ms, outcome{}
 }
 
-// moved sets a member back to the queue when the ref left the tree that reservedChange compared with. Motte checks only the
-// tree that a land makes, and a change can make the same tree on a tip where a reserved path has other content.
+// moved sets a member back to the queue when the ref left the tree that reservedChange and unseen compared with. Motte checks
+// only the tree that a land makes, and a change can make the same tree on a tip where a reserved path, or a path that no
+// check reads, has other content.
 func (s *Service) moved(ctx context.Context, m *member) outcome {
-	if m.l.Reserved || len(s.reserved(Key{m.l.Repo, m.l.Ref})) == 0 {
+	if !m.unseen && (m.l.Reserved || len(s.reserved(Key{m.l.Repo, m.l.Ref})) == 0) {
 		return outcome{}
 	}
 	reader := s.client(grant.ScopeRead, m.l.Repo)
@@ -325,6 +343,53 @@ func (s *Service) moved(ctx context.Context, m *member) outcome {
 		return s.refusal(ctx, err)
 	case c.Tree != m.fromTree:
 		return outcome{kind: retry, retryCode: CodeStale}
+	}
+	return outcome{}
+}
+
+func wide(c check.Required) bool { return len(c.Inputs) == 0 }
+
+// unseen fails a member whose change touches a path that no check of its land reads: with inputs on every check, such a
+// change would land with no check run. Only the checks that the replaced check file names decide whether the rule holds
+// and read the directory of the check file, so a change cannot bring the one check that reads its own new file. A path
+// below a directory that the replaced file names in unchecked counts as read. A name that the change adds does not, and
+// the directory of the check file never does.
+func (s *Service) unseen(ctx context.Context, trees *view.Builder, m *member, replaced func() (check.File, error)) outcome {
+	if !slices.ContainsFunc(m.checks, func(c check.Required) bool { return !wide(c) }) {
+		return outcome{}
+	}
+	file, err := replaced()
+	if err != nil {
+		return s.refusal(ctx, err)
+	}
+	var old []check.Required
+	for _, c := range m.checks {
+		if slices.ContainsFunc(file.Checks, func(r check.Required) bool { return r.Name == c.Name }) {
+			old = append(old, c)
+		}
+	}
+	if len(old) == 0 || slices.ContainsFunc(old, wide) {
+		return outcome{}
+	}
+	m.unseen = true
+	home := path.Dir(check.FilePath)
+	p, err := trees.Unseen(ctx, m.fromTree, m.item.Tree, "", func(p string, dir bool) (inside, above bool) {
+		readers := m.checks
+		if p == home || strings.HasPrefix(p, home+"/") {
+			readers = old
+		}
+		for _, c := range readers {
+			in, ab := check.MatchInputs(c.Inputs, p)
+			inside, above = inside || in || wide(c), above || ab
+		}
+		return inside || dir && p != home && slices.Contains(file.Unchecked, p), above
+	})
+	switch {
+	case err != nil:
+		return s.refusal(ctx, err)
+	case p != "":
+		msg := fmt.Sprintf("the change touches %q, and no check of this land has that path in its inputs: add the path to the inputs of a check, or have a check without inputs; a check that reads %s must be on the ref before this land", p, home)
+		return outcome{kind: failed, err: &Error{Code: CodeInvalid, Message: msg, Details: map[string]any{"path": p}}}
 	}
 	return outcome{}
 }
@@ -354,33 +419,33 @@ func (s *Service) reservedChange(ctx context.Context, trees *view.Builder, k Key
 
 // leaves reads the check file that a member would leave on the ref, at the trial commit of the member. A file that does not
 // parse, breaks a rule, lacks a required check or leaves a directory uncovered fails the member.
-func (s *Service) leaves(ctx context.Context, reader *client.Client, k Key, item api.TrialItem) ([]check.Required, outcome) {
+func (s *Service) leaves(ctx context.Context, reader *client.Client, k Key, item api.TrialItem) (check.File, outcome) {
 	file, err := requiredChecks(ctx, reader, k.Repo, item.Tip, check.ParseFile)
 	checks := file.Checks
 	var fileErr fileError
 	switch {
 	case errors.As(err, &fileErr):
-		return nil, outcome{kind: failed, err: &Error{Code: CodeInvalid, Message: "the check file of the change: " + fileErr.Error()}}
+		return check.File{}, outcome{kind: failed, err: &Error{Code: CodeInvalid, Message: "the check file of the change: " + fileErr.Error()}}
 	case err != nil:
-		return nil, s.refusal(ctx, err)
+		return check.File{}, s.refusal(ctx, err)
 	}
 	if name := s.missingCheck(k, checks); name != "" {
-		return nil, missingIn("change", name)
+		return check.File{}, missingIn("change", name)
 	}
 	if e := s.egressRefused(k.Repo, checks); e != nil {
 		e.Message = "the check file of the change: " + e.Message
-		return nil, outcome{kind: failed, err: e}
+		return check.File{}, outcome{kind: failed, err: e}
 	}
 	if file.HasInputs() {
 		dirs, err := (&view.Builder{Reader: reader}).Directories(ctx, item.Tree)
 		if err != nil {
-			return nil, s.refusal(ctx, err)
+			return check.File{}, s.refusal(ctx, err)
 		}
 		if d, found := file.Uncovered(dirs); found {
-			return nil, outcome{kind: failed, err: &Error{Code: CodeInvalid, Message: fmt.Sprintf("the check file of the change: the top-level directory %q is not in the inputs of a check and not in \"unchecked\"", d)}}
+			return check.File{}, outcome{kind: failed, err: &Error{Code: CodeInvalid, Message: fmt.Sprintf("the check file of the change: the top-level directory %q is not in the inputs of a check and not in \"unchecked\"", d)}}
 		}
 	}
-	return checks, outcome{}
+	return file, outcome{}
 }
 
 // starts sets the commit and the tree that each member starts from.
