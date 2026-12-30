@@ -810,9 +810,11 @@ func TestLandReusesADiffKeyedPassOnlyForTheSameChange(t *testing.T) {
 	p := h.startWard(wardtest.Opts{NoMirror: true, Runner: run})
 	h.seedChecked(diffChecks)
 	rename := func(f map[string]string) { f["h.txt"] = f["f.txt"]; delete(f, "f.txt") }
-	h.diffLands(p, run, []bool{true, true, false, true, true, true, true, true},
+	drop := func(f map[string]string) { delete(f, "f.txt") }
+	h.diffLands(p, run, []bool{true, true, false, true, true, false, false, false, true, true, true, true},
 		setTo("f.txt", "f\n"), dropAndEdit, setTo("f.txt", "f\n"),
-		setTo("a.txt", "x\n"), setTo("a.txt", "other\n"), setTo("f.txt", "F\n"), setTo("f.txt", "exec:F\n"), rename)
+		drop, setTo("a.txt", "x\n"), setTo("f.txt", "f\n"), drop, setTo("f.txt", "f\n"),
+		setTo("a.txt", "other\n"), setTo("f.txt", "F\n"), setTo("f.txt", "exec:F\n"), rename)
 }
 
 func TestLandUsesTheChangeKeyForADiffCheckOverTheBound(t *testing.T) {

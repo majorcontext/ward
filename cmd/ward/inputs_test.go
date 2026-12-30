@@ -96,6 +96,9 @@ func TestProjectsThatShareARepositoryRunOnlyTheChecksThatALandCanAffect(t *testi
 			}
 		}
 		h.Hist.Files[h.mainTip()] = files
+		if more := run.extra(); len(more) != 0 {
+			t.Errorf("a change of %s also asked for %+v", c.file, more)
+		}
 		if !slices.Equal(got, c.want) {
 			t.Errorf("a change of %s ran %v, want %v", c.file, got, c.want)
 		}
@@ -201,7 +204,10 @@ func TestATrainRunsNoEgressCommandOfALandThatHasNotLanded(t *testing.T) {
 	}
 	h.awaitLand(p, brings.ID, "landed")
 	reqs := []runnerRequest{run.next(), run.next()}
-	if reqs[0].Check.Egress == reqs[1].Check.Egress {
+	if reqs[0].Check.Egress {
+		reqs[0], reqs[1] = reqs[1], reqs[0]
+	}
+	if reqs[0].Check.Egress == reqs[1].Check.Egress || reqs[0].Check.Name != "unit" || reqs[1].Check.Name != "net" {
 		t.Errorf("the land after it asked for %+v, want unit and net", reqs)
 	}
 	for _, r := range reqs {
