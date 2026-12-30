@@ -30,7 +30,7 @@ The key of the ward here (`WARD_MOTTE_KID`) reads the home of a repository at th
 
    In the Helm chart, the values are `audience` at the home and `homes` here.
 
-ward here now asks its motte for the home of the repository at each land. While motte does not answer, no land starts, also of a repository that lives here: `ward land` says so, asks again for up to a minute, and then ends with `home_unknown`. Nothing else changes for the repositories that live here.
+ward here now asks its motte for the home of the repository at each land. While motte does not answer, no land starts, also of a repository that lives here: `ward land` reports `home_unknown` and uses a one-minute window to decide whether to ask again. Each POST can take up to 75 seconds, so the last answer can arrive after the minute ends. Nothing else changes for the repositories that live here.
 
 You can do these steps before the move. Until the move, the lands of the repository land here.
 
@@ -56,9 +56,9 @@ The commands stay the same, and so do the results of a check, a conflict and a l
 
 | Code | Meaning | What to do |
 |---|---|---|
-| `home_unknown` | motte here did not say where the home is, for a minute, or refused to say it. No land started. | Look at motte here, and run `ward land` again. When the message says that motte refused, it also says why. For a missing scope, update motte here, or give the key of ward the scope `operator`. |
+| `home_unknown` | motte here did not say where the home is or refused to say it. No land started. | Look at motte here, and run `ward land` again. When the message says that motte refused, it also says why. For a missing scope, update motte here, or give the key of ward the scope `operator`. |
 | `home_elsewhere` | `WARD_HOMES` has no entry for the home, or the land was open here during a move. No land started at the home. | Add the entry, or run `ward land` again after the move. |
-| `home_unavailable` | The home gave no answer. The message has the ID of the land, which may go on there. | Read `GET /v1/lands/ID` here until it answers. A 404 says that the home has no land with this ID now: the request never arrived, or the land ended more than 30 days ago and its record was deleted. Look at the ref and at `ward audit --repo native:PATH` at the home. When the change did not land, run `ward land` again. |
+| `home_unavailable` | The home gave no answer. The message has the ID of the land, which may go on there. | Read `GET /v1/lands/ID` here until it answers. A 404 here does not tell you whether the change landed. This server can delete its forwarding record 30 days after the first request or lose access to the home when you remove its configuration. Check the ref and `ward audit --repo native:PATH` at the home. Retry only if you confirm that the change did not land and no land is in progress. |
 | `home_refused` | The home does not accept the key of the ward here for this repository. | At the home, look at `ward key list`: the key must be active and list the repository, and `WARD_AUDIENCE` must be the `url` of `WARD_HOMES`. The clocks of the two servers must agree within 30 seconds. |
 
 `ref_not_allowed`, `land_invalid`, `check_failed` and the others come from the home, so change its configuration and not the one here.
