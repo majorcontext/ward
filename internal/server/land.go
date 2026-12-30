@@ -220,6 +220,15 @@ func (s *Server) getLand(w http.ResponseWriter, r *http.Request) {
 		writeError(w, codeInvalidBody, "state is queued, checking, landing, landed or failed")
 		return
 	}
+	if wait > 0 {
+		release, free := s.limits.wait(ownerOf(c), c.Repo)
+		if !free {
+			w.Header().Set("Retry-After", "1")
+			writeError(w, wardapi.CodeTooManyRequests, "too many reads of this key or person wait for a land at this time: wait and try again")
+			return
+		}
+		defer release()
+	}
 	l, ok, err := s.d.Land.Get(r.Context(), id, 0, "")
 	if c.Aud != "" && (l.Repo != c.Repo || !l.StartedBy(c.Actor.Device)) {
 		ok = false

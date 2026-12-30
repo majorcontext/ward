@@ -90,6 +90,7 @@ type Server struct {
 	readers chan struct{}
 	// writers holds a value for each large answer with that scope that ward writes.
 	writers chan struct{}
+	limits  limits
 }
 
 // New returns the handler.

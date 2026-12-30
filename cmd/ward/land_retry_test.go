@@ -71,6 +71,7 @@ func TestLandCommandReadsAnAcceptedLandAgainAndSendsAPostAgainOnlyWhenNoLandStar
 		output   string
 	}{
 		"dropped poll":          {queued, []step{drop, drop, landed}, 0, 4, "tip abc123\n"},
+		"too many reads":        {queued, []step{resp(429, ""), landed}, 0, 3, "tip abc123\n"},
 		"bad gateway":           {queued, []step{resp(502, ""), resp(504, ""), landed}, 0, 4, "tip abc123\n"},
 		"cut off answer":        {queued, []step{resp(200, "cut"), landed}, 0, 3, "tip abc123\n"},
 		"cut off 401":           {queued, []step{resp(401, "cut"), landed}, 1, 2, "status 401 with no JSON body; land L1 may still finish"},

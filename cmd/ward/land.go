@@ -208,8 +208,8 @@ func cancelLand(ctx context.Context, id string, getenv func(string) string, now 
 	return 0
 }
 
-// poll reads a land that the server has accepted. The land goes on without the client, so a transport error or a 5xx answer
-// is tried again with a growing pause until landRetryWindow passes without one good answer.
+// poll reads a land that the server has accepted. The land goes on without the client, so a transport error, a 5xx answer or
+// a 429 is tried again with a growing pause until landRetryWindow passes without one good answer.
 func (c *landClient) poll(ctx context.Context, id, path string, stderr io.Writer) (wardapi.Land, int) {
 	var deadline time.Time
 	pause := landRetryFirst
@@ -302,7 +302,7 @@ func (c *landClient) send(ctx context.Context, method, path string, body []byte,
 		return wardapi.Land{}, &callFailure{exit: 1, msg: "the answer was cut off", transient: true}
 	}
 	if !ok && resp.StatusCode != http.StatusAccepted {
-		fail := &callFailure{exit: 1, transient: resp.StatusCode >= 500}
+		fail := &callFailure{exit: 1, transient: resp.StatusCode >= 500 || resp.StatusCode == http.StatusTooManyRequests}
 		var env wardapi.ErrorBody
 		if err != nil || json.Unmarshal(raw, &env) != nil {
 			fail.msg = fmt.Sprintf("status %d with no JSON body", resp.StatusCode)

@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -214,5 +215,35 @@ func TestALandKeepsWhetherItsTokenHasTheScopeForReservedPaths(t *testing.T) {
 		if id == "land-no-head" && (w.Code != http.StatusBadRequest || ok) || id != "land-no-head" && (w.Code != http.StatusAccepted || err != nil || l.Head != head || l.Reserved != (scope == token.ScopeLandReserved)) {
 			t.Fatalf("a land with the scope %s = %d %s, stored %+v %v", scope, w.Code, w.Body, l, err)
 		}
+	}
+}
+
+func TestAnOwnerHoldsWaitingReadsOnlyUpToALimitInOneRepositoryAndInAll(t *testing.T) {
+	t.Parallel()
+	key, _ := signing.Generate()
+	now := time.Now()
+	lands := land.New(land.Config{URL: "http://127.0.0.1:1", Kid: "k", Key: key}, memory.New(), nil, nil, nil, local.Factory)
+	if err := lands.Start(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	s := New(Deps{Verifier: token.NewVerifier(token.Key{Kid: "k", Public: key.Public(), Scopes: []token.Scope{token.ScopeLand}}), Land: lands, Now: func() time.Time { return now }})
+	read := func(query, repo string) int {
+		tok, _ := token.Signer{Kid: "k", Key: key}.Mint(token.Claims{Scope: token.ScopeLand, Repo: repo, Exp: now.Add(time.Minute).Unix()})
+		r := httptest.NewRequest(http.MethodGet, "/v1/lands/land-none"+query, nil)
+		r.Header.Set("Authorization", "Bearer "+tok)
+		w := httptest.NewRecorder()
+		s.ServeHTTP(w, r)
+		return w.Code
+	}
+	s.limits.waits, s.limits.total = map[waiter]int{{owner: "key:k", repo: "r"}: maxWaitsInRepo - 1, {owner: "key:k", all: true}: maxWaitsInRepo - 1}, maxWaitsInRepo-1
+	got := []int{read("?wait=1", "r"), s.limits.total, len(s.limits.waits)}
+	s.limits.waits[waiter{owner: "key:k", repo: "r"}]++
+	got = append(got, read("?wait=1", "r"), read("", "r"), read("?wait=1", "other"), len(s.limits.waits))
+	s.limits.waits[waiter{owner: "key:k", all: true}] = maxWaitsOfOwner
+	got = append(got, read("?wait=1", "other"))
+	s.limits.waits, s.limits.total = nil, maxWaits
+	got = append(got, read("?wait=1", "other"))
+	if want := []int{404, maxWaitsInRepo - 1, 2, 429, 404, 404, 2, 429, 429}; !slices.Equal(got, want) {
+		t.Fatalf("answers = %v, want %v", got, want)
 	}
 }
