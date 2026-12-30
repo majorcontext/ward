@@ -11,6 +11,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"unicode"
 
 	"github.com/tailscale/hujson"
 	"go.majorcontext.com/ward/runnerproto"
@@ -79,8 +80,16 @@ func ResultKey(c Check, tree, baseTree, diffID string) (keyTree, keyBase string)
 // isNull reports whether raw is the JSON literal null.
 func isNull(raw json.RawMessage) bool { return string(bytes.TrimSpace(raw)) == "null" }
 
-// ParseFile is Parse and the limits for the number of the checks and their total time.
+// ParseFile is Parse, the limits for the number of the checks and their total time, and the refusal of a control character.
 func ParseFile(data []byte) (File, error) {
+	// The look comes first: Parse writes spaces over the comments of data, and its error can quote the text.
+	// A carriage return with no line feed after it puts the text that follows over the start of the line.
+	hidden := bytes.IndexFunc(bytes.ReplaceAll(data, []byte("\r\n"), []byte(" \n")), func(r rune) bool {
+		return unicode.IsControl(r) && !strings.ContainsRune("\t\n", r) || unicode.Is(unicode.Bidi_Control, r)
+	})
+	if hidden >= 0 {
+		return File{}, fmt.Errorf("%s has a control character at byte %d, and a diff or a terminal may not show the text after it", FilePath, hidden)
+	}
 	f, err := Parse(data)
 	if err != nil {
 		return File{}, err

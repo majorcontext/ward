@@ -66,6 +66,12 @@ func TestParseFile(t *testing.T) {
 		{"over the number limit", `{"checks":[` + many(65, 1) + `]}`, "has 65 checks, and the limit is 64", 0},
 		{"at the total time limit", `{"checks":[` + many(12, 3600) + `]}`, "", 3600},
 		{"over the total time limit", `{"checks":[` + many(12, 3600) + `,{"name":"b","run":["x"],"timeout_seconds":1}]}`, "add up to 43201, and the limit is 43200", 0},
+		{"tab, line feed and carriage return", "{\t\"checks\":[]}\r\n", "", 0},
+		{"a carriage return alone", "{\"checks\":[]} //a\r\n//b\rc\n", "control character at byte 22", 0},
+		{"an escape in a file with a fault", "{\"checks\":[\x1b[2K", "control character at byte 11", 0},
+		{"a zero byte in a comment", "{\"checks\":[]} // \x00\n", "control character at byte 17", 0},
+		{"an escape in a comment", "/* \x1b[2K */{\"checks\":[]}", "control character at byte 3", 0},
+		{"a direction mark in a text", "{\"checks\":[{\"name\":\"a\",\"run\":[\"\u202e\"]}]}", "control character at byte 31", 0},
 		{"timeout zero", `{"checks":[{"name":"a","run":["x"],"timeout_seconds":0}]}`, "timeout_seconds", 0},
 		{"timeout too long", `{"checks":[{"name":"a","run":["x"],"timeout_seconds":3601}]}`, "timeout_seconds", 0},
 	}
